@@ -858,6 +858,7 @@ function renderGrid() {
   const columns = '<col style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(4).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col><col><col><col>');
   const spacer = seq ? '<tbody class="follow-spacer" aria-hidden="true"><tr><td colspan="13"></td></tr></tbody>' : '';
   table.innerHTML = '<colgroup>' + columns + '</colgroup><thead>' + head + '</thead>' + spacer + '<tbody id="tracker-rows">' + body + '</tbody>' + spacer;
+  alignVoiceScopes();
   lastPlayingRow = null;
   updatePlayingRow(false);
   setVoiceHeads();
@@ -2399,7 +2400,10 @@ function syncChartScroll() {
   requestPlot();
 }
 
-$('grid-scroll').addEventListener('scroll', syncChartScroll);
+$('grid-scroll').addEventListener('scroll', () => {
+  syncChartScroll();
+  if ($('grid-scroll').scrollLeft !== lastScopeScrollLeft) alignVoiceScopes();
+});
 
 $('rain-voices').addEventListener('click', event => {
   const button = event.target.closest('[data-voice]');
@@ -2600,7 +2604,32 @@ scopeObserver.observe($('scope-panel'));
 scopeObserver.observe($('voice-scope-panel'));
 // Match the top of actual sequence rows to the rainfall time axis, accounting
 // for wrapping controls, the sticky table header and separate/unified meters.
+// Read the actual table geometry instead of assuming a gutter or scrollbar size.
+// This also keeps the scopes attached to their columns during horizontal scrolling.
+let lastScopeScrollLeft = 0;
+function alignVoiceScopes() {
+  const scroller = $('grid-scroll'), viewport = $('voice-scope-viewport');
+  lastScopeScrollLeft = scroller.scrollLeft;
+  const traces = $('scope-traces');
+  const headings = [...$('tracker').querySelectorAll('thead th[scope=colgroup]')];
+  const set = (key, value) => {
+    if (traces.style.getPropertyValue(key) !== value) traces.style.setProperty(key, value);
+  };
+  if (headings.length !== 4) {
+    viewport.style.width = '';
+    for (const key of ['--scope-span','--scope-columns','--scope-offset']) traces.style.removeProperty(key);
+    return;
+  }
+  const rects = headings.map(heading => heading.getBoundingClientRect());
+  const left = viewport.getBoundingClientRect().left;
+  const width = scroller.clientWidth;
+  if (viewport.style.width !== width + 'px') viewport.style.width = width + 'px';
+  set('--scope-span', (rects[3].right - rects[0].left) + 'px');
+  set('--scope-columns', rects.map(r => r.width + 'px').join(' '));
+  set('--scope-offset', (rects[0].left - left) + 'px');
+}
 function alignSideBySide() {
+  alignVoiceScopes();
   if (!matchMedia('(min-width:1000px)').matches || !$('tracker').tHead) return;
   const bar = $('scope-panel');
   const panels = document.querySelector('.panels');
@@ -2615,7 +2644,7 @@ function alignSideBySide() {
   if (panels.style.getPropertyValue('--voice-scope-height') !== voiceValue) panels.style.setProperty('--voice-scope-height',voiceValue);
 }
 const barObserver = new ResizeObserver(alignSideBySide);
-for (const el of [$('editor-controls'), $('note-options'), $('rain-voices'), $('tracker'), document.querySelector('.editor-head'), document.querySelector('.rain .panel-head')]) barObserver.observe(el);
+for (const el of [$('grid-scroll'), $('editor-controls'), $('note-options'), $('rain-voices'), $('tracker'), document.querySelector('.editor-head'), document.querySelector('.rain .panel-head')]) barObserver.observe(el);
 window.addEventListener('resize', alignSideBySide);
 updateAudioModeButton();
 render();
