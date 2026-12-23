@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import {VOICE_COLORS,rainfallColor,rainfallOpacity,isMuted,muteVoice,soloVoice,scopeGestures} from '../dist/voice-visuals.mjs';
+import {VOICE_COLORS,rainfallColor,rainfallOpacity,rainfallShade,isMuted,muteVoice,soloVoice,scopeGestures} from '../dist/voice-visuals.mjs';
 for (let voice=0;voice<4;voice++){
+  assert.equal(rainfallColor(voice,0,'default'),VOICE_COLORS[voice]);
+  assert.equal(rainfallColor(voice,255,'default'),VOICE_COLORS[voice]);
   assert.equal(rainfallColor(voice,0,'voice'),'#ffffff');
   assert.equal(rainfallColor(voice,255,'voice'),'#ffffff');
   assert.equal(rainfallColor(voice,127.5,'voice'),VOICE_COLORS[voice]);
@@ -10,6 +12,14 @@ for (let voice=0;voice<4;voice++){
 }
 assert.notEqual(rainfallColor(0,1,'duty'),rainfallColor(0,254,'duty'));
 assert.equal(rainfallOpacity(0),0);assert.equal(rainfallOpacity(255),1);assert.equal(rainfallOpacity(127.5),.5);
+assert.equal(rainfallOpacity(255,0,'default'),.35);
+assert.equal(rainfallOpacity(255,255,'default'),1);
+assert.equal(rainfallOpacity(1,127.5,'default'),.675);
+assert.equal(rainfallOpacity(0,255,'default'),0);
+for (const mode of ['default','voice','duty']) {
+  const color=rainfallColor(1,120,mode);
+  assert.deepEqual(rainfallShade(color),[color+'ff',color+'8c']);
+}
 const mutes=[true,false,true,false];
 let solo=soloVoice(null,2);
 assert.deepEqual(mutes.map((_,v)=>isMuted(mutes,solo,v)),[true,true,false,true]);
@@ -23,4 +33,4 @@ g.click(1);assert.deepEqual(actions,[]);g.click(1,2);g.double(1);assert.deepEqua
 g.click(2);[...tasks.values()].forEach(f=>f());assert.deepEqual(actions,[['solo',1],['mute',2]]);
 tasks.clear();g.click(3,0);assert.deepEqual(actions.at(-1),['mute',3]);
 g.click(0);g.clear();assert.equal(tasks.size,0);
-console.log('PASS: triangular duty saturation, duty hue independent of voice, linear volume opacity, preserved solo mutes, click vs double click');
+console.log('PASS: classic duty brightness, shared gradient shading, triangular duty saturation, duty hue independent of voice, linear volume opacity, preserved solo mutes, click vs double click');

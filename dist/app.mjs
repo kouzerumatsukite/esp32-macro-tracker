@@ -1,4 +1,4 @@
-import {VOICE_COLORS, rainfallColor, rainfallOpacity, isMuted, muteVoice, soloVoice, scopeGestures} from './voice-visuals.mjs';
+import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, muteVoice, soloVoice, scopeGestures} from './voice-visuals.mjs';
 import {
   HZ, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, VOICES, wrap, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
   blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
@@ -42,7 +42,7 @@ let selected = 0;
 let selectedVoice = 0;
 let base = 144;
 let compareIndex = null;
-let rainfallMode = 'voice';
+let rainfallMode = 'default';
 let unifiedRain = false;
 const mutedVoices = [false,false,false,false];
 let soloedVoice = null;
@@ -111,7 +111,8 @@ try {
   const layout = localStorage.getItem('esp32-macro-tracker-unified');
   if (layout === 'true') unifiedRain = true;
   if (localStorage.getItem('esp32-macro-tracker-audio') === 'oscillator') audioMode = 'oscillator';
-  if (localStorage.getItem('esp32-macro-tracker-rainfall-color') === 'duty') rainfallMode = 'duty';
+  const savedRainfallMode = localStorage.getItem('esp32-macro-tracker-rainfall-color');
+  if (['default','voice','duty'].includes(savedRainfallMode)) rainfallMode = savedRainfallMode;
   const saved = localStorage.getItem(snapshotsKey);
   if (saved) {
     snapshots = JSON.parse(saved).flatMap(snapshot => {
@@ -1075,6 +1076,7 @@ function renderRainControls() {
       ${items.map((item, i) => i === itemIndex() ? '' : '<option value="' + i + '"' + (i === compareIndex ? ' selected' : '') + '>' + escape(item.name) + '</option>').join('')}
     </select>
     <select id="color-mode" class="field-control" aria-label="Rainfall coloring" title="Rainfall coloring">
+      <option value="default" ${rainfallMode === 'default' ? 'selected' : ''} title="Classic voice color and duty brightness">Default</option>
       <option value="voice" ${rainfallMode === 'voice' ? 'selected' : ''} title="Voice = color · Duty = saturation · Volume = opacity">Voice color</option>
       <option value="duty" ${rainfallMode === 'duty' ? 'selected' : ''} title="Duty = hue · Volume = opacity">Duty hue</option>
     </select>`;
@@ -1139,10 +1141,10 @@ function updateVoiceMeters() {
       const x = Math.max(0, Math.min(1, (old.pitch-low)/(high-low || 1)));
       ghost.style.left = (x*100) + '%';
       ghost.style.backgroundColor = rainfallColor(voice,old.duty,rainfallMode);
-      ghost.style.opacity = String((1-age/(METER_TRAIL+1)) * .72 * rainfallOpacity(old.volume));
+      ghost.style.opacity = String((1-age/(METER_TRAIL+1)) * .72 * rainfallOpacity(old.volume,old.duty,rainfallMode));
     });
 
-    button.style.setProperty('--brightness', audible ? rainfallOpacity(sample.volume) : 0);
+    button.style.setProperty('--brightness', audible ? rainfallOpacity(sample.volume,sample.duty,rainfallMode) : 0);
     button.style.setProperty('--note-color', rainfallColor(voice,sample?.duty??0,rainfallMode));
     button.style.setProperty('--volume-level', (audible ? (sample.volume ?? 255) / 255 * 100 : 0) + '%');
     button.classList.toggle('meter-idle', !audible);
@@ -1403,20 +1405,30 @@ function drawChart() {
         const h = plotHeight(frame);
         const inset = 0;
         const blockHeight = Math.max(1, h);
-        context.globalAlpha = laneOpacity * rainfallOpacity(sample.volume);
+        context.globalAlpha = laneOpacity * rainfallOpacity(sample.volume,sample.duty,rainfallMode);
         const color = rainfallColor(voice,sample.duty,rainfallMode);
         context.lineWidth = 1;
         if (isComparison) {
-          context.strokeStyle = color;
+          context.strokeStyle = rainfallMode === 'default' ? '#d2dcecaa' : color;
+          if (rainfallMode === 'default') context.globalAlpha = laneOpacity;
           context.setLineDash([2, 2]);
           context.strokeRect(x - 6, y + inset, 12, blockHeight);
           context.setLineDash([]);
         } else {
           const extent = Math.max(4, Math.min(sample.trigger ? 9 : 6, lane / 8));
-          context.fillStyle = color;
+          const fade = context.createLinearGradient(0, y + inset, 0, y + inset + blockHeight);
+          const [top,bottom] = rainfallShade(color);
+          fade.addColorStop(0,top);
+          fade.addColorStop(1,bottom);
+          context.fillStyle = fade;
           context.beginPath();
           context.roundRect(x - extent, y + inset, extent * 2, blockHeight + .5, Math.min(2, blockHeight / 2));
           context.fill();
+          if (sample.trigger) {
+            if (rainfallMode === 'default') context.globalAlpha = laneOpacity;
+            context.fillStyle = color;
+            context.fillRect(x - extent + 1, y + inset, extent * 2 - 2, Math.min(1.5, blockHeight));
+          }
         }
       }
     }
@@ -1463,8 +1475,9 @@ function drawChart() {
 
     button.title = (voiceMuted(voice)?'Unmute':'Mute') + ' voice · ' + (sample ? VOICES[voice] + ' · ' + macroId(sample.macro) + ' · macro step ' + digits(sample.step) + ' · duty ' + sample.duty + ' · volume ' + (sample.volume ?? 255) : VOICES[voice]);
   });
-  $('legend-key').className = 'duty-key ' + (rainfallMode === 'voice' ? 'sat-key' : 'hue-key');
-  $('legend-text').textContent = (rainfallMode === 'voice' ? 'Voice = color · Duty = saturation' : 'Duty = hue') + ' · Volume = opacity' + (compareIndex !== null ? ' · Outline = comparison' : '');
+  $('legend-key').className = 'duty-key ' + (rainfallMode === 'default' ? (compareIndex !== null ? 'compare' : '') : rainfallMode === 'voice' ? 'sat-key' : 'hue-key');
+  const mapping = rainfallMode === 'default' ? 'Brightness = duty' : (rainfallMode === 'voice' ? 'Voice = color · Duty = saturation' : 'Duty = hue') + ' · Volume = opacity';
+  $('legend-text').textContent = mapping + (compareIndex !== null ? ' · Outline = comparison' : '');
   $('rain-position').textContent = live
     ? tab === 'macro' ? 'Macro step ' + digits(chartCursor(shown) ?? 0) : (songMode() && shown.patternIndex != null ? patternId(shown.patternIndex) + ' · ' : '') + 'Tick ' + digits(shown.tick, 4)
     : (tab === 'macro' ? 'Macro' : 'Sequence') + ' preview · ' + digits(start) + '–' + digits(start + Math.max(0, (view.length ? plotRow(view.at(-1)) - start : 0)));

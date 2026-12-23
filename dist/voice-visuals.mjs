@@ -1,8 +1,9 @@
-// Rainfall encodes three independent quantities, rather than using duty as brightness.
+// Rainfall supports classic duty brightness and two independent color mappings.
 export const VOICE_COLORS = ['#b8f497','#c9afff','#78d9ef','#ffc681'];
 const byte = n => Math.max(0,Math.min(255,Number.isFinite(n)?n:0));
 const hex = values => '#' + values.map(v=>Math.round(v).toString(16).padStart(2,'0')).join('');
 export function rainfallColor(voice,duty,mode='voice') {
+  if (mode==='default') return VOICE_COLORS[voice]??VOICE_COLORS[0];
   const d=byte(duty)/255;
   if (mode==='duty') {
     // 0–300 degrees gives distinctive, non-wrapping colors across the range.
@@ -15,7 +16,15 @@ export function rainfallColor(voice,duty,mode='voice') {
   const color=VOICE_COLORS[voice]??VOICE_COLORS[0];
   return hex([1,3,5].map(i=>255+(parseInt(color.slice(i,i+2),16)-255)*strength));
 }
-export const rainfallOpacity = volume => byte(volume??255)/255;
+export function rainfallOpacity(volume,duty,mode='voice') {
+  if (mode==='default') return byte(volume??255)>0 ? .35+.65*byte(duty)/255 : 0;
+  return byte(volume??255)/255;
+}
+// Shared classic top-to-bottom shading; every mode uses the same depth.
+export const RAINFALL_SHADE = [1,140/255];
+export function rainfallShade(color) {
+  return RAINFALL_SHADE.map(alpha=>color+Math.round(alpha*255).toString(16).padStart(2,'0'));
+}
 export function isMuted(mutes,solo,voice) {
   return solo==null ? Boolean(mutes[voice]) : voice!==solo;
 }
