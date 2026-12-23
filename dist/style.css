@@ -317,9 +317,27 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .song-controls .button {min-height:30px;padding-inline:9px;font-size:.8125rem;}
 .song-controls .button[aria-pressed=true] {color:var(--mint);background:#273529;border-color:#3d523a;}
 .song-position {margin-left:auto;color:var(--muted);font: .75rem var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;}
-#song-order-input {font: .95rem var(--mono);width:100%;min-height:72px;padding:10px;resize:vertical;background:var(--inset);color:var(--text);border:1px solid var(--line);border-radius:6px;}
-.song-bank-list {display:grid;gap:6px;max-height:160px;overflow:auto;padding:8px 0;color:var(--muted);font-size:.875rem;}
-.song-bank-list strong {color:var(--mint);font-family:var(--mono);}
+/* Song order is a strip of occurrences, not a duplicate pattern bank.
+   The same pattern keeps its color everywhere; selection and playback markers
+   deliberately use different positions so repeated patterns stay distinguishable. */
+.song-order-editor {flex:1 1 100%;width:100%;min-width:0;display:grid;gap:5px;}
+.order-strip {display:flex;gap:2px;min-width:0;max-width:100%;overflow-x:auto;padding:3px 3px 6px;background:var(--inset);border:1px solid var(--line);border-radius:6px;scrollbar-width:thin;scrollbar-color:#536279 var(--inset);}
+.order-cell {position:relative;flex:0 0 43px;min-height:42px;display:grid;place-content:center;gap:1px;text-align:center;background:hsl(var(--order-hue) 28% 24%);color:hsl(var(--order-hue) 72% 85%);border:1px solid hsl(var(--order-hue) 30% 39%);border-radius:3px;font:600 .88rem/1 var(--mono);padding:4px 3px;cursor:pointer;}
+.order-cell small {font:.65rem/1 var(--mono);color:var(--muted);opacity:.8;}
+.order-cell:hover {background:hsl(var(--order-hue) 33% 32%);}
+.order-cell[aria-pressed=true] {border-color:var(--mint);box-shadow:inset 0 0 0 1px var(--mint);background:hsl(var(--order-hue) 39% 32%);}
+.order-cell[aria-pressed=true]::after {content:'';position:absolute;bottom:0;left:50%;transform:translateX(-50%);border:5px solid transparent;border-top:0;border-bottom-color:var(--mint);}
+.order-cell.order-playing::before {content:'';position:absolute;top:0;left:50%;transform:translateX(-50%);border:5px solid transparent;border-bottom:0;border-top-color:#fff;filter:drop-shadow(0 1px 2px #000);}
+.order-cell.order-playing {color:#fff;}
+.order-cell.dragging {opacity:.45;}
+.order-cell.drop-target {outline:2px dashed #fff;outline-offset:-3px;}
+.order-actions {display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;}
+.order-actions select {flex:1 1 100px;max-width:240px;min-width:84px;min-height:28px;}
+.order-actions .button,.order-actions .icon {min-height:28px;font-size:.76rem;padding-inline:7px;}
+.order-actions .icon {width:28px;padding-inline:0;}
+.order-actions .icon svg {width:15px;height:15px;}
+.order-actions .order-arrow,.order-actions .order-remove {font-size:1.15rem;line-height:1;}
+@media(max-width:580px){.order-actions select{flex-basis:110px;max-width:none}.order-cell{flex-basis:42px;min-height:42px}.order-actions .button,.order-actions .icon{min-height:34px}.order-actions .icon{width:34px}}
 @media(max-width:580px){.song-controls{padding:6px 8px;gap:5px}.song-controls .button{padding-inline:7px}.song-position{flex-basis:100%;margin-left:0;}}
 
 /* Sequence columns shrink with the panel until the five-character fine-pitch
@@ -405,3 +423,9 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
   .editor-head { flex-wrap:wrap; gap:4px; }
   .editor-head .history { margin-left:auto; }
 }
+
+/* Seek is the full transport timeline, separate from reusable pattern editing. */
+.transport { flex-wrap:wrap; row-gap:7px; }
+.transport-seek {order:2;display:flex;align-items:center;gap:10px;flex:1 1 100%;min-width:0;padding:5px 4px 0;border-top:1px solid var(--line);font: .75rem var(--mono);color:var(--muted);}
+.transport-seek input {flex:1;min-width:50px;accent-color:var(--mint);cursor:pointer;}
+.transport-seek output {white-space:nowrap;min-width:100px;text-align:right;color:var(--text);}

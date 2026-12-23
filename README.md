@@ -14,6 +14,10 @@ A browser-based four-voice PWM music workstation inspired by classic trackers, b
 - Keyboard note entry, live macro audition, undo/redo, Auto Macro, Follow-mode, per-voice mute and separate or unified oscilloscope views.
 - Web Audio preview using buffered PWM or oscillators, local browser saves, project JSON import/export and C header export.
 
+- Background playback while switching browser tabs or the editor, with extended PCM lookahead.
+- Up to 16 simultaneous macro auditions on a separate preview mix.
+- Scrub the whole arrangement, select repeated pattern occurrences and manage order graphically with drag/reorder, insert, copy, replace and remove.
+
 ## Try it
 
 First-time visitors open **The Long Way Home** by Claude. Returning visitors keep their autosaved project. Choose **Open → Browse examples** to switch to another song or experiment. For editing, enable Edit mode and select a sequence cell. Play with the computer keyboard or edit the macro directly.

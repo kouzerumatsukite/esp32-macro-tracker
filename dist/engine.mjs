@@ -205,14 +205,47 @@ export function advanceSong(clock, project, speed = project.framesPerRow ?? DEFA
   return advance(clock, null, project.macros, speed, project, project.tempo ?? DEFAULT_TEMPO);
 }
 
+// Seek in order-occurrence coordinates, not just pattern numbers. Pre-roll all
+// earlier rows so carried macro phases, volumes and fractional tempo stay exact.
 export function clockAtSongRow(project, speed, orderIndex, row) {
-  const patternIndex = project.songOrder[orderIndex];
-  const pattern = project.patterns[patternIndex];
-  const clock = clockAtRow(pattern, project.macros, speed, Math.min(row, songPatternEnd(pattern) - 1), project.tempo ?? DEFAULT_TEMPO);
-  clock.nextOrder = orderIndex;
-  clock.orderIndex = orderIndex;
-  clock.patternIndex = patternIndex;
+  const target = Math.max(0, Math.min(orderIndex, project.songOrder.length - 1));
+  const pattern = project.patterns[project.songOrder[target]];
+  const targetRow = Math.max(0, Math.min(row, songPatternEnd(pattern) - 1));
+  const clock = newClock();
+  for (let index = 0; index <= target; index++) {
+    const count = index === target ? targetRow : songPatternEnd(project.patterns[project.songOrder[index]]);
+    for (let y = 0; y < count; y++) {
+      const first = advanceSong(clock, project, speed);
+      // No triggers occur again until the next row. Advance macro phases
+      // arithmetically for the silent pre-roll instead of synthesizing every frame.
+      const skip = first.rowFrames - 1;
+      for (const voice of clock.voices) if (voice) {
+        const macro = project.macros[voice.macro];
+        const remaining = macro.loopend - voice.step;
+        voice.step = skip < remaining ? voice.step + skip :
+          macro.loopstart + ((skip - remaining) % (macro.loopend - macro.loopstart));
+      }
+      clock.tick += skip;
+      clock.frameInRow += skip;
+    }
+  }
   return clock;
+}
+
+export function transportTimeline(project, patternIndex = 0) {
+  const order = project.playMode === 'song' ? project.songOrder : [patternIndex];
+  const timing = newClock(), rows = [], starts = [];
+  let tick = 0;
+  order.forEach((index, orderIndex) => {
+    starts.push(rows.length);
+    const pattern = project.patterns[index];
+    const count = project.playMode === 'song' ? songPatternEnd(pattern) : pattern.rows.length;
+    for (let row = 0; row < count; row++) {
+      rows.push({orderIndex, patternIndex:index, row, tick});
+      tick += nextRowFrames(timing, project.framesPerRow, project.tempo);
+    }
+  });
+  return {rows, starts, ticks:tick};
 }
 
 // Pre-roll without looping, so a cursor start retains the preceding macro
@@ -243,9 +276,24 @@ export function noteCell(existing, base, selectedMacro, autoMacro = true) {
 
 // Independent audition state. Each channel is monophonic and remembers the
 // physical key, so a stale key-up cannot release a newer note in that channel.
-export function newAudition() { return Array(4).fill(null); }
+export function newAudition(count = 4) { return Array(count).fill(null); }
+// Allocate an independent preview note without taking a channel away from the
+// four sequence auditions. Keep held notes until key-up; reuse release tails
+// only if no free preview slot remains.
+export function auditionSlot(state, key, first = 0, last = state.length) {
+  let free = -1, release = -1, ownRelease = -1;
+  for (let voice = first; voice < last; voice++) {
+    const note = state[voice];
+    if (!note && free < 0) free = voice;
+    else if (note?.phase === 'release') {
+      if (note.key === key) ownRelease = voice;
+      else if (release < 0) release = voice;
+    } else if (note?.key === key) return -1;
+  }
+  return ownRelease >= 0 ? ownRelease : free >= 0 ? free : release;
+}
 export function auditionPress(state, key, voice, base, macro, macros) {
-  if (!macros[macro]) return false;
+  if (!macros[macro] || !Number.isInteger(voice) || voice < 0 || voice >= state.length) return false;
   state[voice] = {key, base, macro, release: macros[macro].releaseMacro ?? null, step: 0, phase:'held'};
   return true;
 }

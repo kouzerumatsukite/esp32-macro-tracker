@@ -126,3 +126,19 @@ oneShot.stop();
 assert(singleContext.sources.every(source => source.stops.length));
 
 console.log('PASS: sample-accurate PCM at three rates, phase continuity, muted/full duty, 200 ms stall, underrun recovery, edit regeneration, and immediate cancellation');
+
+// Hidden tabs can have their JS timers grouped into one-second wakeups. The
+// audio clock still owns the scheduled PCM, and the playhead catches up exactly.
+const hiddenContext = new FakeContext();
+const hidden = new BufferedStream(hiddenContext,{},1,{lookahead:3,chunkFrames:30});
+let produced = 0;
+const heard = [];
+const hiddenProduce = () => ({samples:[sample], tick:produced++});
+hidden.pump(hiddenProduce,e=>heard.push(e.tick));
+hiddenContext.currentTime=2.2;
+hidden.pump(hiddenProduce,e=>heard.push(e.tick));
+assert.equal(hidden.underruns,0);
+assert(heard.length>120);
+assert.deepEqual(heard,Array.from({length:heard.length},(_,i)=>i));
+hidden.stop();
+console.log('PASS: background PCM queue survives a 2.2-second main-thread stall');

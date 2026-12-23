@@ -1,10 +1,11 @@
 import {
   HZ, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, VOICES, wrap, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
-  blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_SONG_ORDER, defaultSongOrder,
-  auditionPattern, projectFromJSON, cHeader, noteCell, releasePreset, newAudition, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
+  blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
+  auditionPattern, projectFromJSON, cHeader, noteCell, releasePreset, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
 } from './engine.mjs';
 import {examples, initialProject} from './examples.mjs';
 import {BufferedStream} from './audio-buffer.mjs';
+import {occurrenceForPattern, editOrder, orderHue} from './song-order-controls.mjs';
 
 const $ = id => document.getElementById(id);
 const icon = name => '<svg aria-hidden="true"><use href="#i-' + name + '"/></svg>';
@@ -32,6 +33,9 @@ let tab = 'sequence';
 let noteEdit = false;
 let followMode = true;
 let patternIndex = 0;
+let selectedOrderIndex = 0;
+let orderScrollLeft = 0;
+const selectedSongOrderIndex = () => occurrenceForPattern(project.songOrder, patternIndex, selectedOrderIndex);
 let macroIndex = 0;
 let selected = 0;
 let selectedVoice = 0;
@@ -59,6 +63,11 @@ let compareClock = newClock();
 let frames = [];
 let compareFrames = [];
 let playing = false;
+let transportPatternIndex = 0;
+let transportCompareIndex = null;
+let backgroundAudio = document.hidden;
+let timelineCache = null;
+let seekDragging = false;
 let timer;
 let playOrigin = 0;
 let playOriginTick = 0;
@@ -76,13 +85,19 @@ const scopeBuffer = new Float32Array(SCOPE_FFT);
 let sequenceDestination;
 let audioVoices = [];
 let auditionVoices = [];
+let previewBus;
+let previewAnalyser;
+let previewGainLevel = 0;
+const SEQUENCE_AUDITIONS = 4;
+const PREVIEW_POLYPHONY = 16;
+const AUDITION_COUNT = SEQUENCE_AUDITIONS + PREVIEW_POLYPHONY;
 let sequenceStream;
 let renderClock;
 let renderCompareClock;
-const auditionStreams = Array(4).fill(null);
-const auditionAhead = newAudition();
-const auditionState = newAudition();
-const auditionDue = [0,0,0,0];
+const auditionStreams = Array(AUDITION_COUNT).fill(null);
+const auditionAhead = newAudition(AUDITION_COUNT);
+const auditionState = newAudition(AUDITION_COUNT);
+const auditionDue = Array(AUDITION_COUNT).fill(0);
 let auditionTimer;
 const waves = new Map();
 
@@ -134,11 +149,15 @@ function parseInlineVolume(text) {
   return parseInt(text,16);
 }
 const songMode = () => tab === 'sequence' && project.playMode === 'song';
-const advancePlayback = state => songMode()
-  ? advanceSong(state, project, playbackSpeed())
-  : advance(state, playbackPattern(), project.macros, playbackSpeed(), null, playbackTempo());
-const advanceComparison = state => compareIndex === null || songMode() ? null
-  : advance(state, playbackPattern(compareIndex), project.macros, playbackSpeed(), null, playbackTempo());
+const transportSongMode = () => project.playMode === 'song';
+const sequenceUsesBuffer = () => audioMode === 'buffer' || backgroundAudio;
+// Transport is independent of which editor is visible. Macro keys audition
+// separately while the sequence continues on its own clock.
+const advancePlayback = state => transportSongMode()
+  ? advanceSong(state, project, project.framesPerRow)
+  : advance(state, project.patterns[transportPatternIndex], project.macros, project.framesPerRow, null, project.tempo);
+const advanceComparison = state => transportCompareIndex === null || transportSongMode() ? null
+  : advance(state, project.patterns[transportCompareIndex], project.macros, project.framesPerRow, null, project.tempo);
 const plotRow = frame => tab === 'sequence' ? frame.sequenceIndex : frame.tick;
 const plotFraction = frame => tab === 'sequence' ? frame.frameInRow / frame.rowFrames : 0;
 const plotHeight = frame => tab === 'sequence' ? stepHeight / frame.rowFrames : stepHeight;
@@ -193,6 +212,7 @@ function update(change, full = true) {
   if (past.length > 60) past.shift();
   future = [];
   change();
+  timelineCache = null;
   clampSelection();
   writeDraft();
   if (full) render();
@@ -208,6 +228,7 @@ function restore(backward) {
   const target = backward ? future : past;
   target.push(clone(project));
   project = source.pop();
+  timelineCache = null;
   resetTransport(false);
   clampSelection();
   writeDraft();
@@ -216,8 +237,10 @@ function restore(backward) {
 
 function setTab(next) {
   if (tab === next) return;
-  resetTransport(false);
+  stopAuditions();
   tab = next;
+  if (next === 'sequence' && currentFrame?.patternIndex != null && followMode) patternIndex = currentFrame.patternIndex;
+  lastPlayingRow = null;
   if (tab !== 'sequence') noteEdit = false;
   selected = 0;
   chartStart = 0;
@@ -225,10 +248,11 @@ function setTab(next) {
   compareIndex = null;
   $('grid-scroll').scrollTop = 0;
   render();
+  if (tab === 'macro') $('piano-audition')?.focus({preventScroll:true});
 }
 
 function selectItem(index) {
-  resetTransport(false);
+  if (tab === 'sequence') { resetTransport(false); timelineCache = null; } else stopAuditions();
   if (tab === 'sequence') patternIndex = index;
   else macroIndex = index;
   selected = 0;
@@ -237,6 +261,7 @@ function selectItem(index) {
   $('grid-scroll').scrollTop = 0;
   clampSelection();
   render();
+  if (tab === 'macro') $('piano-audition')?.focus({preventScroll:true});
 }
 
 function changeBank(copy) {
@@ -249,7 +274,7 @@ function changeBank(copy) {
     ? {...clone(source), name: source.name.slice(0, 74) + ' copy'}
     : tab === 'sequence' ? blankPattern(label, source.rows.length) : blankMacro(label, source.loopend);
   const previous = itemIndex();
-  resetTransport(false);
+  if (tab === 'sequence') resetTransport(false); else stopAuditions();
   update(() => {
     items.push(entry);
     if (tab === 'sequence') {
@@ -308,19 +333,23 @@ function renderControls() {
 
 function renderSongControls() {
   const bar = $('song-controls');
+  const oldStrip = $('song-order-strip');
+  if(oldStrip) orderScrollLeft = oldStrip.scrollLeft;
   bar.hidden = tab !== 'sequence';
   if (bar.hidden) return;
   bar.innerHTML = `<div class="song-mode-group" aria-label="Playback scope">
     <button id="play-song" class="button" aria-pressed="${songMode()}" title="Play the song order">Song</button>
     <button id="play-pattern" class="button" aria-pressed="${!songMode()}" title="Play only the selected pattern">Pattern</button>
   </div>
-  <button id="song-order" class="button" title="Edit the pattern playback order">Order · ${project.songOrder.length}</button>
+  <button id="song-order" class="button" title="Focus the pattern playback order">Order · ${project.songOrder.length}</button>
   <button id="song-loop" class="button" aria-pressed="${project.songLoop}" title="Loop the entire song">${project.songLoop ? 'Loop song' : 'Once'}</button>
   <label class="tempo-control">Tempo <input id="tempo" inputmode="numeric" type="text" value="${project.tempo}" maxlength="3" title="150 = integer frames per row; other values change sequence tempo only"></label>
-  <span id="song-position" class="song-position"></span>`;
+  <span id="song-position" class="song-position"></span>
+  <div id="song-order-editor" class="song-order-editor">${orderEditorMarkup()}</div>`;
   $('play-song').addEventListener('click', () => setPlayMode('song'));
   $('play-pattern').addEventListener('click', () => setPlayMode('pattern'));
-  $('song-order').addEventListener('click', editSongOrder);
+  $('song-order').addEventListener('click', () => revealOrderCell(selectedSongOrderIndex(), true));
+  bindOrderEditor();
   $('song-loop').disabled = !songMode();
   $('song-loop').addEventListener('click', () => {
     // Recycle the queue safely so changing order loop policy never corrupts a live cursor.
@@ -345,42 +374,194 @@ function setPlayMode(mode) {
 
 function updateSongPosition() {
   const label = $('song-position');
-  if (!label || !songMode()) {
-    if (label) label.textContent = 'Selected pattern only';
-    return;
-  }
   const frame = currentFrame;
-  label.textContent = frame?.orderIndex != null
-    ? patternId(frame.patternIndex) + ' · ' + (frame.orderIndex + 1) + '/' + project.songOrder.length
-    : frame ? 'Macro tail' : project.songOrder.slice(0, 5).map(patternId).join(' · ') + (project.songOrder.length > 5 ? ' …' : '');
-}
-
-function editSongOrder() {
-  openDialog('Song order', `
-    <p>Enter pattern numbers in playback order, separated by spaces or commas. Repeat a number to play that pattern again.</p>
-    <form id="song-order-form">
-      <label>Pattern order (1–${project.patterns.length})
-        <textarea id="song-order-input" rows="3" required spellcheck="false">${project.songOrder.map(i => i+1).join(', ')}</textarea>
-      </label>
-      <div class="song-bank-list">${project.patterns.map((p,i) => `<span><strong>${patternId(i)}</strong> ${escape(p.name)}</span>`).join('')}</div>
-      <p>In Song mode every entry plays once from row 0 to its loop end (if its loop is enabled), otherwise to its full length. Pattern mode keeps its own loop start/end.</p>
-      <div class="dialog-actions"><button type="button" class="button" id="all-patterns">Use all patterns</button><button type="submit" class="button play">Apply order</button></div>
-    </form>`);
-  $('all-patterns').addEventListener('click', () => { $('song-order-input').value = defaultSongOrder(project.patterns).map(i=>i+1).join(', '); });
-  $('song-order-form').addEventListener('submit', event => {
-    event.preventDefault();
-    const order = $('song-order-input').value.trim().split(/[\s,]+/).map(value => /^P?\d+$/i.test(value) ? Number(value.replace(/^P/i,''))-1 : NaN);
-    if (!order.length || order.length > MAX_SONG_ORDER || order.some(i=>!inRange(i,0,project.patterns.length-1))) {
-      note('Enter 1–256 valid pattern numbers.');
-      return;
+  if (label) {
+    if (!songMode()) label.textContent = 'Selected pattern only';
+    else {
+      const index = selectedSongOrderIndex();
+      label.textContent = frame?.orderIndex != null
+        ? patternId(frame.patternIndex) + ' · ' + (frame.orderIndex + 1) + '/' + project.songOrder.length
+        : frame ? 'Macro tail' : index >= 0
+          ? patternId(project.songOrder[index]) + ' · ' + (index + 1) + '/' + project.songOrder.length
+          : 'Pattern not in order';
     }
-    $('dialog').close();
-    resetTransport(false);
-    compareIndex = null;
-    update(() => { project.songOrder = order; project.playMode = 'song'; });
-  });
+  }
+  const strip = $('song-order-strip');
+  if (!strip || tab !== 'sequence') return;
+  const active = songMode() && frame?.orderIndex != null ? frame.orderIndex : -1;
+  if (active >= 0 && playing && followMode && frame.patternIndex === patternIndex) selectedOrderIndex = active;
+  const index = selectedSongOrderIndex();
+  const previous = Number(strip.dataset.active ?? -1);
+  const prevSelected = Number(strip.dataset.selected ?? -1);
+  if (previous !== active) {
+    strip.children[previous]?.classList.remove('order-playing');
+    strip.children[previous]?.removeAttribute('aria-current');
+    strip.children[active]?.classList.add('order-playing');
+    strip.children[active]?.setAttribute('aria-current','true');
+    strip.dataset.active = active;
+    if (playing && followMode) revealOrderCell(active);
+  }
+  if (prevSelected !== index || !strip.dataset.initialized) {
+    const old = strip.children[prevSelected], cell = strip.children[index];
+    old?.setAttribute('aria-pressed','false');
+    if(old) old.tabIndex=-1;
+    else if(strip.firstElementChild) strip.firstElementChild.tabIndex=-1;
+    cell?.setAttribute('aria-pressed','true');
+    if(cell) cell.tabIndex=0;
+    else if(strip.firstElementChild) strip.firstElementChild.tabIndex=0;
+    strip.dataset.selected = index;
+    strip.dataset.initialized = 'true';
+    syncOrderActions();
+  }
 }
 
+function orderEditorMarkup() {
+  const selectedIndex = selectedSongOrderIndex();
+  const pick = project.songOrder[selectedIndex] ?? patternIndex;
+  return `<div class="order-strip" id="song-order-strip" role="group" aria-label="Song order pattern occurrences">
+    ${project.songOrder.map((pattern,i)=>`<button type="button" class="order-cell" data-order-index="${i}" draggable="true" style="--order-hue:${orderHue(pattern).toFixed(1)}" title="Order ${i+1} · ${patternId(pattern)} · ${escape(project.patterns[pattern].name)}" aria-label="Occurrence ${i+1}, ${patternId(pattern)}, ${escape(project.patterns[pattern].name)}" aria-pressed="${i===selectedIndex}" tabindex="${i===Math.max(0,selectedIndex)?0:-1}"><span>${patternId(pattern).slice(1)}</span><small>${i+1}</small></button>`).join('')}
+  </div>
+  <div class="order-actions" aria-label="Edit song order">
+    <select id="order-pattern" class="field-control" aria-label="Pattern to insert or replace" title="Choose pattern for Insert or Replace">
+      ${project.patterns.map((p,i)=>`<option value="${i}" ${i===pick?'selected':''}>${patternId(i)} · ${escape(p.name)}</option>`).join('')}
+    </select>
+    <button type="button" id="order-insert" class="button" title="Insert chosen pattern after selection">+ Insert</button>
+    <button type="button" id="order-replace" class="button" title="Replace selected occurrence with chosen pattern">Replace</button>
+    <button type="button" id="order-copy" class="icon" aria-label="Duplicate occurrence" title="Duplicate selected occurrence">${icon('copy')}</button>
+    <button type="button" id="order-left" class="icon order-arrow" aria-label="Move occurrence left" title="Move occurrence left">‹</button>
+    <button type="button" id="order-right" class="icon order-arrow" aria-label="Move occurrence right" title="Move occurrence right">›</button>
+    <button type="button" id="order-remove" class="icon order-remove" aria-label="Remove occurrence" title="Remove occurrence">×</button>
+    <button type="button" id="order-all" class="button" title="Use every pattern once, in bank order">All</button>
+  </div>`;
+}
+
+function revealOrderCell(index, focus=false) {
+  const strip = $('song-order-strip'), cell = strip?.children[index];
+  if(!cell) return;
+  const outer = strip.getBoundingClientRect(), inner = cell.getBoundingClientRect();
+  if(inner.left < outer.left) strip.scrollLeft -= outer.left-inner.left+2;
+  else if(inner.right > outer.right) strip.scrollLeft += inner.right-outer.right+2;
+  if(focus) cell.focus({preventScroll:true});
+}
+
+function chooseOrderOccurrence(index, focus=false) {
+  if(!inRange(index,0,project.songOrder.length-1)) return;
+  selectedOrderIndex = index;
+  // Integrates with the transport's occurrence-aware seek. Pattern mode can
+  // still edit the pattern independently of its song occurrence.
+  if(songMode() && typeof seekToOrderRow === 'function') seekToOrderRow(index,0,playing);
+  else selectItem(project.songOrder[index]);
+  selectedOrderIndex = index;
+  updateSongPosition();
+  revealOrderCell(index,focus);
+}
+
+function syncOrderActions() {
+  const index = selectedSongOrderIndex();
+  const picker = $('order-pattern');
+  if(!picker) return;
+  const valid = index >= 0;
+  $('order-insert').disabled = project.songOrder.length >= MAX_SONG_ORDER;
+  $('order-copy').disabled = !valid || project.songOrder.length >= MAX_SONG_ORDER;
+  $('order-replace').disabled = !valid || project.songOrder[index] === Number(picker.value);
+  $('order-left').disabled = !valid || index === 0;
+  $('order-right').disabled = !valid || index === project.songOrder.length - 1;
+  $('order-remove').disabled = !valid || project.songOrder.length <= 1;
+}
+
+function applyOrderEdit(action, value, source=selectedSongOrderIndex()) {
+  if((action==='insert' || action==='replace') && !inRange(value,0,project.patterns.length-1)) return;
+  const all = action === 'all' ? defaultSongOrder(project.patterns) : null;
+  const changed = all
+    ? (all.length===project.songOrder.length && all.every((v,i)=>v===project.songOrder[i]) ? null : {order:all,selection:Math.min(patternIndex,all.length-1)})
+    : editOrder(project.songOrder,source,action,value);
+  if(!changed) return;
+  // The order can invalidate playback's current position; reset it atomically
+  // with the metadata edit. Undo/redo and saved drafts use the standard path.
+  resetTransport(false);
+  update(() => {
+    project.songOrder = changed.order;
+    selectedOrderIndex = changed.selection;
+    patternIndex = changed.order[changed.selection];
+    compareIndex = null;
+    selected = 0;
+    chartStart = 0;
+    chartOffset = 0;
+    $('grid-scroll').scrollTop = 0;
+  });
+  revealOrderCell(changed.selection,true);
+}
+
+function bindOrderEditor() {
+  const strip = $('song-order-strip'), picker = $('order-pattern');
+  if(!strip || !picker) return;
+  strip.scrollLeft = orderScrollLeft;
+  const index = selectedSongOrderIndex();
+  if(!playing) revealOrderCell(index);
+  picker.addEventListener('change',syncOrderActions);
+  $('order-insert').addEventListener('click',()=>applyOrderEdit('insert',Number(picker.value)));
+  $('order-replace').addEventListener('click',()=>applyOrderEdit('replace',Number(picker.value)));
+  $('order-copy').addEventListener('click',()=>applyOrderEdit('duplicate'));
+  $('order-left').addEventListener('click',()=>applyOrderEdit('move',selectedSongOrderIndex()-1));
+  $('order-right').addEventListener('click',()=>applyOrderEdit('move',selectedSongOrderIndex()+1));
+  $('order-remove').addEventListener('click',()=>applyOrderEdit('remove'));
+  $('order-all').addEventListener('click',()=>applyOrderEdit('all'));
+  strip.addEventListener('click',event=>{
+    const cell=event.target.closest('button[data-order-index]');
+    if(cell) chooseOrderOccurrence(Number(cell.dataset.orderIndex),true);
+  });
+  strip.addEventListener('keydown',event=>{
+    const cell=event.target.closest('button[data-order-index]');
+    if(!cell) return;
+    const i=Number(cell.dataset.orderIndex);
+    let next;
+    if(event.key==='ArrowLeft') next=Math.max(0,i-1);
+    else if(event.key==='ArrowRight') next=Math.min(project.songOrder.length-1,i+1);
+    else if(event.key==='Home') next=0;
+    else if(event.key==='End') next=project.songOrder.length-1;
+    else if(event.key==='Delete') {
+      event.preventDefault();event.stopPropagation();applyOrderEdit('remove',undefined,i);return;
+    } else return;
+    event.preventDefault();event.stopPropagation();
+    if(next!==i) chooseOrderOccurrence(next,true);
+  });
+  let dragged=null;
+  strip.addEventListener('dragstart',event=>{
+    const cell=event.target.closest('button[data-order-index]');
+    if(!cell) return;
+    dragged=Number(cell.dataset.orderIndex);
+    event.dataTransfer.effectAllowed='move';
+    event.dataTransfer.setData('text/plain',String(dragged));
+    cell.classList.add('dragging');
+  });
+  strip.addEventListener('dragover',event=>{
+    if(dragged===null) return;
+    const cell=event.target.closest('button[data-order-index]');
+    if(!cell) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect='move';
+    strip.querySelector('.drop-target')?.classList.remove('drop-target');
+    cell.classList.add('drop-target');
+  });
+  strip.addEventListener('dragleave',event=>{
+    if(!strip.contains(event.relatedTarget)) strip.querySelector('.drop-target')?.classList.remove('drop-target');
+  });
+  strip.addEventListener('drop',event=>{
+    const cell=event.target.closest('button[data-order-index]');
+    if(cell && dragged!==null) {
+      event.preventDefault();
+      const source=dragged;
+      dragged=null;
+      applyOrderEdit('move',Number(cell.dataset.orderIndex),source);
+    }
+  });
+  strip.addEventListener('dragend',()=>{
+    dragged=null;
+    strip.querySelector('.dragging')?.classList.remove('dragging');
+    strip.querySelector('.drop-target')?.classList.remove('drop-target');
+  });
+  syncOrderActions();
+}
 
 function changeBound(input) {
   const key = input.id;
@@ -397,7 +578,7 @@ function changeBound(input) {
     return;
   }
   if (value === old) return;
-  resetTransport(false);
+  if (seq) resetTransport(false); else stopAuditions();
   update(() => {
     if (key !== 'length') {
       current[key] = value;
@@ -420,7 +601,7 @@ function renderEditorFooter() {
   const current = bankItems()[itemIndex()];
   $('editor-footer').innerHTML = tab === 'sequence'
     ? `<span>${current.rows.length} rows <span class="footer-dot">·</span> Empty note continues · pitch-only changes base</span><button id="inspect-macro" class="button">Edit macro</button>`
-    : `<span>${current.loopend} / 256 steps <span class="footer-dot">·</span> Duty 0 mutes</span><button id="piano-audition" class="button" title="Focus keyboard audition">Piano keys</button><div class="base-preview"><label>Preview base<input id="preview-base" type="text" value="${pitchLabel(base)}" aria-label="Preview base pitch"></label></div>`;
+    : `<span>${current.loopend} / 256 steps <span class="footer-dot">·</span> Duty 0 mutes</span><button id="piano-audition" class="button" title="Focus polyphonic keyboard audition">Piano keys</button><div class="base-preview"><label>Preview base<input id="preview-base" type="text" value="${pitchLabel(base)}" aria-label="Preview base pitch"></label></div>`;
   const inspect = $('inspect-macro');
   if (inspect) {
     inspect.addEventListener('click', () => {
@@ -431,14 +612,14 @@ function renderEditorFooter() {
       setTab('macro');
     });
   } else {
-    $('piano-audition').addEventListener('click', () => note('Hold piano keys to play the selected macro. Shift changes octave.'));
+    $('piano-audition').addEventListener('click', () => note('Hold several piano keys to audition the selected macro without interrupting the song. Shift changes octave.'));
     const baseInput = $('preview-base');
     baseInput.addEventListener('change', () => {
       const value = parsePitch(baseInput.value.trim());
       if (value === null) note('Enter a pitch byte (0–255) or a note such as C4+1.');
       else if (value !== base) {
         base = value;
-        resetTransport(false);
+        stopAuditions();
         refreshPlot();
       }
       baseInput.value = pitchLabel(base);
@@ -525,7 +706,7 @@ function renderNoteOptions() {
   if ($('preview-voice')) {
     $('preview-voice').value = String(selectedVoice);
     $('preview-voice').addEventListener('change', e => {
-      resetTransport(false); selectedVoice = Number(e.target.value); setVoiceHeads(); refreshPlot();
+      stopAuditions(); selectedVoice = Number(e.target.value); setVoiceHeads(); refreshPlot();
     });
   }
   $('macro-keys')?.addEventListener('click', macroKeysDialog);
@@ -902,7 +1083,7 @@ function renderRainControls() {
   $('compare').disabled = items.length < 2;
   if (items.length < 2) $('compare').title = 'Add or duplicate an entry to compare';
   $('compare').addEventListener('change', event => {
-    resetTransport(false);
+    if (tab === 'sequence') resetTransport(false);
     compareIndex = event.target.value === '' ? null : Number(event.target.value);
     if (compareIndex !== null && songMode()) update(() => { project.playMode = 'pattern'; });
     else refreshPlot();
@@ -915,9 +1096,19 @@ function renderRainControls() {
 
 let meterFrame = null;
 let meterScales = [[0,255]];
-const auditionMeters = Array(4).fill(null);
+const auditionMeters = Array(AUDITION_COUNT).fill(null);
 const METER_TRAIL = 12;
-const auditionTrails = Array.from({length:4}, () => []);
+const auditionTrails = Array.from({length:AUDITION_COUNT}, () => []);
+// While a song is running, its registers and four voice meters remain song
+// meters. When stopped, show one of the keyboard notes in the selected lane.
+function visualAuditionSlot(voice) {
+  if (auditionState[voice]) return voice;
+  if (playing || tab !== 'macro' || selectedVoice !== voice) return -1;
+  for (let slot = SEQUENCE_AUDITIONS; slot < AUDITION_COUNT; slot++) {
+    if (auditionState[slot]) return slot;
+  }
+  return -1;
+}
 function recordAuditionMeter(voice, sample) {
   auditionMeters[voice] = sample;
   const trail = auditionTrails[voice];
@@ -930,19 +1121,20 @@ function rainBrightness(sample) {
 }
 function updateVoiceMeters() {
   [...$('rain-voices').children].forEach((button, voice) => {
-    const sample = auditionState[voice] ? auditionMeters[voice] : meterFrame?.voices[voice];
-    const audible = !mutedVoices[voice] && sample?.duty > 0 && (sample.volume ?? 255) > 0;
+    const slot = visualAuditionSlot(voice);
+    const sample = slot >= 0 ? auditionMeters[slot] : meterFrame?.voices[voice];
+    const audible = (slot >= SEQUENCE_AUDITIONS || !mutedVoices[voice]) && sample?.duty > 0 && (sample.volume ?? 255) > 0;
     const pitch = sample?.pitch ?? 0;
     const [low, high] = meterScales[unifiedRain ? 0 : voice] ?? [0,255];
     const position = Math.max(0, Math.min(1, (pitch-low)/(high-low || 1)));
     button.style.setProperty('--pitch-position', (position * 100) + '%');
-    const history = auditionState[voice] ? auditionTrails[voice].slice(0,-1).map(s => s) :
+    const history = slot >= 0 ? auditionTrails[slot].slice(0,-1).map(s => s) :
       currentFrame ? frames.slice(-METER_TRAIL-1,-1).map(f => f.voices[voice]) : [];
     const ghosts = button.querySelectorAll('.meter-ghost');
     ghosts.forEach((ghost, i) => {
       const age = i + 1;
       const old = history[history.length - age];
-      if (!old?.duty || old.volume === 0 || mutedVoices[voice]) { ghost.style.opacity = '0'; return; }
+      if (!old?.duty || old.volume === 0 || (slot < SEQUENCE_AUDITIONS && mutedVoices[voice])) { ghost.style.opacity = '0'; return; }
       const x = Math.max(0, Math.min(1, (old.pitch-low)/(high-low || 1)));
       ghost.style.left = (x*100) + '%';
       ghost.style.opacity = String((1-age/(METER_TRAIL+1)) * .72 * rainBrightness(old));
@@ -1093,7 +1285,7 @@ function drawChart() {
   const context = canvas.getContext('2d');
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
   context.clearRect(0, 0, width, height);
-  const live = currentFrame !== null;
+  const live = tab === 'sequence' && currentFrame !== null;
   const staticRows = Math.ceil((height - chartAxis + chartOffset) / stepHeight);
   const {start, offset, localBase, localEnd, view, compareView} = live ? liveWindow() : {
     start: chartStart, offset:chartOffset, localBase:null, localEnd:null,
@@ -1242,7 +1434,7 @@ function drawChart() {
   context.fillRect(0, chartAxis - 1, width, 1);
   $('chart-empty').hidden = visible || compared;
   const shown = live ? currentFrame : preview[previewRowStarts[selected]];
-  meterFrame = shown;
+  meterFrame = currentFrame ?? shown;
   meterScales = scales;
   $('rain-voices').classList.toggle('unified-meters', unifiedRain);
   updateVoiceMeters();
@@ -1275,6 +1467,10 @@ function followSongPattern() {
 }
 
 function updatePlayingRow(follow = true) {
+  if (tab === 'macro') {
+    playingRow(lastPlayingRow)?.classList.remove('playing');
+    lastPlayingRow = null; setFollowPadding(false); return;
+  }
   const row = songMode() && currentFrame?.patternIndex !== patternIndex ? null : chartCursor(currentFrame) ?? null;
   const changed = lastPlayingRow !== row;
   if (changed) {
@@ -1285,7 +1481,7 @@ function updatePlayingRow(follow = true) {
   const active = followingRow();
   const paddingChanged = setFollowPadding(active);
   if (follow && active && (changed || paddingChanged || selected !== row)) centerFollowRow(row);
-  else if (follow && tab === 'macro' && changed && row !== null) keepRowVisible(row);
+
 }
 
 function updateTransport() {
@@ -1300,13 +1496,14 @@ function updateTransport() {
 
 function updateTransportReadout() {
   requestScope();
-  const row = tab === 'sequence' ? currentFrame?.row : null;
+  const row = currentFrame?.row;
   $('seq-step').textContent = row == null ? '---' : digits(row);
   $('tick').textContent = digits(currentFrame?.tick ?? 0, 4);
   updateSongPosition();
+  updateSeekReadout();
   $('status-dot').classList.toggle('active', playing);
   $('play-status').textContent = playing
-    ? tab === 'sequence' && currentFrame?.row === null ? 'Macro tail' : 'Playing'
+    ? currentFrame?.row === null ? 'Macro tail' : 'Playing'
     : currentFrame ? 'Paused' : 'Stopped';
 }
 
@@ -1361,21 +1558,29 @@ function enableAudio() {
         bus.connect(voiceAnalysers[voice]);
         return bus;
       });
+      // Preview notes join only the final mix: they never replace or mute
+      // any song voice nor change the song's four analyser/register lanes.
+      previewBus = audioContext.createGain();
+      previewBus.gain.value = 0;
+      previewGainLevel = 0;
+      previewAnalyser = audioContext.createAnalyser();
+      previewAnalyser.fftSize = SCOPE_FFT;
+      previewBus.connect(previewAnalyser).connect(mixAnalyser);
       sequenceDestination = audioContext.createChannelSplitter(4);
       voiceBuses.forEach((bus, voice) => sequenceDestination.connect(bus, voice));
       syncVoiceGains();
     }
     if (audioMode === 'oscillator' && !audioVoices.length) {
-      const makeVoice = (_, voice) => {
+      const makeVoice = destination => {
         const oscillator = audioContext.createOscillator();
         const gain = audioContext.createGain();
         gain.gain.value = 0;
-        oscillator.connect(gain).connect(voiceBuses[voice]);
+        oscillator.connect(gain).connect(destination);
         oscillator.start();
         return {oscillator, gain};
       };
-      audioVoices = VOICES.map(makeVoice);
-      auditionVoices = VOICES.map(makeVoice);
+      audioVoices = voiceBuses.map(makeVoice);
+      auditionVoices = Array.from({length:AUDITION_COUNT}, (_, voice) => makeVoice(auditionDestination(voice)));
     }
     audioContext.resume().catch(audioFailed);
   } catch {
@@ -1437,8 +1642,9 @@ function prepareScopes() {
 
 function updateScopeRegisters() {
   [...$('scope-registers').children].forEach((card, voice) => {
-    const sample = auditionState[voice] ? auditionMeters[voice] : meterFrame?.voices[voice];
-    const muted = mutedVoices[voice] || audioMuted;
+    const slot = visualAuditionSlot(voice);
+    const sample = slot >= 0 ? auditionMeters[slot] : meterFrame?.voices[voice];
+    const muted = (slot < SEQUENCE_AUDITIONS && mutedVoices[voice]) || audioMuted;
     const value = (field, label) => {
       const node = card.querySelector('[data-register="' + field + '"]');
       if (node.textContent !== label) node.textContent = label;
@@ -1512,18 +1718,39 @@ function drawScope() {
     && (playing || auditionState.some(Boolean));
   if (unifiedRain) plotScope($('audio-scope'), mixAnalyser, '#d2e2ed', true, live, 'Summed audio waveform');
   else for (let voice = 0; voice < 4; voice++) {
-    plotScope($('voice-scope-' + voice), voiceAnalysers[voice], colors[voice], false, live, 'Voice ' + (voice+1) + ' waveform');
+    const preview = visualAuditionSlot(voice) >= SEQUENCE_AUDITIONS;
+    plotScope($('voice-scope-' + voice), preview ? previewAnalyser : voiceAnalysers[voice], colors[voice], preview, live,
+      preview ? 'Preview chord waveform' : 'Voice ' + (voice+1) + ' waveform');
   }
   if (live) requestScope();
 }
 
+function auditionDestination(voice) {
+  return voice < SEQUENCE_AUDITIONS ? voiceBuses[voice] : previewBus;
+}
+
+function updatePreviewGain() {
+  if (!previewBus || !audioContext) return;
+  const notes = auditionState.slice(SEQUENCE_AUDITIONS).filter(Boolean).length;
+  // Reserve headroom for the four independent song voices; only the
+  // audition mix changes level when a larger keyboard chord is played.
+  const level = notes ? Math.min(.85, 3 / notes) : 0;
+  if (level !== previewGainLevel) {
+    previewGainLevel = level;
+    previewBus.gain.setTargetAtTime(level, audioContext.currentTime, .003);
+  }
+}
+
 function updateAuditionStatus() {
+  updatePreviewGain();
   requestScope();
   updateVoiceMeters();
   const status = $('audition-state');
   if (!status) return;
-  const live = auditionState.flatMap((v,i) => v ? [(v.phase === 'release' ? 'Release' : 'Held') + ' V' + (i+1) + ' · ' + macroId(v.macro)] : []);
-  status.textContent = live.join(' / ') || 'Ready';
+  const live = auditionState.flatMap((v,i) => v ? [
+    (v.phase === 'release' ? 'Release' : 'Held') + (i < SEQUENCE_AUDITIONS ? ' V' + (i+1) : ' ' + pitchLabel(v.base)) + ' · ' + macroId(v.macro)
+  ] : []);
+  status.textContent = live.slice(0,4).join(' / ') + (live.length > 4 ? ' / +' + (live.length-4) : '') || 'Ready';
   status.dataset.phase = auditionState.some(v => v?.phase === 'held') ? 'held' : auditionState.some(Boolean) ? 'release' : 'idle';
 }
 function stepAudition(voice) {
@@ -1537,7 +1764,7 @@ function replaceAuditionBuffer(voice) {
   auditionStreams[voice] = null;
   auditionAhead[voice] = auditionState[voice] && {...auditionState[voice]};
   if (auditionAhead[voice]) {
-    auditionStreams[voice] = new BufferedStream(audioContext, voiceBuses[voice], 1,
+    auditionStreams[voice] = new BufferedStream(audioContext, auditionDestination(voice), 1,
       {lookahead: .12, chunkFrames: 3, lead: .012});
   }
 }
@@ -1562,14 +1789,14 @@ function pumpAuditionBuffer(voice) {
 function runAuditions() {
   if (audioMode === 'buffer') {
     try {
-      for (let voice = 0; voice < 4; voice++) pumpAuditionBuffer(voice);
+      for (let voice = 0; voice < AUDITION_COUNT; voice++) pumpAuditionBuffer(voice);
     } catch {
       audioFailed();
       return;
     }
   } else {
     const now = performance.now();
-    for (let voice = 0; voice < 4; voice++) {
+    for (let voice = 0; voice < AUDITION_COUNT; voice++) {
       let count = 0;
       while (auditionState[voice] && now >= auditionDue[voice] && count++ < 32) {
         stepAudition(voice);
@@ -1584,6 +1811,11 @@ function runAuditions() {
     clearInterval(auditionTimer);
     auditionTimer = undefined;
   }
+}
+
+function beginMacroAudition(key, pitch) {
+  const slot = auditionSlot(auditionState, key, SEQUENCE_AUDITIONS);
+  if (slot >= 0) beginAudition(key, slot, pitch);
 }
 
 function beginAudition(key, voice, pitch) {
@@ -1665,10 +1897,11 @@ function acceptSequenceFrame(entry) {
 
 function pumpSequenceBuffer() {
   if (!sequenceStream) {
-    sequenceStream = new BufferedStream(audioContext, sequenceDestination, 4);
+    sequenceStream = new BufferedStream(audioContext, sequenceDestination, 4, {lookahead: backgroundAudio ? 3 : .25});
     renderClock = copyClock(clock);
     renderCompareClock = copyClock(compareClock);
   }
+  sequenceStream.lookahead = backgroundAudio ? 3 : .25;
   return sequenceStream.pump(produceSequenceFrame, acceptSequenceFrame);
 }
 
@@ -1689,7 +1922,7 @@ function rebaseWallClock() {
 
 function runClock() {
   if (!playing) return;
-  if (audioMode === 'buffer' && !audioMuted && audioContext) {
+  if (sequenceUsesBuffer() && !audioMuted && audioContext) {
     try {
       if (!pumpSequenceBuffer()) return;
     } catch {
@@ -1700,29 +1933,87 @@ function runClock() {
     const target = playOriginTick + Math.floor((performance.now() - playOrigin) / period);
     if (target < clock.tick) return;
     while (clock.tick <= target) tickOnce();
-    if (audioMode === 'oscillator') soundFrame(currentFrame);
+    if (!sequenceUsesBuffer() && audioMode === 'oscillator') soundFrame(currentFrame);
   }
-  followSongPattern();
-  updatePlayingRow();
-  updateTransportReadout();
-  requestPlot();
+  if (!document.hidden) {
+    followSongPattern();
+    updatePlayingRow();
+    updateTransportReadout();
+    requestPlot();
+  }
 }
 
-function startAtCursor(row, fromCursor = true) {
-  const orderIndex = songMode() && fromCursor ? project.songOrder.indexOf(patternIndex) : 0;
-  if (orderIndex < 0) return note('This pattern is not in the song order. Use Pattern mode to play it.');
-  resetTransport(false);
-  const speed=playbackSpeed();
-  if (songMode()) {
-    if (fromCursor) {
-      if (row >= songPatternEnd(currentPattern())) return note('Cursor is past the song pattern end. Use Pattern mode or change loop end.');
-      clock = clockAtSongRow(project, speed, orderIndex, row);
-    }
-  } else {
-    clock=clockAtRow(playbackPattern(),project.macros,speed,row,playbackTempo());
-    if(compareIndex!==null)compareClock=clockAtRow(playbackPattern(compareIndex),project.macros,speed,row,playbackTempo());
+function seekTimeline() {
+  const index = playing || currentFrame ? transportPatternIndex : patternIndex;
+  if (!timelineCache || timelineCache.index !== index) {
+    timelineCache = {index, ...transportTimeline(project, index)};
   }
-  togglePlay();
+  return timelineCache;
+}
+
+const formatSongTime = tick => {
+  const secs = Math.floor(tick / HZ);
+  return Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2,'0');
+};
+function updateSeekReadout() {
+  const slider = $('seek-position'), output = $('seek-time');
+  if (!slider || !output) return;
+  const timeline = seekTimeline();
+  slider.max = Math.max(0, timeline.rows.length - 1);
+  const found = currentFrame?.row == null ? 0 : (transportSongMode()
+    ? timeline.starts[currentFrame.orderIndex] + currentFrame.row : currentFrame.row);
+  const index = Math.max(0, Math.min(slider.max, found || 0));
+  if (!seekDragging) slider.value = index;
+  const dest = timeline.rows[Number(slider.value)];
+  output.textContent = formatSongTime((dest?.tick ?? 0) + (!seekDragging ? currentFrame?.frameInRow ?? 0 : 0)) + ' / ' + formatSongTime(timeline.ticks);
+  slider.setAttribute('aria-valuetext', output.textContent + (dest ? ' · ' + patternId(dest.patternIndex) + ' row ' + digits(dest.row) : ''));
+}
+
+function resumeTransport() {
+  enableAudio();
+  playing = true;
+  rebaseWallClock();
+  runClock();
+  timer = setInterval(runClock, 6);
+  updateTransport();
+}
+
+function seekToOrderRow(orderIndex, row, resume = playing) {
+  if (!inRange(orderIndex,0,project.songOrder.length-1)) return;
+  const targetIndex = project.songOrder[orderIndex];
+  row = Math.max(0, Math.min(row, songPatternEnd(project.patterns[targetIndex]) - 1));
+  resetTransport(false);
+  selectedOrderIndex = orderIndex;
+  patternIndex = targetIndex;
+  transportPatternIndex = targetIndex;
+  transportCompareIndex = null;
+  if (tab === 'sequence') selected = row;
+  clock = clockAtSongRow(project, project.framesPerRow, orderIndex, row);
+  currentFrame = advancePlayback(copyClock(clock));
+  chartStart = row;
+  chartOffset = 0;
+  if (tab === 'sequence') { render(); keepRowVisible(row); }
+  else updateTransport();
+  if (resume) resumeTransport();
+}
+function seekToPatternRow(row, resume = playing) {
+  resetTransport(false);
+  transportPatternIndex = patternIndex;
+  transportCompareIndex = tab === 'sequence' ? compareIndex : null;
+  if (tab === 'sequence') selected = row;
+  clock = clockAtRow(project.patterns[transportPatternIndex],project.macros,project.framesPerRow,row,project.tempo);
+  if(transportCompareIndex!==null)compareClock=clockAtRow(project.patterns[transportCompareIndex],project.macros,project.framesPerRow,row,project.tempo);
+  currentFrame = advancePlayback(copyClock(clock));
+  if (tab === 'sequence') { chartStart = row; chartOffset=0; render(); keepRowVisible(row); }
+  else updateTransport();
+  if (resume) resumeTransport();
+}
+function startAtCursor(row, fromCursor = true) {
+  if (transportSongMode()) {
+    const index = fromCursor && tab === 'sequence' ? selectedSongOrderIndex() : 0;
+    if (index < 0) return note('This pattern is not in the song order. Use Pattern mode to play it.');
+    seekToOrderRow(index, fromCursor && tab === 'sequence' ? row : 0, true);
+  } else seekToPatternRow(fromCursor && tab === 'sequence' ? row : 0, true);
 }
 
 function togglePlay() {
@@ -1731,13 +2022,10 @@ function togglePlay() {
     playing = false;
     clearInterval(timer);
     silence();
-  } else {
-    enableAudio();
-    playing = true;
-    rebaseWallClock();
-    runClock();
-    timer = setInterval(runClock, 6);
-  }
+  } else if (!currentFrame) {
+    startAtCursor(tab === 'sequence' ? selected : 0, tab === 'sequence');
+    return;
+  } else resumeTransport();
   updateTransport();
 }
 
@@ -1751,6 +2039,9 @@ function resetTransport(draw = true) {
   frames = [];
   compareFrames = [];
   currentFrame = null;
+  transportPatternIndex = patternIndex;
+  transportCompareIndex = tab === 'sequence' ? compareIndex : null;
+  timelineCache = null;
   updatePlayingRow(false);
   updateTransport();
   if (draw) syncChartScroll();
@@ -1811,6 +2102,8 @@ function loadProject(incoming) {
   update(() => {
     project = projectFromJSON(incoming);
     patternIndex = 0;
+    selectedOrderIndex = 0;
+    orderScrollLeft = 0;
     macroIndex = 0;
     compareIndex = null;
     tab = 'sequence';
@@ -1900,15 +2193,15 @@ function exportDialog() {
 function showGuide() {
   openDialog('Tracker guide', `
     <p><strong>Sequence.</strong> Each row lasts Speed frames (6 by default). A frame is one 60 Hz tick. A note with a macro index triggers that voice; a pitch-only note changes the base without restarting the running macro. An empty cell continues the current macro. Retriggers start at macro step 0, including when they select the same macro.</p>
-    <p><strong>Song order.</strong> Song plays the full arrangement (P01, P02, … by default), continuously carrying active macros into the next pattern. Edit Order to rearrange or repeat patterns; Loop song wraps the order. Each entry plays once, from row 0 to loop end when the pattern loop is enabled, otherwise its full length. Pattern mode auditions only the selected pattern and respects its individual loop start/end. Comparing patterns switches to Pattern mode. Shift+Space starts at the first occurrence of the selected pattern in Song mode.</p>
+    <p><strong>Song order.</strong> Song plays the full arrangement (P01, P02, … by default), continuously carrying active macros into the next pattern. Edit Order to rearrange or repeat patterns; Loop song wraps the order. Each entry plays once, from row 0 to loop end when the pattern loop is enabled, otherwise its full length. Pattern mode auditions only the selected pattern and respects its individual loop start/end. Comparing patterns switches to Pattern mode. Shift+Space starts at the selected order occurrence in Song mode. Drag the transport seek bar to jump to another position.</p>
     <p><strong>Volume.</strong> The inline sequence V column accepts hexadecimal 0–F in Edit mode. Blank leaves the volume unchanged, and volume-only edits never retrigger a macro. Macro Volume is 0–255 per frame. Output amplitude = macro volume × inline volume / 15; PWM duty remains independent. Hardware needs separate amplitude control to reproduce this.</p>
     <p><strong>Tempo.</strong> At tempo 150, Speed is frames/row. Other tempos distribute Speed × 150 / tempo across whole 60 Hz frames; macro timing is unchanged.</p>
     <p><strong>Macros.</strong> Edit <code>pitches[256]</code> and <code>duties[256]</code> with ABS or REL on each step. A byte spans 64 semitones in four fine steps each. REL adds the offset to the current base and wraps at 256. Enter a pitch byte (0–255), or use a signed REL offset (−128 to +127). Sequence pitch also accepts notes such as C4+1.</p>
     <p><strong>Timing.</strong> Macros advance every 60 Hz frame; the sequence advances once per Speed frames (6 = 10 rows/second). Changing Speed during playback takes effect at the next row. Loop end is exclusive. In a macro it also sets the active length. Duty 0 mutes that step while its macro clock advances. When a finite sequence ends, the macros keep looping. Stop resets all voices to muted.</p>
     <p><strong>Follow-mode.</strong> In Sequence, keep the audible row and the selection centered, with Rainfall aligned beside it. Turn Follow-mode off to browse and edit without moving the cursor automatically.</p>
     <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Unified overlays the four voices on one pitch axis. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
-    <p><strong>Piano entry.</strong> In Macros, press piano keys to audition the selected macro on the preview voice. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the bottom row to octave 2 or raise the top row to octave 5. Hold a key to audition the selected Macro at 60 Hz, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row.</p>
-    <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison. Stop cancels all scheduled audio, including live audition and release.</p>
+    <p><strong>Piano entry.</strong> In Macros, press piano keys to audition the selected macro on the preview voice. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the bottom row to octave 2 or raise the top row to octave 5. Hold a key to audition the selected Macro at 60 Hz, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row. The Play button starts from the cursor when stopped, and the seek bar jumps to a row even while playing.</p>
+    <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead (3 seconds while hidden). Playback continues in a background tab or the Macros editor; the browser may still suspend audio when the device sleeps. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison. Stop cancels all scheduled audio, including live audition and release.</p>
     <p><strong>Examples.</strong> Open an original song or a macro experiment from Examples. Each has editable patterns and macros for comparison, playback, and export.</p>
     <p><strong>Editing.</strong> Use Up, Down, or Enter to move through cells. Paste tab-separated sequence pitch, macro and volume columns or macro pitch, duty and volume columns. Save stores a version in this browser. Export JSON for a portable copy.</p>`);
 }
@@ -1933,6 +2226,16 @@ $('tracker').addEventListener('click', event => {
     const pitch = playingRow(row).querySelector('[data-field=pitch]');
     pitch.defaultValue = pitch.value;
   }
+});
+
+$('tracker').addEventListener('dblclick', event => {
+  const target = event.target.closest('button.row-select');
+  if (tab !== 'sequence' || !target) return;
+  const row = Number(target.dataset.row);
+  if (transportSongMode()) {
+    const orderIndex=selectedSongOrderIndex();
+    if (orderIndex >= 0) seekToOrderRow(orderIndex,row,playing);
+  } else seekToPatternRow(row,playing);
 });
 
 $('tracker').addEventListener('change', event => {
@@ -2002,7 +2305,7 @@ $('tracker').addEventListener('keydown', event => {
 });
 
 function syncChartScroll() {
-  if (currentFrame !== null) { if (followingRow()) requestPlot(); return; }
+  if (tab === 'sequence' && currentFrame !== null) { if (followingRow()) requestPlot(); return; }
   const top = $('grid-scroll').scrollTop;
   chartStart = Math.min(maxChartStart(), Math.floor(top / stepHeight));
   chartOffset = top % stepHeight;
@@ -2014,7 +2317,7 @@ $('grid-scroll').addEventListener('scroll', syncChartScroll);
 $('rain-voices').addEventListener('click', event => {
   const button = event.target.closest('[data-voice]');
   if (!button) return;
-  if (event.shiftKey) {if(tab==='macro')resetTransport(false);selectedVoice=Number(button.dataset.voice);setVoiceHeads();updateInspect();renderNoteOptions();refreshPlot();} else toggleVoiceMute(Number(button.dataset.voice));
+  if (event.shiftKey) {if(tab==='macro')stopAuditions();selectedVoice=Number(button.dataset.voice);setVoiceHeads();updateInspect();renderNoteOptions();refreshPlot();} else toggleVoiceMute(Number(button.dataset.voice));
 });
 
 $('rainfall').addEventListener('click', event => {
@@ -2049,6 +2352,18 @@ document.querySelector('.tabs').addEventListener('keydown', event => {
   $('tab-' + next).focus();
 });
 $('play').addEventListener('click', togglePlay);
+$('seek-position').addEventListener('input', () => {seekDragging = true; updateSeekReadout();});
+$('seek-position').addEventListener('change', () => {
+  const value = Number($('seek-position').value);
+  const destination = seekTimeline().rows[value];
+  const resume = playing;
+  seekDragging = false;
+  if (!destination) return;
+  if (transportSongMode()) seekToOrderRow(destination.orderIndex,destination.row,resume);
+  else {patternIndex=destination.patternIndex;seekToPatternRow(destination.row,resume);}
+});
+$('seek-position').addEventListener('blur', () => {seekDragging=false;updateSeekReadout();});
+
 $('stop').addEventListener('click', () => resetTransport());
 function adjustSpeed(delta) {
   const speed = Math.max(1, Math.min(MAX_FRAMES_PER_ROW, project.framesPerRow + delta));
@@ -2060,6 +2375,7 @@ $('speed-minus').addEventListener('click', () => adjustSpeed(-1));
 $('speed-plus').addEventListener('click', () => adjustSpeed(1));
 $('step').addEventListener('click', () => {
   if (playing) return;
+  if (!currentFrame) transportPatternIndex=patternIndex;
   tickOnce();
   followSongPattern();
   updatePlayingRow();
@@ -2148,7 +2464,7 @@ document.addEventListener('keydown', event => {
     const pitch = pianoKeyPitch(event.code, event.shiftKey);
     if (pitch !== null) {
       event.preventDefault();
-      if (!event.repeat) beginAudition(event.code, selectedVoice, pitch);
+      if (!event.repeat) beginMacroAudition(event.code, pitch);
       return;
     }
   }
@@ -2162,14 +2478,28 @@ document.addEventListener('keydown', event => {
     if (noteEdit && tab === 'sequence') focusPitch(selected, selectedVoice);
   } else if (event.code === 'Space' && !editing && (!event.target.closest('button') || event.target.matches('.row-select'))) {
     event.preventDefault();
-    if (!event.repeat) {if (event.shiftKey) startAtCursor(selected); else if (playing) togglePlay(); else startAtCursor(0,false);}
+    if (!event.repeat) {if (event.shiftKey) startAtCursor(selected); else if (playing || currentFrame) togglePlay(); else startAtCursor(0,false);}
   }
 });
 
 window.addEventListener('keyup', event => endAudition(event.code));
 window.addEventListener('blur', stopAuditions);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {stopAuditions(); if (playing) togglePlay();}
+  // Audio scheduling follows the WebAudio clock rather than a visible frame.
+  // Hidden pages get extra queued PCM to tolerate throttled JS timers.
+  const wasBuffered = sequenceUsesBuffer();
+  if (playing) runClock();
+  stopAuditions();
+  backgroundAudio = document.hidden;
+  const isBuffered = sequenceUsesBuffer();
+  if (playing && wasBuffered !== isBuffered) {
+    silence(true);
+    rebaseWallClock();
+    if (!isBuffered) soundFrame(currentFrame ?? {voices:[null,null,null,null]});
+  }
+  if (playing && wasBuffered && isBuffered && !document.hidden) trimSequenceBuffer();
+  if (playing) runClock();
+  if (!document.hidden) { followSongPattern(); updatePlayingRow(); updateTransport(); requestPlot(); }
 });
 new ResizeObserver(() => {
   if (followingRow()) { setFollowPadding(true); centerFollowRow(currentFrame.row); }

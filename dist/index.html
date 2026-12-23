@@ -79,6 +79,11 @@
       <span class="transport-status"><i id="status-dot"></i><span id="play-status">Stopped</span></span>
       <button id="audio" class="icon" aria-label="Mute audio preview" aria-pressed="false" title="Mute audio preview"><svg><use href="#i-volume"/></svg></button>
     </div>
+    <div class="transport-seek" aria-label="Playback position">
+      <label for="seek-position">Seek</label>
+      <input id="seek-position" type="range" min="0" max="0" value="0" step="1" aria-label="Seek playback position">
+      <output id="seek-time" for="seek-position">0:00 / 0:00</output>
+    </div>
   </section>
 
   <div class="panels">
