@@ -16,7 +16,7 @@ A browser-based four-voice PWM music workstation inspired by classic trackers, b
 
 ## Try it
 
-Open the live tracker, choose **Open → Browse examples**, and select a song or experiment. For editing, enable Edit mode and select a sequence cell. Play with the computer keyboard or edit the macro directly.
+First-time visitors open **The Long Way Home** by Claude. Returning visitors keep their autosaved project. Choose **Open → Browse examples** to switch to another song or experiment. For editing, enable Edit mode and select a sequence cell. Play with the computer keyboard or edit the macro directly.
 
 | Example | Composer | Description |
 | --- | --- | --- |
