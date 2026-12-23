@@ -1,4 +1,4 @@
-import {MAX_SONG_ORDER,songPatternEnd} from './engine.mjs';
+import {MAX_SONG_ORDER} from './engine.mjs';
 
 // A pattern can occur several times. Prefer the explicitly selected occurrence;
 // a bank selection without an occurrence falls back to its first appearance.
@@ -50,10 +50,11 @@ export function transportJump(project, direction, patternIndex, occurrence, fram
     const target = direction==='first' ? 0 : direction==='last' ? last :
       clamp(current+(direction==='previous'?-1:1),last);
     const pattern = project.songOrder[target];
-    return {orderIndex:target,patternIndex:pattern,row:direction==='last'?songPatternEnd(project.patterns[pattern])-1:0};
+    return {orderIndex:target,patternIndex:pattern,row:0};
   }
   const current=clamp(patternIndex,project.patterns.length-1);
-  const target=direction==='previous'?clamp(current-1,project.patterns.length-1):
-    direction==='next'?clamp(current+1,project.patterns.length-1):current;
-  return {patternIndex:target,row:direction==='last'?project.patterns[target].rows.length-1:0};
+  const last=project.patterns.length-1;
+  const target=direction==='first'?0:direction==='last'?last:
+    clamp(current+(direction==='previous'?-1:1),last);
+  return {patternIndex:target,row:0};
 }
