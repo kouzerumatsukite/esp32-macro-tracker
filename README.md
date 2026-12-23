@@ -21,6 +21,8 @@ Open the live tracker, choose **Open → Browse examples**, and select a song or
 | Plainland | Kouzerumatsukite | Adapted from the original Dn-FamiTracker composition, including slides and independent volume |
 | Tiny Victory Paws | CutieDot | Playful D-major fox theme |
 | Starlight Scribbles | CutieDot | Gentle C-major / A-minor night theme |
+| Tiny RAM, Big Sky | Astra | G-major climb with glass bells |
+| Pocket Sunrise | Sol | E-major 6/8 tune with a C-sharp minor bridge |
 
 Other built-in examples demonstrate macro looping, legato, fine pitch and PWM duty. The songs are editable projects, not audio recordings.
 

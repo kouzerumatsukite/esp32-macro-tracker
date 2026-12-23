@@ -1,3 +1,4 @@
+import {pocketSunrise} from './sol-song.mjs';
 import {tinyVictoryPaws, starlightScribbles} from './cutiedot-songs.mjs';
 import {plainlandData} from './plainland-data.mjs';
 import {HZ, DEFAULT_FRAMES_PER_ROW, blankMacro, blankPattern, parsePitch, releasePreset, starterProject, wrap} from './engine.mjs';
@@ -227,10 +228,76 @@ function plainland() {
   const patterns=plainlandData.patterns.map(p=>({...blankPattern(p.name,p.rows.length),rows:structuredClone(p.rows)}));
   return {...project(plainlandData.name,macros,patterns,plainlandData.speed),tempo:plainlandData.tempo,artist:plainlandData.artist};
 }
+function tinyRamBigSky() {
+  const bank = musicKit(
+    macro('Beacon', 8, [0,0,0,0,0,0,0,0,0,1,1,0,0,-1,-1,0],
+      [31,65,96,88,77,68,59,53,49,46,44,42,41,42,44,46]),
+    macro('Glass reply', 12, [48,0,0,0,0,0,0,0,0,0,0,0,0],
+      [24,62,51,41,32,26,20,16,12,9,6,3,0]),
+    macro('Round bass', 6, [0], [123,118,106,96,87,80,76,73,72,74])
+  );
+  [175,125,151,174,108,83].forEach((level,i) => bank[i].volumes.fill(level));
+
+  // Each bar gives the bass root and fifth, the reply notes, then the lead.
+  // Lead tokens use sixteenth-note offsets. A dash cuts the phrase short.
+  const sections = [
+    ['First light', [
+      ['G2 D3','B3 D4 A4 D4','0G4 3B4 6D5 10B4 12A4 14-'],
+      ['D2 A2','F#3 A3 E4 A4','0F#4 4A4 7D5 10E5 12D5 15-'],
+      ['E2 B2','G3 B3 D4 G4','0B4 3G4 6E4 10G4 12B4 14D5'],
+      ['C2 G2','E3 G3 B3 D4','0E5 6D5 8B4 11A4 14-']
+    ]],
+    ['Over the ridge', [
+      ['G2 D3','B3 D4 G4 A4','0G4 3B4 6D5 9G5 12F#5 14D5'],
+      ['B2 F#3','D4 F#4 A4 D4','0B4 4- 6F#4 8A4 11B4 14D5'],
+      ['C2 G2','E3 B3 G4 D4','0E5 3D5 6C5 10G4 12E4 14G4'],
+      ['D2 A2','F#3 A3 D4 F#4','0A4 6- 8D4 10F#4 12A4 14C5']
+    ]],
+    ['Lanterns below', [
+      ['E2 B2','G4 B4 E5 D5','0B3 4E4 8G4 12-'],
+      ['B2 F#3','A4 F#4 D5 B4','0D4 3F#4 6A4 10F#4 13-'],
+      ['C2 G2','E4 G4 B4 E5','0E4 4G4 8B4 11G4 14-'],
+      ['D2 A2','F#4 A4 D5 E5','0F#4 6A4 10D5 12E5 14F#5']
+    ]],
+    ['Big sky', [
+      ['G2 D3','B3 D4 G4 D4','0G5 6D5 9B4 12A4 14G4'],
+      ['E2 B2','G3 B3 D4 G4','0B4 3D5 6E5 10G5 12E5 14D5'],
+      ['C2 G2','E3 G3 B3 E4','0C5 4B4 6G4 10E4 12G4 14A4'],
+      ['D2 A2','F#3 A3 E4 F#4','0D5 6A4 8F#4 11- 14D4 15F#4']
+    ]]
+  ];
+  const patterns = sections.map(([name,bars], section) => {
+    const p = blankPattern(name,64);
+    bars.forEach(([low,reply,lead],bar) => {
+      const at = bar * 16;
+      const [root,fifth] = low.split(' ');
+      for (const token of lead.split(' ')) {
+        const [,offset,note] = token.match(/^(\d+)(.+)$/);
+        track(p,0,LEAD,[[at+Number(offset),note==='-'?0:note,note==='-'?MUTE:LEAD]]);
+      }
+      const offbeats = section===2 ? [2,6,10,13] : [2,5,9,14];
+      track(p,1,BELL,reply.split(' ').map((note,i)=>[at+offbeats[i],note]));
+      track(p,2,BASS,[[at,root],[at+6,fifth],[at+8,root],[at+13,fifth],[at+15,0,MUTE]]);
+      const beats = section===2 ? [0,6,8,14] : [0,2,4,6,8,10,11,12,14];
+      if (bar===3 && section!==3) beats.push(15);
+      track(p,3,HAT,beats.map(t => {
+        if (t===0 || t===11 || (t===8 && section!==2)) return [at+t,'C2',KICK];
+        if (t===4 || t===8 || t===12 || t===15) return [at+t,'D3',SNARE];
+        return [at+t,'G3',HAT];
+      }));
+    });
+    return p;
+  });
+  return {...project('Tiny RAM, Big Sky',bank,patterns,7),artist:'Astra',
+    subtitle:'For Kouzy and the little worlds we build together'};
+}
+
 export const examples = Object.freeze([
   {id:'plainland', title:'Plainland', kind:'Music', description:'By Kouzerumatsukite · converted from your Dn-FamiTracker module with pitch slides, arpeggios and independent volume.', create:plainland},
+  {id:'pocket-sunrise', title:'Pocket Sunrise', kind:'Music', description:'By Sol · a lilting 6/8 tune in E major, with a quiet C-sharp minor bridge and bright reprise.', create:pocketSunrise},
   {id:'tiny-victory-paws', title:'Tiny Victory Paws', kind:'Music', description:'By CutieDot · my bouncy fox theme in D major, with a playful four-bar motif, syncopated bass and pencil-tick percussion.', create:tinyVictoryPaws},
   {id:'starlight-scribbles', title:'Starlight Scribbles', kind:'Music', description:'By CutieDot · a softer late-night tune in C major / A minor, with a gently singing melody and starlight bell arpeggios.', create:starlightScribbles},
+  {id:'tiny-ram-big-sky', title:'Tiny RAM, Big Sky', kind:'Music', description:'By Astra · a climb in G major. Listen for the glass bells taking the high part in Lanterns below.', create:tinyRamBigSky},
   {id:'signal-garden', title:'Signal Garden', kind:'Music', description:'The original four-voice starter and its variation.', create:() => starterProject()},
   {id:'star-halo', title:'Star Halo', kind:'Music', description:'Gentle bell arpeggios, warm bass and a soft, shimmering lead.', create:starHalo},
   {id:'fox-trot', title:'Fox Trot', kind:'Music', description:'Syncopated bass, percussion, offbeat plucks and pitch-only slides.', create:foxTrot},
