@@ -228,13 +228,19 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .audition-state[data-phase=release] { color:#ffc681; }
 @media(max-width:580px){ .note-options {padding:6px 8px;gap:5px} .note-selects{gap:5px} .note-actions{gap:5px} .note-options label {font-size:.69rem} }
 
-.audition-bar { display:grid; grid-template-columns:42px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); gap:2px 0; align-items:stretch; height:76px; min-height:64px; padding:3px 0; border-bottom:1px solid var(--line); color:var(--muted); font-size:.75rem; }
+.audition-bar,.voice-scope-panel { display:grid; grid-template-columns:42px minmax(0,1fr); gap:2px 0; align-items:stretch; padding:3px 0; border-bottom:1px solid var(--line); color:var(--muted); font-size:.75rem; min-width:0; }
+.audition-bar {grid-template-rows:minmax(0,1fr) auto;height:106px;min-height:106px;}
+.voice-scope-panel {grid-template-rows:minmax(0,1fr);height:80px;min-height:80px;}
+.voice-scope-panel .scope-meta {grid-row:1;}
+.voice-scope-panel .scope-traces {grid-row:1;}
+.scope-voice-label {font:650 .65rem var(--mono);color:var(--voice);text-align:center;pointer-events:none;}
+.voice-scope-panel .scope-trace {display:grid;grid-template-rows:auto minmax(0,1fr);gap:2px;}
 .scope-meta { grid-column:1; grid-row:1/3; min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:center; line-height:1.3; gap:2px; overflow:hidden; }
 .scope-meta strong { color:var(--text); font:650 .65rem var(--mono); white-space:nowrap; }
 .scope-meta > span { font:.62rem var(--mono); white-space:nowrap; }
 .scope-meta .audition-state { margin:0; max-width:100%; font-size:.57rem; overflow:hidden; text-overflow:ellipsis; }
 .scope-registers, .scope-traces { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); grid-column:2; min-width:0; }
-.scope-registers { grid-row:1; }
+.scope-registers { grid-row:2; }
 .scope-register { min-width:0; padding:0 3px; border-left:1px solid #354050; font:.68rem/1.25 var(--mono); white-space:nowrap; }
 .scope-register .register-line { display:flex; justify-content:space-between; align-items:center; gap:2px; overflow:hidden; white-space:nowrap; }
 .scope-register .register-line:first-child { color:var(--voice); font-weight:650; }
@@ -242,10 +248,10 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .scope-register[data-muted=true] { opacity:.50; }
 .scope-traces { grid-row:2; min-height:0; }
 .scope-trace { min-width:0; min-height:0; padding:0 2px; border-left:1px solid #354050; }
-.scope-mix { grid-column:2; grid-row:2; min-width:0; min-height:0; padding:0 2px; }
+.scope-mix { grid-column:2; grid-row:1; min-width:0; min-height:0; padding:0 2px; }
 .scope-trace canvas, .scope-mix canvas { display:block; width:100%; height:100%; min-width:0; min-height:0; background:#11161d; border:1px solid #354050; border-radius:3px; }
 @media(max-width:580px) { .scope-register { font-size:.61rem; padding-inline:2px; } }
-@media(min-width:1000px) { .audition-bar {height:var(--note-bar-height,88px);min-height:88px;} }
+@media(min-width:1000px) { .audition-bar {height:var(--note-bar-height,106px);} .voice-scope-panel {height:var(--voice-scope-height,80px);} }
 
 .tracker:not(.macro) .cell-input { caret-color:transparent; cursor:cell; user-select:none; }
 .tracker:not(.macro) .cell-input:focus { background:#273b2d; box-shadow:inset 0 0 0 1px var(--voice); }
@@ -319,8 +325,7 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .song-controls {display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:9px 13px;margin-bottom:16px;min-width:0;font-size:.8125rem;}
 .transport {margin-bottom:10px;}
 .order-heading {font-size:.9rem;font-weight:650;line-height:1;margin:0 9px 0 0;white-space:nowrap;}
-.editor-align {display:none;}
-@media(min-width:1000px){.editor-align{display:block;height:var(--editor-align-pad,0px);background:var(--surface);}}
+
 .song-controls[hidden] {display:none;}
 .song-mode-group {display:inline-flex;gap:3px;}
 .song-controls .button {min-height:30px;padding-inline:9px;font-size:.8125rem;}

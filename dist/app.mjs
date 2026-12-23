@@ -1691,7 +1691,7 @@ function prepareScopes() {
     '<div class="register-line"><span data-register="pitch">---</span><span data-register="macro">---</span></div>' +
     '<div class="register-line"><span data-register="step">S–</span><span data-register="duty">D–</span><span data-register="volume">V–</span></div></div>').join('');
   $('scope-traces').innerHTML = VOICES.map((_, v) =>
-    '<div class="scope-trace scope-control" role="button" tabindex="0" data-scope-voice="' + v + '" style="' + voiceStyle(v) + '"><canvas id="voice-scope-' + v + '" role="img" aria-label="Voice ' + (v+1) + ' waveform" title="Actual voice audio · centered rising edge · 20 ms"></canvas></div>').join('');
+    '<div class="scope-trace scope-control" role="button" tabindex="0" data-scope-voice="' + v + '" style="' + voiceStyle(v) + '"><span class="scope-voice-label">V' + (v+1) + '</span><canvas id="voice-scope-' + v + '" role="img" aria-label="Voice ' + (v+1) + ' waveform" title="Actual voice audio · centered rising edge · 20 ms"></canvas></div>').join('');
   for (const target of [$('scope-registers'),$('scope-traces')]) {
     target.addEventListener('click',e=>{
       const el=e.target.closest('[data-scope-voice]');if(el)scopeClicks.click(Number(el.dataset.scopeVoice),e.detail);
@@ -1780,15 +1780,12 @@ function drawScope() {
   scopeRequest = 0;
   const mix = $('scope-mix'), traces = $('scope-traces');
   if (!mix || !traces) return;
-  mix.hidden = !unifiedRain;
-  traces.hidden = unifiedRain;
-  $('scope-title').textContent = unifiedRain ? 'Mix' : 'Scope';
   updateScopeRegisters();
   updateScopeControls();
   const live = !audioMuted && audioContext?.state === 'running'
     && (playing || auditionState.some(Boolean));
-  if (unifiedRain) plotScope($('audio-scope'), mixAnalyser, '#d2e2ed', true, live, 'Summed audio waveform');
-  else for (let voice = 0; voice < 4; voice++) {
+  plotScope($('audio-scope'), mixAnalyser, '#d2e2ed', true, live, 'Summed audio waveform');
+  for (let voice = 0; voice < 4; voice++) {
     const preview = visualAuditionSlot(voice) >= SEQUENCE_AUDITIONS;
     plotScope($('voice-scope-' + voice), preview ? previewAnalyser : voiceAnalysers[voice], colors[voice], preview, live,
       preview ? 'Preview chord waveform' : 'Voice ' + (voice+1) + ' waveform');
@@ -2289,7 +2286,7 @@ function showGuide() {
     <p><strong>Macros.</strong> Edit <code>pitches[256]</code> and <code>duties[256]</code> with ABS or REL on each step. A byte spans 64 semitones in four fine steps each. REL adds the offset to the current base and wraps at 256. Enter a pitch byte (0–255), or use a signed REL offset (−128 to +127). Sequence pitch also accepts notes such as C4+1.</p>
     <p><strong>Timing.</strong> Macros advance every 60 Hz frame; the sequence advances once per Speed frames (6 = 10 rows/second). Changing Speed during playback takes effect at the next row. Loop end is exclusive. In a macro it also sets the active length. Duty 0 mutes that step while its macro clock advances. When a finite sequence ends, the macros keep looping. Stop resets all voices to muted.</p>
     <p><strong>Follow-mode.</strong> In Sequence, keep the audible row and the selection centered, with Rainfall aligned beside it. Turn Follow-mode off to browse and edit without moving the cursor automatically.</p>
-    <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Voice color mode uses voice hue, duty saturation (white at extremes) and volume opacity; Duty hue mode maps duty directly to hue, with volume opacity. Click a voice scope or its register to mute/unmute it; double-click to solo/unsolo it, restoring prior mutes. Unified overlays the four voices on one pitch axis. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
+    <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Voice color mode uses voice hue, duty saturation (white at extremes) and volume opacity; Duty hue mode maps duty directly to hue, with volume opacity. Four individual scopes appear above the editor; the summed mix and live registers are always visible above Rainfall. Click a voice scope or its register to mute/unmute it; double-click to solo/unsolo it, restoring prior mutes. Unified overlays the four voices on one pitch axis. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
     <p><strong>Piano entry.</strong> In Macros, press piano keys to audition the selected macro on the preview voice. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the bottom row to octave 2 or raise the top row to octave 5. Hold a key to audition the selected Macro at 60 Hz, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row. The Play button starts from the cursor when stopped, and the seek bar jumps to a row even while playing.</p>
     <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead (3 seconds while hidden). Playback continues in a background tab or the Macros editor; the browser may still suspend audio when the device sleeps. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison. Stop cancels all scheduled audio, including live audition and release.</p>
     <p><strong>Examples.</strong> Open an original song or a macro experiment from Examples. Each has editable patterns and macros for comparison, playback, and export.</p>
@@ -2598,22 +2595,24 @@ new ResizeObserver(() => {
 }).observe($('grid-scroll'));
 new ResizeObserver(() => { syncChartScroll(); requestPlot(); }).observe($('chart-shell'));
 prepareScopes();
-new ResizeObserver(requestScope).observe($('scope-panel'));
+const scopeObserver = new ResizeObserver(requestScope);
+scopeObserver.observe($('scope-panel'));
+scopeObserver.observe($('voice-scope-panel'));
 // Match the top of actual sequence rows to the rainfall time axis, accounting
 // for wrapping controls, the sticky table header and separate/unified meters.
 function alignSideBySide() {
   if (!matchMedia('(min-width:1000px)').matches || !$('tracker').tHead) return;
   const bar = $('scope-panel');
   const panels = document.querySelector('.panels');
-  const spacer = document.querySelector('.editor-align');
-  const editorOrigin = $('grid-scroll').getBoundingClientRect().top + $('tracker').tHead.offsetHeight - spacer.getBoundingClientRect().height;
+  const voices = $('voice-scope-panel');
+  const editorOrigin = $('grid-scroll').getBoundingClientRect().top + $('tracker').tHead.offsetHeight - voices.getBoundingClientRect().height;
   const rainOrigin = $('rainfall').getBoundingClientRect().top + chartAxis - bar.getBoundingClientRect().height;
-  const desired = Math.round(editorOrigin - rainOrigin);
-  const height = Math.max(88, desired);
-  const padding = Math.max(0, height - desired);
-  const barValue = height + 'px', padValue = padding + 'px';
-  if (panels.style.getPropertyValue('--note-bar-height') !== barValue) panels.style.setProperty('--note-bar-height',barValue);
-  if (panels.style.getPropertyValue('--editor-align-pad') !== padValue) panels.style.setProperty('--editor-align-pad',padValue);
+  const difference = Math.round(editorOrigin - rainOrigin);
+  const voiceHeight = Math.max(80, 106 - difference);
+  const mixHeight = voiceHeight + difference;
+  const mixValue = mixHeight + 'px', voiceValue = voiceHeight + 'px';
+  if (panels.style.getPropertyValue('--note-bar-height') !== mixValue) panels.style.setProperty('--note-bar-height',mixValue);
+  if (panels.style.getPropertyValue('--voice-scope-height') !== voiceValue) panels.style.setProperty('--voice-scope-height',voiceValue);
 }
 const barObserver = new ResizeObserver(alignSideBySide);
 for (const el of [$('editor-controls'), $('note-options'), $('rain-voices'), $('tracker'), document.querySelector('.editor-head'), document.querySelector('.rain .panel-head')]) barObserver.observe(el);

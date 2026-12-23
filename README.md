@@ -11,7 +11,7 @@ A browser-based four-voice PWM music workstation inspired by classic trackers, b
 - Four independent voices, sequence patterns, song order, loop bounds and a synchronized rainfall pitch visualization.
 - 256-step pitch and duty macros with looping, relative and absolute pitch, release macros and per-voice volume.
 - A 60 Hz macro clock independent of sequence speed and tempo; 8-bit pitch wraps across 64 semitones (four fine steps per semitone).
-- Keyboard note entry, live macro audition, undo/redo, Auto Macro, Follow-mode, per-voice mute and separate or unified oscilloscope views.
+- Keyboard note entry, live macro audition, undo/redo, Auto Macro, Follow-mode, per-voice mute, four individual scopes above the editor, and the summed mix with registers above Rainfall.
 - Web Audio preview using buffered PWM or oscillators, local browser saves, project JSON import/export and C header export.
 
 - Background playback while switching browser tabs or the editor, with extended PCM lookahead.

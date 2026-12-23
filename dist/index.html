@@ -104,7 +104,10 @@
       <div id="editor-pane" class="editor-pane" role="tabpanel" aria-labelledby="tab-sequence">
         <div class="editor-controls" id="editor-controls"></div>
         <div class="note-options" id="note-options" aria-label="Macro audition settings"></div>
-        <div class="editor-align" aria-hidden="true"></div>
+        <div class="voice-scope-panel" id="voice-scope-panel" aria-label="Four individual voice oscilloscopes">
+          <div class="scope-meta"><strong>Voices</strong><span>20 ms</span></div>
+          <div class="scope-traces" id="scope-traces"></div>
+        </div>
         <div class="grid-scroll" id="grid-scroll"><table class="tracker" id="tracker"></table></div>
         <div class="editor-footer" id="editor-footer"></div>
       </div>
@@ -116,10 +119,9 @@
         <div class="rain-options" id="rain-options"></div>
       </div>
       <div class="audition-bar" id="scope-panel">
-        <div class="scope-meta"><strong id="scope-title">Scope</strong><span>20 ms</span><span id="audition-state" class="audition-state" role="status" title="Live audition status">Ready</span></div>
-        <div class="scope-registers" id="scope-registers"></div>
-        <div class="scope-traces" id="scope-traces"></div>
-        <div class="scope-mix" id="scope-mix" hidden><canvas id="audio-scope" role="img" aria-label="Summed audio waveform" title="Actual summed audio signal · automatic vertical scale · 20 ms"></canvas></div>
+        <div class="scope-meta"><strong>Mix</strong><span>20 ms</span><span id="audition-state" class="audition-state" role="status" title="Live audition status">Ready</span></div>
+        <div class="scope-mix" id="scope-mix"><canvas id="audio-scope" role="img" aria-label="Summed audio waveform" title="Actual summed audio signal · automatic vertical scale · 20 ms"></canvas></div>
+        <div class="scope-registers" id="scope-registers" aria-label="Voice registers"></div>
       </div>
       <div class="rain-voices" id="rain-voices"></div>
       <div class="chart-shell" id="chart-shell">
