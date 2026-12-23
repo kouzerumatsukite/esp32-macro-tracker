@@ -4,6 +4,8 @@ A browser-based four-voice PWM music workstation inspired by classic trackers, b
 
 **[Play the tracker on GitHub Pages](https://kouzerumatsukite.github.io/esp32-macro-tracker/)**
 
+<img width="1080" height="836" alt="ChatGPT_MDoUknEm6S" src="https://github.com/user-attachments/assets/92b5bc08-7737-4e06-910a-ad23166411c1" />
+
 ## Features
 
 - Four independent voices, sequence patterns, song order, loop bounds and a synchronized rainfall pitch visualization.
