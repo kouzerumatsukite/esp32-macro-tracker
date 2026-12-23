@@ -17,7 +17,7 @@ A browser-based four-voice PWM music workstation inspired by classic trackers, b
 - Background playback while switching browser tabs or the editor, with extended PCM lookahead.
 - Up to 16 simultaneous macro auditions on a separate preview mix.
 - Click individual scopes to mute/unmute their voices; double-click to solo/unsolo. Rainfall offers Default (classic voice colors and duty brightness), Voice color (duty saturation, volume opacity), and Duty hue (volume opacity); all modes use shaded notes and highlighted attacks.
-- Scrub the whole arrangement, select repeated pattern occurrences and manage order graphically with drag/reorder, insert, copy, replace and remove.
+- Scrub the whole arrangement, select repeated pattern occurrences and manage order graphically in the full-width Song order panel below transport, accessible from Sequence and Macros, with drag/reorder, insert, copy, replace and remove.
 
 ## Try it
 

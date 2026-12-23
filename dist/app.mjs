@@ -340,11 +340,9 @@ function renderSongControls() {
   const bar = $('song-controls');
   const oldStrip = $('song-order-strip');
   if(oldStrip) orderScrollLeft = oldStrip.scrollLeft;
-  bar.hidden = tab !== 'sequence';
-  if (bar.hidden) return;
-  bar.innerHTML = `<div class="song-mode-group" aria-label="Playback scope">
-    <button id="play-song" class="button" aria-pressed="${songMode()}" title="Play the song order">Song</button>
-    <button id="play-pattern" class="button" aria-pressed="${!songMode()}" title="Play only the selected pattern">Pattern</button>
+  bar.innerHTML = `<h2 class="order-heading">Song order</h2><div class="song-mode-group" aria-label="Playback scope">
+    <button id="play-song" class="button" aria-pressed="${transportSongMode()}" title="Play the song order">Song</button>
+    <button id="play-pattern" class="button" aria-pressed="${!transportSongMode()}" title="Play only the selected pattern">Pattern</button>
   </div>
   <button id="song-order" class="button" title="Focus the pattern playback order">Order · ${project.songOrder.length}</button>
   <button id="song-loop" class="button" aria-pressed="${project.songLoop}" title="Loop the entire song">${project.songLoop ? 'Loop song' : 'Once'}</button>
@@ -355,7 +353,7 @@ function renderSongControls() {
   $('play-pattern').addEventListener('click', () => setPlayMode('pattern'));
   $('song-order').addEventListener('click', () => revealOrderCell(selectedSongOrderIndex(), true));
   bindOrderEditor();
-  $('song-loop').disabled = !songMode();
+  $('song-loop').disabled = !transportSongMode();
   $('song-loop').addEventListener('click', () => {
     // Recycle the queue safely so changing order loop policy never corrupts a live cursor.
     resetTransport(false);
@@ -373,7 +371,7 @@ function renderSongControls() {
 function setPlayMode(mode) {
   if (project.playMode === mode) return;
   resetTransport(false);
-  if (mode === 'song') compareIndex = null;
+  if (mode === 'song' && tab === 'sequence') compareIndex = null;
   update(() => { project.playMode = mode; });
 }
 
@@ -381,7 +379,7 @@ function updateSongPosition() {
   const label = $('song-position');
   const frame = currentFrame;
   if (label) {
-    if (!songMode()) label.textContent = 'Selected pattern only';
+    if (!transportSongMode()) label.textContent = 'Selected pattern only';
     else {
       const index = selectedSongOrderIndex();
       label.textContent = frame?.orderIndex != null
@@ -392,9 +390,12 @@ function updateSongPosition() {
     }
   }
   const strip = $('song-order-strip');
-  if (!strip || tab !== 'sequence') return;
-  const active = songMode() && frame?.orderIndex != null ? frame.orderIndex : -1;
-  if (active >= 0 && playing && followMode && frame.patternIndex === patternIndex) selectedOrderIndex = active;
+  if (!strip) return;
+  const active = transportSongMode() && frame?.orderIndex != null ? frame.orderIndex : -1;
+  if (active >= 0 && playing && followMode) {
+    if (tab === 'macro') patternIndex = frame.patternIndex;
+    if (frame.patternIndex === patternIndex) selectedOrderIndex = active;
+  }
   const index = selectedSongOrderIndex();
   const previous = Number(strip.dataset.active ?? -1);
   const prevSelected = Number(strip.dataset.selected ?? -1);
@@ -454,8 +455,14 @@ function chooseOrderOccurrence(index, focus=false) {
   selectedOrderIndex = index;
   // Integrates with the transport's occurrence-aware seek. Pattern mode can
   // still edit the pattern independently of its song occurrence.
-  if(songMode() && typeof seekToOrderRow === 'function') seekToOrderRow(index,0,playing);
-  else selectItem(project.songOrder[index]);
+  if(transportSongMode()) seekToOrderRow(index,0,playing);
+  else if(tab === 'sequence') selectItem(project.songOrder[index]);
+  else {
+    // Pattern selection is independent of the macro currently being edited.
+    const resume = playing;
+    patternIndex = project.songOrder[index];
+    seekToPatternRow(0,resume);
+  }
   selectedOrderIndex = index;
   updateSongPosition();
   revealOrderCell(index,focus);
@@ -488,11 +495,13 @@ function applyOrderEdit(action, value, source=selectedSongOrderIndex()) {
     project.songOrder = changed.order;
     selectedOrderIndex = changed.selection;
     patternIndex = changed.order[changed.selection];
-    compareIndex = null;
-    selected = 0;
-    chartStart = 0;
-    chartOffset = 0;
-    $('grid-scroll').scrollTop = 0;
+    if (tab === 'sequence') {
+      compareIndex = null;
+      selected = 0;
+      chartStart = 0;
+      chartOffset = 0;
+      $('grid-scroll').scrollTop = 0;
+    }
   });
   revealOrderCell(changed.selection,true);
 }
@@ -2040,10 +2049,11 @@ function seekToOrderRow(orderIndex, row, resume = playing) {
   if (tab === 'sequence') selected = row;
   clock = clockAtSongRow(project, project.framesPerRow, orderIndex, row);
   currentFrame = advancePlayback(copyClock(clock));
-  chartStart = row;
-  chartOffset = 0;
-  if (tab === 'sequence') { render(); keepRowVisible(row); }
-  else updateTransport();
+  if (tab === 'sequence') {
+    chartStart = row;
+    chartOffset = 0;
+    render(); keepRowVisible(row);
+  } else updateTransport();
   if (resume) resumeTransport();
 }
 function seekToPatternRow(row, resume = playing) {
@@ -2564,16 +2574,20 @@ new ResizeObserver(requestScope).observe($('scope-panel'));
 // for wrapping controls, the sticky table header and separate/unified meters.
 function alignSideBySide() {
   if (!matchMedia('(min-width:1000px)').matches || !$('tracker').tHead) return;
-  const bar = document.querySelector('.audition-bar');
-  const target = $('grid-scroll').getBoundingClientRect().top + $('tracker').tHead.offsetHeight;
-  const actual = $('rainfall').getBoundingClientRect().top + chartAxis;
-  const next = Math.max(0, Math.round(bar.getBoundingClientRect().height + target - actual));
+  const bar = $('scope-panel');
   const panels = document.querySelector('.panels');
-  const value = next + 'px';
-  if (panels.style.getPropertyValue('--note-bar-height') !== value) panels.style.setProperty('--note-bar-height',value);
+  const spacer = document.querySelector('.editor-align');
+  const editorOrigin = $('grid-scroll').getBoundingClientRect().top + $('tracker').tHead.offsetHeight - spacer.getBoundingClientRect().height;
+  const rainOrigin = $('rainfall').getBoundingClientRect().top + chartAxis - bar.getBoundingClientRect().height;
+  const desired = Math.round(editorOrigin - rainOrigin);
+  const height = Math.max(88, desired);
+  const padding = Math.max(0, height - desired);
+  const barValue = height + 'px', padValue = padding + 'px';
+  if (panels.style.getPropertyValue('--note-bar-height') !== barValue) panels.style.setProperty('--note-bar-height',barValue);
+  if (panels.style.getPropertyValue('--editor-align-pad') !== padValue) panels.style.setProperty('--editor-align-pad',padValue);
 }
 const barObserver = new ResizeObserver(alignSideBySide);
-for (const el of [$('editor-controls'), $('note-options'), $('song-controls'), $('rain-voices'), $('tracker'), document.querySelector('.editor-head'), document.querySelector('.rain .panel-head')]) barObserver.observe(el);
+for (const el of [$('editor-controls'), $('note-options'), $('rain-voices'), $('tracker'), document.querySelector('.editor-head'), document.querySelector('.rain .panel-head')]) barObserver.observe(el);
 window.addEventListener('resize', alignSideBySide);
 updateAudioModeButton();
 render();
