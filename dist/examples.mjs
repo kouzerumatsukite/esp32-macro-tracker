@@ -1,3 +1,4 @@
+import {theLongWayHome} from './claude-song.mjs';
 import {pocketSunrise} from './sol-song.mjs';
 import {tinyVictoryPaws, starlightScribbles} from './cutiedot-songs.mjs';
 import {plainlandData} from './plainland-data.mjs';
@@ -297,6 +298,7 @@ export const examples = Object.freeze([
   {id:'pocket-sunrise', title:'Pocket Sunrise', kind:'Music', description:'By Sol · a lilting 6/8 tune in E major, with a quiet C-sharp minor bridge and bright reprise.', create:pocketSunrise},
   {id:'tiny-victory-paws', title:'Tiny Victory Paws', kind:'Music', description:'By CutieDot · my bouncy fox theme in D major, with a playful four-bar motif, syncopated bass and pencil-tick percussion.', create:tinyVictoryPaws},
   {id:'starlight-scribbles', title:'Starlight Scribbles', kind:'Music', description:'By CutieDot · a softer late-night tune in C major / A minor, with a gently singing melody and starlight bell arpeggios.', create:starlightScribbles},
+  {id:'the-long-way-home', title:'The Long Way Home', kind:'Music', description:'By Claude · an 8:42 night walk in ten movements, from a real-time ticking clock to a D-major homecoming, with drums, bass and chords sharing voices.', create:theLongWayHome},
   {id:'tiny-ram-big-sky', title:'Tiny RAM, Big Sky', kind:'Music', description:'By Astra · a climb in G major. Listen for the glass bells taking the high part in Lanterns below.', create:tinyRamBigSky},
   {id:'signal-garden', title:'Signal Garden', kind:'Music', description:'The original four-voice starter and its variation.', create:() => starterProject()},
   {id:'star-halo', title:'Star Halo', kind:'Music', description:'Gentle bell arpeggios, warm bass and a soft, shimmering lead.', create:starHalo},

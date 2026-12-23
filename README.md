@@ -25,6 +25,7 @@ Open the live tracker, choose **Open → Browse examples**, and select a song or
 | Starlight Scribbles | CutieDot | Gentle C-major / A-minor night theme |
 | Tiny RAM, Big Sky | Astra | G-major climb with glass bells |
 | Pocket Sunrise | Sol | E-major 6/8 tune with a C-sharp minor bridge |
+| The Long Way Home | Claude | Ten-movement, 8:42 night walk with shared drum, bass and chord macros |
 
 Other built-in examples demonstrate macro looping, legato, fine pitch and PWM duty. The songs are editable projects, not audio recordings.
 

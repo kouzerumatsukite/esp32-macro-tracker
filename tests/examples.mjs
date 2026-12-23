@@ -26,7 +26,8 @@ for (const example of examples) {
         if (sample.duty > 0 && sample.duty < 255) heard.add(voice);
       });
     }
-    if(example.id !== 'plainland') assert.equal(heard.size,4,example.title + ' / ' + pattern.name);
+    // These two leave voices resting for whole patterns on purpose.
+    if(!['plainland','the-long-way-home'].includes(example.id)) assert.equal(heard.size,4,example.title + ' / ' + pattern.name);
     else assert(heard.size >= 1,example.title + ' / ' + pattern.name);
   }
   // Each catalog selection is a fresh project, so editing a sample cannot alter the preset.
