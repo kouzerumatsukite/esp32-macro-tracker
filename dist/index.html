@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#12151c">
+  <meta name="description" content="A four-voice ESP32 macro tracker with a spreadsheet editor and synchronized rainfall playback.">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <title>ESP32 Macro Tracker</title>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-wave" viewBox="0 0 24 24"><path d="M2 16h4V8h5v8h5V8h6"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 18V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v2M3 18l3-7h16l-3 8H4a1 1 0 0 1-1-1Z"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 0v6h10V3M7 21v-8h10v8"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="m4 16-1 5 5-1L20 8l-4-4L4 16Zm10-10 4 4M16 4l2-2 4 4-2 2"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 12 7-12 7Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14m6-14v14" stroke-width="3"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-step" viewBox="0 0 24 24"><path d="m5 5 11 7-11 7Z" fill="currentColor" stroke="none"/><path d="M18 5v14"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4Zm12 0c2 2 2 4 0 6m3-9c4 3 4 9 0 12"/></symbol>
+  <symbol id="i-muted" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4Zm12 0 5 6m0-6-5 6"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16M3 12h18"/></symbol>
+  <symbol id="i-macro" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 3v3m4-3v3m-4 12v3m4-3v3M3 10h3m-3 4h3m12-4h3m-3 4h3"/></symbol>
+  <symbol id="i-rain" viewBox="0 0 24 24"><path d="M4 6v6m4 0v6m4-14v9m4-4v5m4 0v6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="i-loop" viewBox="0 0 24 24"><path d="M20 8H7a4 4 0 0 0-4 4v1m14-8 3 3-3 3M4 16h13a4 4 0 0 0 4-4v-1M7 13l-3 3 3 3"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M4 11h11a5 5 0 0 1 0 10h-2M4 11l5-5m-5 5 5 5"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M20 11H9a5 5 0 0 0 0 10h2m7-15 5 5-5 5" transform="translate(-1 0)"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8v.2"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+</svg>
+
+<header class="topbar">
+  <div class="top-inner">
+    <div class="brand"><span class="brand-icon"><svg><use href="#i-wave"/></svg></span><div class="header-titles"><span>Macro Tracker</span><span class="subtitle">4-voice PWM sequencer</span></div><button id="help" class="icon subtle guide-button" aria-label="Tracker guide" title="Tracker guide"><svg><use href="#i-info"/></svg></button><span class="board">ESP32</span><div class="project-name"><div id="song-heading" class="header-titles"><h1 id="project-name">Signal Garden</h1><span id="project-subtitle" class="subtitle"></span></div><button id="rename-project" class="icon subtle" aria-label="Rename project" title="Rename project"><svg><use href="#i-edit"/></svg></button>
+      <form id="song-heading-edit" hidden>
+        <label>Title<input id="song-title-input" maxlength="80" required></label>
+        <label>Subtitle<input id="song-subtitle-input" maxlength="120"></label>
+        <button class="button play" type="submit">Save</button>
+        <button class="button subtle" id="cancel-song-edit" type="button">Cancel</button>
+      </form>
+    </div></div>
+    <div class="file-actions">
+      <button id="open" class="button"><svg><use href="#i-open"/></svg>Open</button>
+      <button id="save" class="button"><svg><use href="#i-save"/></svg>Save</button>
+      <button id="export" class="button export"><svg><use href="#i-export"/></svg>Export</button>
+    </div>
+  </div>
+</header>
+
+<main class="workspace">
+  <section class="transport surface" aria-label="Transport">
+    <div class="transport-buttons">
+      <button id="play" class="button play"><svg><use href="#i-play"/></svg><span>Play</span></button>
+      <button id="stop" class="icon" aria-label="Stop and reset" title="Stop and reset"><svg><use href="#i-stop"/></svg></button>
+      <button id="step" class="icon" aria-label="Advance one tick" title="Advance one tick"><svg><use href="#i-step"/></svg></button>
+    </div>
+    <div class="readout"><span class="readout-label">SEQ STEP</span><strong id="seq-step">---</strong></div>
+    <div class="readout"><span class="readout-label">TICK</span><strong id="tick">0000</strong></div>
+    <div class="readout clock-rate"><span class="readout-label">CLOCK</span><strong>60 <small>Hz</small></strong></div>
+    <div class="readout speed-readout" aria-label="Sequence speed">
+      <span class="readout-label">SPEED <small>frames/row</small></span>
+      <div class="speed-buttons">
+        <button id="speed-minus" class="icon" aria-label="Decrease frames per row" title="Fewer frames per row (faster)">−</button>
+        <output id="speed-value" aria-live="polite">6</output>
+        <button id="speed-plus" class="icon" aria-label="Increase frames per row" title="More frames per row (slower)">+</button>
+      </div>
+    </div>
+    <div class="readout audio-engine-readout">
+      <span class="readout-label">AUDIO</span>
+      <button id="audio-mode" class="button audio-mode" type="button" aria-pressed="true" aria-label="Buffered PCM audio" title="Switch audio engine">Buffer</button>
+    </div>
+    <div class="transport-tail">
+      <span class="transport-status"><i id="status-dot"></i><span id="play-status">Stopped</span></span>
+      <button id="audio" class="icon" aria-label="Mute audio preview" aria-pressed="false" title="Mute audio preview"><svg><use href="#i-volume"/></svg></button>
+    </div>
+  </section>
+
+  <div class="panels">
+    <section class="editor surface" aria-label="Tracker editor">
+      <div class="panel-head editor-head">
+        <div class="tabs" role="tablist" aria-label="Editor">
+          <button id="tab-sequence" role="tab" aria-selected="true" aria-controls="editor-pane"><svg><use href="#i-grid"/></svg>Sequence</button>
+          <button id="tab-macro" role="tab" aria-selected="false" aria-controls="editor-pane" tabindex="-1"><svg><use href="#i-macro"/></svg>Macros</button>
+        </div>
+        <div class="history">
+          <button id="follow-mode" class="button note-edit" aria-pressed="true" title="Follow audible playback and center the playing row">Follow-mode</button>
+          <button id="note-edit" class="button note-edit" aria-pressed="false" title="Toggle tracker-style piano keyboard entry">Edit mode: Off</button>
+          <button id="undo" class="icon subtle" aria-label="Undo" title="Undo (Ctrl+Z)" disabled><svg><use href="#i-undo"/></svg></button>
+          <button id="redo" class="icon subtle" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled><svg><use href="#i-redo"/></svg></button>
+        </div>
+      </div>
+      <div id="editor-pane" class="editor-pane" role="tabpanel" aria-labelledby="tab-sequence">
+        <div class="editor-controls" id="editor-controls"></div>
+        <div class="song-controls" id="song-controls" aria-label="Song playback"></div>
+        <div class="note-options" id="note-options" aria-label="Macro audition settings"></div>
+        <div class="grid-scroll" id="grid-scroll"><table class="tracker" id="tracker"></table></div>
+        <div class="editor-footer" id="editor-footer"></div>
+      </div>
+    </section>
+
+    <section class="rain surface" aria-labelledby="rain-title">
+      <div class="panel-head">
+        <div class="panel-title"><svg><use href="#i-rain"/></svg><h2 id="rain-title">Rainfall</h2></div>
+        <div class="rain-options" id="rain-options"></div>
+      </div>
+      <div class="audition-bar" id="scope-panel">
+        <div class="scope-meta"><strong id="scope-title">Scope</strong><span>20 ms</span><span id="audition-state" class="audition-state" role="status" title="Live audition status">Ready</span></div>
+        <div class="scope-registers" id="scope-registers"></div>
+        <div class="scope-traces" id="scope-traces"></div>
+        <div class="scope-mix" id="scope-mix" hidden><canvas id="audio-scope" role="img" aria-label="Summed audio waveform" title="Actual summed audio signal · automatic vertical scale · 20 ms"></canvas></div>
+      </div>
+      <div class="rain-voices" id="rain-voices"></div>
+      <div class="chart-shell" id="chart-shell">
+        <canvas id="rainfall" tabindex="0" aria-label="Rainfall pitch and duty by voice. Use the up and down arrow keys to inspect steps."></canvas>
+        <div id="chart-empty" hidden>No active steps in this view</div>
+      </div>
+      <div class="rain-footer"><div class="rain-key"><span id="legend-key" class="duty-key"></span><span id="legend-text">Brightness = duty</span></div><span id="rain-position"></span></div>
+    </section>
+  </div>
+
+  <footer class="workspace-footer">
+    <span id="storage-status" class="storage-status"><svg><use href="#i-check"/></svg><span>Saved in this browser</span></span>
+    <span class="keyboard-hints"><kbd>Space</kbd> Play / pause <kbd>Shift+Space</kbd> From cursor <kbd>↑</kbd><kbd>↓</kbd> Move rows</span>
+  </footer>
+</main>
+
+<dialog id="dialog" class="dialog" aria-labelledby="dialog-title">
+  <div class="dialog-head"><h2 id="dialog-title"></h2><button id="close-dialog" class="icon subtle" aria-label="Close"><svg><use href="#i-close"/></svg></button></div>
+  <div id="dialog-content"></div>
+</dialog>
+<input id="import-file" type="file" accept=".json,application/json" hidden>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="./app.mjs"></script>
+</body>
+</html>

@@ -1,0 +1,240 @@
+import {tinyVictoryPaws, starlightScribbles} from './cutiedot-songs.mjs';
+import {plainlandData} from './plainland-data.mjs';
+import {HZ, DEFAULT_FRAMES_PER_ROW, blankMacro, blankPattern, parsePitch, releasePreset, starterProject, wrap} from './engine.mjs';
+
+// Pitch offsets are in quarter-semitone units. A numeric sequence pitch is a raw byte.
+function macro(name, loopstart, pitches, duties, absolute = {}) {
+  const result = blankMacro(name, duties.length);
+  result.loopstart = loopstart;
+  duties.forEach((duty, step) => {
+    result.pitches[step] = wrap(pitches[step % pitches.length]);
+    result.duties[step] = duty;
+  });
+  for (const [step, pitch] of Object.entries(absolute)) {
+    result.relative[step] = false;
+    result.pitches[step] = typeof pitch === 'string' ? parsePitch(pitch) : pitch;
+  }
+  return result;
+}
+
+const LEAD = 0;
+const BELL = 1;
+const BASS = 2;
+const KICK = 3;
+const SNARE = 4;
+const HAT = 5;
+const MUTE = 6;
+const RELEASE = 7;
+const MAJOR = 8;
+const MINOR = 9;
+
+function musicKit(lead, bell, bass) {
+  const bank = [
+    lead, bell, bass,
+    macro('Kick', 7, [24, 8, 0, -12, -20, -24, -24, -24], [128, 120, 92, 66, 35, 12, 0, 0]),
+    macro('Snare sweep', 7, [100, 24, 76, 0, 48, -8, 0, 0], [115, 90, 70, 47, 28, 15, 0, 0]),
+    macro('Hi-hat chirp', 4, [100, 140, 116, 92, 0], [60, 39, 20, 8, 0]),
+    blankMacro('Mute', 1),
+    releasePreset('Soft release'),
+    macro('Major arpeggio', 0, [0, 16, 28, 48, 28, 16], [117, 98, 116, 84, 95, 77]),
+    macro('Minor arpeggio', 0, [0, 12, 28, 48, 28, 12], [117, 98, 116, 84, 95, 77])
+  ];
+  for (const index of [LEAD, BELL, BASS, MAJOR, MINOR]) bank[index].releaseMacro = RELEASE;
+  return bank;
+}
+
+function project(name, macros, patterns, framesPerRow = DEFAULT_FRAMES_PER_ROW) {
+  return {
+    schema: 1, timingHz: HZ, framesPerRow, tempo: 150, autoMacro: true, name, macros, patterns,
+    playMode: 'song', songLoop: true, songOrder: patterns.map((_, i) => i),
+    macroKeys: Array.from({length: 10}, (_, i) => i < macros.length ? i : null)
+  };
+}
+
+// A missing macro override uses the instrument assigned to this track.
+// A null macro override is pitch-only and retains the current macro step.
+function track(pattern, voice, instrument, events) {
+  for (const [row, note, selectedMacro = instrument] of events) {
+    const base = typeof note === 'string' ? parsePitch(note) : note;
+    if (!Number.isInteger(base) || base < 0 || base > 255) throw new Error('Invalid example pitch: ' + note);
+    if (!pattern.rows[row]) throw new Error('Invalid example row: ' + row);
+    pattern.rows[row][voice] = {base, macro: selectedMacro};
+  }
+}
+
+function clonePattern(pattern, name) {
+  return {...structuredClone(pattern), name};
+}
+
+function starHalo() {
+  const bank = musicKit(
+    macro('Halo lead', 6, [0, 0, 0, 0, 1, 0, 0, 1, 1, 0, -1, -1, 0, 0],
+      [20, 48, 76, 112, 124, 113, 98, 94, 91, 87, 83, 85, 91, 98]),
+    macro('Starlight bell', 13, [48, 0], [99, 123, 92, 84, 75, 65, 52, 43, 36, 28, 19, 11, 4, 0]),
+    macro('Warm bass', 3, [0], [128, 116, 102, 87, 82, 76, 81, 86])
+  );
+  const a = blankPattern('Starlit theme', 64);
+  track(a, 0, LEAD, [
+    [0,'C4'],[4,'E4'],[8,'G4'],[12,'B4'],
+    [16,'A4'],[22,'G4'],[26,'E4'],[30,'C4'],
+    [32,'F4'],[36,'A4'],[40,'C5'],[44,'E5'],
+    [48,'D5'],[54,'B4'],[58,'G4'],[62,'F4']
+  ]);
+  const chords = [
+    ['C3','E3','G3','B3','G3','E3','G3','E3'],
+    ['A2','C3','E3','G3','E3','C3','E3','G3'],
+    ['F2','A2','C3','E3','C3','A2','C3','E3'],
+    ['G2','B2','D3','F3','D3','B2','D3','B2']
+  ];
+  const bass = [['C2','G2'],['A1','E2'],['F1','C2'],['G1','D2']];
+  chords.forEach((notes, bar) => {
+    track(a,1,BELL,notes.map((note,i) => [bar*16+i*2,note]));
+    track(a,2,BASS,[[bar*16,bass[bar][0]],[bar*16+8,bass[bar][1]]]);
+    track(a,3,KICK,[[bar*16,'C2'],[bar*16+4,'G3',HAT],[bar*16+8,'C2'],[bar*16+12,'G3',HAT]]);
+  });
+  const b = clonePattern(a, 'Halo variation');
+  track(b,0,LEAD,[
+    [0,'G4'],[4,'E4'],[8,'D4'],[12,'B3'],
+    [16,'C4'],[22,'E4'],[26,'G4'],[30,'A4'],
+    [32,'C5'],[36,'A4'],[40,'G4'],[44,'E4'],
+    [48,'D4'],[54,'G4'],[58,'B4'],[62,'G4']
+  ]);
+  return project('Star Halo', bank, [a,b], 8);
+}
+
+function foxTrot() {
+  const bank = musicKit(
+    macro('Funky pulse lead', 6, [0, 0, 0, -1, 0, 1, 0, -1, 0, 0],
+      [118, 128, 102, 84, 67, 48, 36, 22, 34, 48]),
+    macro('Offbeat pluck', 6, [0], [116, 91, 71, 52, 32, 12, 0]),
+    macro('Rubber bass', 4, [12, 5, 1, 0, 0, 0, 1, 0], [128, 126, 103, 86, 72, 66, 60, 57])
+  );
+  const a = blankPattern('Fox trot', 64);
+  track(a,0,LEAD,[
+    [0,'D4'],[3,'F4'],[6,'A4'],[7,'C5',null],[10,'A4'],[12,'F4'],[15,0,MUTE],
+    [16,'G4'],[19,'Bb4'],[22,'D5'],[24,'Bb4'],[26,'G4'],[29,'F4'],[31,0,MUTE],
+    [32,'F4'],[35,'D4'],[37,'F4'],[39,'Bb4'],[42,'A4'],[44,'F4'],[47,0,MUTE],
+    [48,'E4'],[51,'G4'],[54,'A4'],[55,'C#5',null],[58,'A4'],[60,'G4'],[63,0,MUTE]
+  ]);
+  const bass = [
+    ['D2','D2','A2','C3','D3','A2','F2'],
+    ['G1','G1','D2','F2','G2','D2','Bb1'],
+    ['Bb1','Bb1','F2','A2','Bb2','F2','D2'],
+    ['A1','A1','E2','G2','A2','E2','C#2']
+  ];
+  const chord = [['F3','A3','C4'],['Bb3','D4','F4'],['D3','F3','A3'],['C#4','E4','G4']];
+  bass.forEach((notes,bar) => {
+    track(a,2,BASS,[0,3,6,8,10,13,15].map((offset,i) => [bar*16+offset,notes[i]]));
+    track(a,1,BELL,[2,5,9,14].map((offset,i) => [bar*16+offset,chord[bar][i%3]]));
+    track(a,3,HAT,[
+      [bar*16,'C2',KICK],[bar*16+2,'G3'],[bar*16+4,'D3',SNARE],[bar*16+6,'G3'],
+      [bar*16+8,'C2',KICK],[bar*16+10,'G3'],[bar*16+12,'D3',SNARE],[bar*16+14,'G3']
+    ]);
+  });
+  const b = clonePattern(a, 'Syncopated fill');
+  track(b,0,LEAD,[[48,'C#4'],[51,'E4'],[54,'G4'],[55,'A4',null],[58,'Bb4'],[60,'A4']]);
+  track(b,3,SNARE,[[60,'D3'],[61,'D3'],[62,'F3'],[63,'G3']]);
+  return project('Fox Trot', bank, [a,b]);
+}
+
+function pixelQuest() {
+  const bank = musicKit(
+    macro('Hero lead', 4, [12, 4, 0, 0, 0, 1, 0, -1, 0, 0],
+      [127, 126, 123, 111, 100, 95, 91, 94, 98, 104]),
+    macro('Coin sparkle', 7, [0, 28, 48, 76, 48, 28, 0, 0], [128, 104, 89, 62, 44, 28, 10, 0]),
+    macro('Octave bass', 2, [0, 48, 0, 0, 0, 0], [126, 60, 110, 100, 76, 67])
+  );
+  const a = blankPattern('Adventure loop', 64);
+  const melody = [
+    ['A4','C5','E5','A5','G5','E5','C5','E5'],
+    ['F4','A4','C5','F5','E5','C5','A4','C5'],
+    ['G4','E4','G4','C5','E5','G5','E5','C5'],
+    ['D5','B4','G4','B4','D5','F5','E5','B4']
+  ];
+  const chord = [['A3',MINOR],['F3',MAJOR],['C3',MAJOR],['G3',MAJOR]];
+  const roots = [['A1','E2'],['F1','C2'],['C2','G2'],['G1','D2']];
+  melody.forEach((notes,bar) => {
+    track(a,0,LEAD,notes.map((note,i) => [bar*16+i*2,note]));
+    track(a,1,BELL,[[bar*16,chord[bar][0],chord[bar][1]],[bar*16+12,chord[bar][0],BELL]]);
+    track(a,2,BASS,[0,4,8,12].map((offset,i) => [bar*16+offset,roots[bar][i%2]]));
+    track(a,3,HAT,[[bar*16,'C2',KICK],[bar*16+4,'D3',SNARE],[bar*16+6,'G3'],[bar*16+8,'C2',KICK],[bar*16+12,'D3',SNARE],[bar*16+14,'G3']]);
+  });
+  const b = clonePattern(a, 'Victory variation');
+  track(b,0,LEAD,['G4','B4','D5','G5','F5','D5','B4','G4'].map((note,i) => [48+i*2,note]));
+  track(b,1,BELL,[[48,'G3',MAJOR],[60,'G3',BELL],[62,'A3',BELL]]);
+  return project('Pixel Quest', bank, [a,b], 5);
+}
+
+function rainfallLab() {
+  const bank = [
+    macro('Duty sweep · 256 steps', 32, [0], Array.from({length:256}, (_, i) => Math.round(255 * Math.min(i,255-i)/127))),
+    macro('Quarter-step vibrato', 2, [0,0,1,2,3,2,1,0,-1,-2,-3,-2,-1,0], Array(14).fill(104)),
+    macro('ABS / REL alternation', 0, [0,4,8,12,0,0,0,0], [100,90,80,70,100,90,80,70],
+      {4:'A3',5:'A#3+1',6:'B3',7:'C4'}),
+    macro('Wrap at 255', 0, [0,1,2,3,4,5,6,7], [76,70,64,58,52,46,40,34]),
+    blankMacro('Mute',1), releasePreset('Lab release')
+  ];
+  for (let i=0;i<4;i++) bank[i].releaseMacro=5;
+  const a = blankPattern('Duty, fine pitch, ABS & wrap',64);
+  track(a,0,0,[[0,'C4']]);
+  track(a,1,1,[[0,'E4'],[16,'G4',null],[32,'A4',null],[48,'G4',null]]);
+  track(a,2,2,[[0,'A3'],[16,'D4',null],[32,'F3',null],[48,'A3',null]]);
+  track(a,3,3,[[0,253],[16,254],[32,255],[48,0]]);
+  const b = clonePattern(a,'Retrigger comparison');
+  track(b,0,0,[[16,'C4'],[32,'C4'],[48,'C4']]);
+  track(b,1,1,[[16,'G4'],[32,'A4'],[48,'G4']]);
+  track(b,2,2,[[16,'D4'],[32,'F3'],[48,'A3']]);
+  return project('Rainfall Lab',bank,[a,b]);
+}
+
+function loopAndLegato() {
+  const bank = [
+    macro('Attack + sustain',4,[0,4,1,0,0,1,0,-1,0,0,0], [22,64,104,128,92,84,78,75,78,84,92]),
+    macro('Slow breathing',3,[0,0,0,0,0,1,0,-1,0],[128,112,94,72,54,35,27,40,56]),
+    macro('Uneven arpeggio',2,[0,16,0,16,28,48,28,16,0,0,12,0,0], Array(13).fill(78)),
+    macro('Short pulse',5,[12,0,0,0,0,0],[122,86,55,30,12,0]),
+    blankMacro('Mute',1),
+    releasePreset('One-shot release')
+  ];
+  bank[0].releaseMacro=5;
+  bank[1].releaseMacro=5;
+  bank[2].releaseMacro=5;
+  const a=blankPattern('Intro + loop rows 8–27',32);
+  a.loopstart=8;
+  a.loopend=28;
+  track(a,0,0,[[0,'C4'],[4,'E4',null],[8,'G4',null],[12,'A4',null],[16,'G4'],[20,'E4',null],[24,'D4',null],[28,0,4]]);
+  track(a,1,1,[[0,'C3'],[8,'F3',null],[16,'G3',null],[24,'C3',null],[28,0,4]]);
+  track(a,2,2,[[2,'C2'],[8,'F2'],[16,'G2'],[24,'C2'],[28,0,4]]);
+  track(a,3,3,[[0,'C2'],[4,'C2'],[8,'C2'],[12,'D2'],[16,'C2'],[20,'C2'],[24,'D2']]);
+  const b=clonePattern(a,'Finite sequence + macro tail');
+  b.loop=false;
+  // Three voices mute explicitly; the first stays active after the sequence.
+  b.rows[28][0]=null;
+  track(b,0,0,[[28,'C4',null]]);
+  track(b,3,4,[[28,0]]);
+  return project('Loop & Legato Lab',bank,[a,b]);
+}
+
+function plainland() {
+  const macros=plainlandData.macros.map(({name,loopstart,steps})=>{
+    const m=blankMacro(name,steps.length);
+    m.loopstart=loopstart;
+    steps.forEach(([pitch,duty,volume,relative],i)=>{
+      m.pitches[i]=pitch;m.duties[i]=duty;m.volumes[i]=volume;m.relative[i]=relative;
+    });
+    return m;
+  });
+  const patterns=plainlandData.patterns.map(p=>({...blankPattern(p.name,p.rows.length),rows:structuredClone(p.rows)}));
+  return {...project(plainlandData.name,macros,patterns,plainlandData.speed),tempo:plainlandData.tempo,artist:plainlandData.artist};
+}
+export const examples = Object.freeze([
+  {id:'plainland', title:'Plainland', kind:'Music', description:'By Kouzerumatsukite · converted from your Dn-FamiTracker module with pitch slides, arpeggios and independent volume.', create:plainland},
+  {id:'tiny-victory-paws', title:'Tiny Victory Paws', kind:'Music', description:'By CutieDot · my bouncy fox theme in D major, with a playful four-bar motif, syncopated bass and pencil-tick percussion.', create:tinyVictoryPaws},
+  {id:'starlight-scribbles', title:'Starlight Scribbles', kind:'Music', description:'By CutieDot · a softer late-night tune in C major / A minor, with a gently singing melody and starlight bell arpeggios.', create:starlightScribbles},
+  {id:'signal-garden', title:'Signal Garden', kind:'Music', description:'The original four-voice starter and its variation.', create:() => starterProject()},
+  {id:'star-halo', title:'Star Halo', kind:'Music', description:'Gentle bell arpeggios, warm bass and a soft, shimmering lead.', create:starHalo},
+  {id:'fox-trot', title:'Fox Trot', kind:'Music', description:'Syncopated bass, percussion, offbeat plucks and pitch-only slides.', create:foxTrot},
+  {id:'pixel-quest', title:'Pixel Quest', kind:'Music', description:'A lively adventure loop with fast major/minor arpeggio macros.', create:pixelQuest},
+  {id:'rainfall-lab', title:'Rainfall Lab', kind:'Experiment', description:'256-step duty sweep, quarter-step vibrato, ABS/REL switching and byte wrap.', create:rainfallLab},
+  {id:'loop-legato-lab', title:'Loop & Legato Lab', kind:'Experiment', description:'Independent loop bounds, pitch-only notes, retriggers and a finite sequence tail.', create:loopAndLegato}
+]);

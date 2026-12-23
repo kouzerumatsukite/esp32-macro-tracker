@@ -1,0 +1,2197 @@
+import {
+  HZ, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, VOICES, wrap, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
+  blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_SONG_ORDER, defaultSongOrder,
+  auditionPattern, projectFromJSON, cHeader, noteCell, releasePreset, newAudition, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
+} from './engine.mjs';
+import {examples} from './examples.mjs';
+import {BufferedStream} from './audio-buffer.mjs';
+
+const $ = id => document.getElementById(id);
+const icon = name => '<svg aria-hidden="true"><use href="#i-' + name + '"/></svg>';
+const escape = value => String(value).replace(/[&<>"']/g, char => (
+  {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]
+));
+const digits = (n, length = 3) => String(n).padStart(length, '0');
+const macroId = index => 'M' + digits(index, 2);
+const patternId = index => 'P' + digits(index + 1, 2);
+const integer = text => /^-?\d+$/.test(text) ? Number(text) : NaN;
+const inRange = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
+const clone = value => structuredClone(value);
+const autosaveKey = 'esp32-macro-tracker-v1-draft';
+const snapshotsKey = 'esp32-macro-tracker-v1-snapshots';
+const colors = ['#b8f497', '#c9afff', '#78d9ef', '#ffc681'];
+const chartGutter = 42;
+const chartAxis = 55;
+const stepHeight = 28;
+const visibleRows = () => Math.max(1, Math.ceil(($('rainfall').clientHeight - chartAxis) / stepHeight));
+const period = 1000 / HZ;
+
+let project = starterProject();
+let snapshots = [];
+let tab = 'sequence';
+let noteEdit = false;
+let followMode = true;
+let patternIndex = 0;
+let macroIndex = 0;
+let selected = 0;
+let selectedVoice = 0;
+let base = 144;
+let compareIndex = null;
+let colorByDuty = true;
+let unifiedRain = false;
+const mutedVoices = [false,false,false,false];
+let chartStart = 0;
+let chartOffset = 0;
+let currentFrame = null;
+let preview = [];
+let comparePreview = [];
+let previewRowStarts = [];
+let compareRowStarts = [];
+let previewRanges = [];
+let chartGeometry;
+let chartRequest;
+let statusTimer;
+let storageOK = true;
+let past = [];
+let future = [];
+let clock = newClock();
+let compareClock = newClock();
+let frames = [];
+let compareFrames = [];
+let playing = false;
+let timer;
+let playOrigin = 0;
+let playOriginTick = 0;
+let lastPlayingRow = null;
+let audioMuted = false;
+let audioMode = 'buffer';
+let audioContext;
+let voiceBuses = [];
+let voiceAnalysers = [];
+let mixAnalyser;
+let scopeRequest = 0;
+const SCOPE_SECONDS = .02;
+const SCOPE_FFT = 4096;
+const scopeBuffer = new Float32Array(SCOPE_FFT);
+let sequenceDestination;
+let audioVoices = [];
+let auditionVoices = [];
+let sequenceStream;
+let renderClock;
+let renderCompareClock;
+const auditionStreams = Array(4).fill(null);
+const auditionAhead = newAudition();
+const auditionState = newAudition();
+const auditionDue = [0,0,0,0];
+let auditionTimer;
+const waves = new Map();
+
+try {
+  const stored = localStorage.getItem(autosaveKey);
+  if (stored) project = projectFromJSON(JSON.parse(stored));
+  followMode = localStorage.getItem('esp32-macro-tracker-follow') !== 'false';
+  const layout = localStorage.getItem('esp32-macro-tracker-unified');
+  if (layout === 'true') unifiedRain = true;
+  if (localStorage.getItem('esp32-macro-tracker-audio') === 'oscillator') audioMode = 'oscillator';
+  const saved = localStorage.getItem(snapshotsKey);
+  if (saved) {
+    snapshots = JSON.parse(saved).flatMap(snapshot => {
+      try { return [{time: String(snapshot.time), project: projectFromJSON(snapshot.project)}]; }
+      catch { return []; }
+    });
+  }
+} catch {
+  storageOK = false;
+}
+
+const currentPattern = () => project.patterns[patternIndex];
+const currentMacro = () => project.macros[macroIndex];
+const bankItems = () => tab === 'sequence' ? project.patterns : project.macros;
+const itemIndex = () => tab === 'sequence' ? patternIndex : macroIndex;
+const rowCount = () => tab === 'sequence' ? currentPattern().rows.length : currentMacro().loopend;
+const chartCursor = frame => tab === 'sequence' ? frame?.row : frame?.voices[selectedVoice]?.step;
+const playbackSpeed = () => tab === 'sequence' ? project.framesPerRow : 1;
+const playbackTempo = () => tab === 'sequence' ? project.tempo : DEFAULT_TEMPO;
+const seqFields = ['base','macro','volume'];
+const macroFields = ['pitch','duty','volume'];
+const hexVolume = v => v == null ? '' : v.toString(16).toUpperCase();
+function editSequenceCell(existing, field, value) {
+  const next = existing ? {...existing} : {base:null,macro:null};
+  if (field === 'base') {
+    next.base = value;
+    if (value == null) next.macro=null;
+    else if (next.macro == null && project.autoMacro) next.macro=macroIndex;
+  } else if (field === 'macro') {
+    next.macro=value;
+    if (value != null && next.base == null) next.base=144;
+  } else if (value == null) delete next.volume;
+  else next.volume=value;
+  return next.base == null && next.volume == null ? null : next;
+}
+function parseInlineVolume(text) {
+  if (!/^[0-9a-f]$/i.test(text)) throw new Error('Volume must be one hex digit, 0–F.');
+  return parseInt(text,16);
+}
+const songMode = () => tab === 'sequence' && project.playMode === 'song';
+const advancePlayback = state => songMode()
+  ? advanceSong(state, project, playbackSpeed())
+  : advance(state, playbackPattern(), project.macros, playbackSpeed(), null, playbackTempo());
+const advanceComparison = state => compareIndex === null || songMode() ? null
+  : advance(state, playbackPattern(compareIndex), project.macros, playbackSpeed(), null, playbackTempo());
+const plotRow = frame => tab === 'sequence' ? frame.sequenceIndex : frame.tick;
+const plotFraction = frame => tab === 'sequence' ? frame.frameInRow / frame.rowFrames : 0;
+const plotHeight = frame => tab === 'sequence' ? stepHeight / frame.rowFrames : stepHeight;
+const playbackPattern = (index = itemIndex()) => tab === 'sequence'
+  ? project.patterns[index]
+  : auditionPattern(base, index, selectedVoice);
+
+function note(message) {
+  clearTimeout(statusTimer);
+  $('toast').textContent = message;
+  $('toast').hidden = false;
+  statusTimer = setTimeout(() => { $('toast').hidden = true; }, 3400);
+}
+
+function writeDraft() {
+  try {
+    localStorage.setItem(autosaveKey, JSON.stringify(project));
+    storageOK = true;
+  } catch {
+    storageOK = false;
+  }
+  showStorage();
+}
+
+function showStorage() {
+  $('storage-status').lastElementChild.textContent = storageOK ? 'Saved in this browser' : 'Browser storage unavailable';
+}
+
+function saveSnapshot() {
+  const next = [{time: new Date().toISOString(), project: clone(project)}, ...snapshots].slice(0, 12);
+  try {
+    localStorage.setItem(snapshotsKey, JSON.stringify(next));
+    snapshots = next;
+    writeDraft();
+    note('Saved a project version in this browser.');
+  } catch {
+    note('Browser storage is full or unavailable. Use Export for a project copy.');
+  }
+}
+
+function clampSelection() {
+  patternIndex = Math.min(patternIndex, project.patterns.length - 1);
+  macroIndex = Math.min(macroIndex, project.macros.length - 1);
+  selected = Math.min(selected, rowCount() - 1);
+  chartStart = Math.min(chartStart, maxChartStart());
+  if (compareIndex === itemIndex() || compareIndex >= bankItems().length) compareIndex = null;
+}
+
+function update(change, full = true) {
+  trimSequenceBuffer();
+  past.push(clone(project));
+  if (past.length > 60) past.shift();
+  future = [];
+  change();
+  clampSelection();
+  writeDraft();
+  if (full) render();
+  else {
+    updateButtons();
+    refreshPlot();
+  }
+}
+
+function restore(backward) {
+  const source = backward ? past : future;
+  if (!source.length) return;
+  const target = backward ? future : past;
+  target.push(clone(project));
+  project = source.pop();
+  resetTransport(false);
+  clampSelection();
+  writeDraft();
+  render();
+}
+
+function setTab(next) {
+  if (tab === next) return;
+  resetTransport(false);
+  tab = next;
+  if (tab !== 'sequence') noteEdit = false;
+  selected = 0;
+  chartStart = 0;
+  chartOffset = 0;
+  compareIndex = null;
+  $('grid-scroll').scrollTop = 0;
+  render();
+}
+
+function selectItem(index) {
+  resetTransport(false);
+  if (tab === 'sequence') patternIndex = index;
+  else macroIndex = index;
+  selected = 0;
+  chartStart = 0;
+  chartOffset = 0;
+  $('grid-scroll').scrollTop = 0;
+  clampSelection();
+  render();
+}
+
+function changeBank(copy) {
+  const items = bankItems();
+  if (items.length >= MAX_BANK) return note('This bank is full (256 entries).');
+  const index = items.length;
+  const label = tab === 'sequence' ? 'Pattern ' + digits(index + 1, 2) : 'Macro ' + digits(index, 2);
+  const source = items[itemIndex()];
+  const entry = copy
+    ? {...clone(source), name: source.name.slice(0, 74) + ' copy'}
+    : tab === 'sequence' ? blankPattern(label, source.rows.length) : blankMacro(label, source.loopend);
+  const previous = itemIndex();
+  resetTransport(false);
+  update(() => {
+    items.push(entry);
+    if (tab === 'sequence') {
+      patternIndex = index;
+      if (project.songOrder.length < MAX_SONG_ORDER) project.songOrder.push(index);
+    } else macroIndex = index;
+    compareIndex = copy && !songMode() ? previous : null;
+    selected = 0;
+    chartStart = 0;
+    chartOffset = 0;
+    $('grid-scroll').scrollTop = 0;
+  });
+}
+
+function renderControls() {
+  const items = bankItems();
+  const current = items[itemIndex()];
+  const seq = tab === 'sequence';
+  const itemName = seq ? 'pattern' : 'macro';
+  $('editor-controls').innerHTML = `
+    <div class="bank">
+      <select id="bank" class="field-control" aria-label="${itemName}"><option value="" disabled>${seq ? 'Pattern' : 'Macro'}</option>${items.map((entry, i) => `
+        <option value="${i}" ${i === itemIndex() ? 'selected' : ''}>${seq ? 'P' + digits(i + 1, 2) : macroId(i)} · ${escape(entry.name)}</option>`).join('')}</select>
+      <button id="new-item" class="icon subtle" aria-label="New ${itemName}" title="New ${itemName}">${icon('plus')}</button>
+      <button id="copy-item" class="icon subtle" aria-label="Duplicate ${itemName}" title="Duplicate ${itemName}">${icon('copy')}</button>
+      <button id="rename-item" class="icon subtle" aria-label="Rename ${itemName}" title="Rename ${itemName}">${icon('edit')}</button>
+    </div>
+    <div class="bounds">
+      ${seq ? `<label>Length<input id="length" type="text" inputmode="numeric" value="${current.rows.length}" title="Pattern length in rows" maxlength="3"></label>` : ''}
+      <label>Loop start<input id="loopstart" type="text" inputmode="numeric" value="${current.loopstart}" title="First step of loop, inclusive" maxlength="3"></label>
+      <label>Loop end<input id="loopend" type="text" inputmode="numeric" value="${current.loopend}" title="End of loop, exclusive" maxlength="3"></label>
+      ${seq ? `<button id="loop" class="icon" aria-label="Loop sequence" title="Loop sequence" aria-pressed="${current.loop}">${icon('loop')}</button>` : ''}
+    </div>`;
+  $('bank').addEventListener('change', event => selectItem(Number(event.target.value)));
+  $('new-item').addEventListener('click', () => changeBank(false));
+  $('copy-item').addEventListener('click', () => changeBank(true));
+  $('rename-item').addEventListener('click', () => rename('Rename ' + itemName, current.name, name => {
+    if (name !== current.name) update(() => { current.name = name; });
+  }));
+  for (const field of seq ? ['length', 'loopstart', 'loopend'] : ['loopstart', 'loopend']) {
+    $(field).addEventListener('change', event => changeBound(event.target));
+    $(field).addEventListener('keydown', event => {
+      if (event.key === 'Enter') event.target.blur();
+    });
+  }
+  $('loop')?.addEventListener('click', () => {
+    const wasRunning = playing;
+    if (!wasRunning) resetTransport(false);
+    update(() => { current.loop = !current.loop; });
+    $('loop').focus();
+  });
+  renderSongControls();
+  renderEditorFooter();
+  renderNoteOptions();
+}
+
+function renderSongControls() {
+  const bar = $('song-controls');
+  bar.hidden = tab !== 'sequence';
+  if (bar.hidden) return;
+  bar.innerHTML = `<div class="song-mode-group" aria-label="Playback scope">
+    <button id="play-song" class="button" aria-pressed="${songMode()}" title="Play the song order">Song</button>
+    <button id="play-pattern" class="button" aria-pressed="${!songMode()}" title="Play only the selected pattern">Pattern</button>
+  </div>
+  <button id="song-order" class="button" title="Edit the pattern playback order">Order · ${project.songOrder.length}</button>
+  <button id="song-loop" class="button" aria-pressed="${project.songLoop}" title="Loop the entire song">${project.songLoop ? 'Loop song' : 'Once'}</button>
+  <label class="tempo-control">Tempo <input id="tempo" inputmode="numeric" type="text" value="${project.tempo}" maxlength="3" title="150 = integer frames per row; other values change sequence tempo only"></label>
+  <span id="song-position" class="song-position"></span>`;
+  $('play-song').addEventListener('click', () => setPlayMode('song'));
+  $('play-pattern').addEventListener('click', () => setPlayMode('pattern'));
+  $('song-order').addEventListener('click', editSongOrder);
+  $('song-loop').disabled = !songMode();
+  $('song-loop').addEventListener('click', () => {
+    // Recycle the queue safely so changing order loop policy never corrupts a live cursor.
+    resetTransport(false);
+    update(() => { project.songLoop = !project.songLoop; });
+  });
+  $('tempo').addEventListener('change', e => {
+    const value=integer(e.target.value.trim());
+    if (!inRange(value,MIN_TEMPO,MAX_TEMPO)) {e.target.value=project.tempo;return note('Tempo must be 32–255.');}
+    if(value !== project.tempo) {update(()=>{project.tempo=value;},false);updateTransport();}
+  });
+  $('tempo').addEventListener('keydown',e=>{if(e.key==='Enter')e.target.blur();});
+  updateSongPosition();
+}
+
+function setPlayMode(mode) {
+  if (project.playMode === mode) return;
+  resetTransport(false);
+  if (mode === 'song') compareIndex = null;
+  update(() => { project.playMode = mode; });
+}
+
+function updateSongPosition() {
+  const label = $('song-position');
+  if (!label || !songMode()) {
+    if (label) label.textContent = 'Selected pattern only';
+    return;
+  }
+  const frame = currentFrame;
+  label.textContent = frame?.orderIndex != null
+    ? patternId(frame.patternIndex) + ' · ' + (frame.orderIndex + 1) + '/' + project.songOrder.length
+    : frame ? 'Macro tail' : project.songOrder.slice(0, 5).map(patternId).join(' · ') + (project.songOrder.length > 5 ? ' …' : '');
+}
+
+function editSongOrder() {
+  openDialog('Song order', `
+    <p>Enter pattern numbers in playback order, separated by spaces or commas. Repeat a number to play that pattern again.</p>
+    <form id="song-order-form">
+      <label>Pattern order (1–${project.patterns.length})
+        <textarea id="song-order-input" rows="3" required spellcheck="false">${project.songOrder.map(i => i+1).join(', ')}</textarea>
+      </label>
+      <div class="song-bank-list">${project.patterns.map((p,i) => `<span><strong>${patternId(i)}</strong> ${escape(p.name)}</span>`).join('')}</div>
+      <p>In Song mode every entry plays once from row 0 to its loop end (if its loop is enabled), otherwise to its full length. Pattern mode keeps its own loop start/end.</p>
+      <div class="dialog-actions"><button type="button" class="button" id="all-patterns">Use all patterns</button><button type="submit" class="button play">Apply order</button></div>
+    </form>`);
+  $('all-patterns').addEventListener('click', () => { $('song-order-input').value = defaultSongOrder(project.patterns).map(i=>i+1).join(', '); });
+  $('song-order-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const order = $('song-order-input').value.trim().split(/[\s,]+/).map(value => /^P?\d+$/i.test(value) ? Number(value.replace(/^P/i,''))-1 : NaN);
+    if (!order.length || order.length > MAX_SONG_ORDER || order.some(i=>!inRange(i,0,project.patterns.length-1))) {
+      note('Enter 1–256 valid pattern numbers.');
+      return;
+    }
+    $('dialog').close();
+    resetTransport(false);
+    compareIndex = null;
+    update(() => { project.songOrder = order; project.playMode = 'song'; });
+  });
+}
+
+
+function changeBound(input) {
+  const key = input.id;
+  const current = bankItems()[itemIndex()];
+  const value = integer(input.value.trim());
+  const seq = tab === 'sequence';
+  const max = seq ? current.rows.length : STEPS;
+  const old = key === 'length' ? max : current[key];
+  const bounds = key === 'loopstart' ? [0, current.loopend - 1]
+    : key === 'loopend' ? [current.loopstart + 1, max] : [1, STEPS];
+  if (!inRange(value, ...bounds)) {
+    input.value = old;
+    note('Enter a value from ' + bounds[0] + ' to ' + bounds[1] + '.');
+    return;
+  }
+  if (value === old) return;
+  resetTransport(false);
+  update(() => {
+    if (key !== 'length') {
+      current[key] = value;
+      return;
+    }
+    const followedEnd = current.loopend === max;
+    while (current.rows.length < value) current.rows.push(Array(4).fill(null));
+    current.rows.length = value;
+    current.loopend = followedEnd ? value : Math.min(current.loopend, value);
+    current.loopstart = Math.min(current.loopstart, current.loopend - 1);
+  }, false);
+  if ($('length')) $('length').value = current.rows.length;
+  $('loopstart').value = current.loopstart;
+  $('loopend').value = current.loopend;
+  renderGrid();
+  renderEditorFooter();
+}
+
+function renderEditorFooter() {
+  const current = bankItems()[itemIndex()];
+  $('editor-footer').innerHTML = tab === 'sequence'
+    ? `<span>${current.rows.length} rows <span class="footer-dot">·</span> Empty note continues · pitch-only changes base</span><button id="inspect-macro" class="button">Edit macro</button>`
+    : `<span>${current.loopend} / 256 steps <span class="footer-dot">·</span> Duty 0 mutes</span><button id="piano-audition" class="button" title="Focus keyboard audition">Piano keys</button><div class="base-preview"><label>Preview base<input id="preview-base" type="text" value="${pitchLabel(base)}" aria-label="Preview base pitch"></label></div>`;
+  const inspect = $('inspect-macro');
+  if (inspect) {
+    inspect.addEventListener('click', () => {
+      const trigger = currentPattern().rows[selected]?.[selectedVoice];
+      if (trigger?.macro == null) return;
+      macroIndex = trigger.macro;
+      base = trigger.base;
+      setTab('macro');
+    });
+  } else {
+    $('piano-audition').addEventListener('click', () => note('Hold piano keys to play the selected macro. Shift changes octave.'));
+    const baseInput = $('preview-base');
+    baseInput.addEventListener('change', () => {
+      const value = parsePitch(baseInput.value.trim());
+      if (value === null) note('Enter a pitch byte (0–255) or a note such as C4+1.');
+      else if (value !== base) {
+        base = value;
+        resetTransport(false);
+        refreshPlot();
+      }
+      baseInput.value = pitchLabel(base);
+    });
+    baseInput.addEventListener('keydown', event => {
+      if (event.key === 'Enter') baseInput.blur();
+    });
+  }
+  updateInspect();
+}
+
+function updateNoteEditButton() {
+  const button = $('note-edit');
+  button.hidden = tab !== 'sequence';
+  $('follow-mode').hidden = tab !== 'sequence';
+  $('follow-mode').setAttribute('aria-pressed', String(followMode));
+  button.setAttribute('aria-pressed', String(noteEdit));
+  button.textContent = 'Edit mode: ' + (noteEdit ? 'On' : 'Off');
+  $('tracker').classList.toggle('note-editing', noteEdit && tab === 'sequence');
+  $('tracker').querySelectorAll('input[data-field=base]').forEach(input => {input.readOnly = true;});
+}
+
+function focusPitch(row, voice) {
+  const input = playingRow(row)?.querySelector('[data-field="base"][data-voice="' + voice + '"]');
+  if (input) {
+    selectRow(row, voice, true);
+    input.focus({preventScroll: true});
+  }
+}
+
+function renderNoteOptions() {
+  const target = $('note-options');
+  const selectedMacro = project.macros[macroIndex];
+  const options = project.macros.map((macro,i) =>
+    '<option value="' + i + '">' + macroId(i) + ' · ' + escape(macro.name) + '</option>').join('');
+  const releaseOptions = project.macros.map((macro,i) => i === macroIndex ? '' :
+    '<option value="' + i + '">' + macroId(i) + ' · ' + escape(macro.name) + '</option>').join('');
+  target.innerHTML = `
+    <div class="note-selects">
+    ${tab === 'sequence' ? '<label>Macro <select id="entry-macro" class="field-control" aria-label="Selected macro">' + options + '</select></label>' : ''}
+    <label>Release <select id="release-macro" class="field-control" aria-label="Release macro"><option value="">None / mute</option>${releaseOptions}</select></label>
+    ${tab === 'macro' ? '<label>Preview voice <select id="preview-voice" class="field-control" aria-label="Preview voice">' + VOICES.map((_,i)=>'<option value="'+i+'">Voice '+(i+1)+'</option>').join('') + '</select></label>' : ''}
+    </div><div class="note-actions">
+    <button id="new-release" class="button" title="Create and pair a new release macro">+ Release</button>
+    ${tab === 'sequence' ? '<button id="macro-keys" class="button" title="Configure macro key assignments">Keys</button>' : ''}
+    ${tab === 'sequence' ? '<button id="auto-macro" class="button" aria-pressed="' + project.autoMacro + '">Auto Macro</button>' : ''}
+    </div>
+    `;
+  if ($('entry-macro')) {
+    $('entry-macro').value = String(macroIndex);
+    $('entry-macro').addEventListener('change', e => {
+      stopAuditions();
+      macroIndex = Number(e.target.value);
+      renderNoteOptions();
+      if (noteEdit) focusPitch(selected, selectedVoice);
+    });
+  }
+  $('release-macro').value = selectedMacro.releaseMacro == null ? '' : String(selectedMacro.releaseMacro);
+  $('release-macro').addEventListener('change', e => {
+    const choice = e.target.value === '' ? null : Number(e.target.value);
+    stopAuditions();
+    update(() => {selectedMacro.releaseMacro = choice;}, false);
+    renderNoteOptions();
+    if (noteEdit && tab === 'sequence') focusPitch(selected, selectedVoice);
+  });
+  $('new-release').disabled = project.macros.length >= MAX_BANK;
+  $('new-release').addEventListener('click', () => {
+    if (project.macros.length >= MAX_BANK) return;
+    stopAuditions();
+    const index = project.macros.length;
+    update(() => {
+      project.macros.push(releasePreset(selectedMacro.name.slice(0, 70) + ' release'));
+      selectedMacro.releaseMacro = index;
+    }, false);
+    if (tab === 'macro') render(); else renderNoteOptions();
+    if (noteEdit && tab === 'sequence') focusPitch(selected, selectedVoice);
+    note('Paired ' + macroId(index) + ' as a one-shot release macro.');
+  });
+  $('auto-macro')?.addEventListener('click', () => {
+    update(() => {project.autoMacro = !project.autoMacro;}, false);
+    renderNoteOptions();
+    if (noteEdit) focusPitch(selected, selectedVoice);
+  });
+  if ($('preview-voice')) {
+    $('preview-voice').value = String(selectedVoice);
+    $('preview-voice').addEventListener('change', e => {
+      resetTransport(false); selectedVoice = Number(e.target.value); setVoiceHeads(); refreshPlot();
+    });
+  }
+  $('macro-keys')?.addEventListener('click', macroKeysDialog);
+  updateAuditionStatus();
+}
+
+function macroKeysDialog() {
+  const labels = '1234567890';
+  openDialog('Macro key assignments', '<p>Use 1–0 in a Macro cell to select the mapped macro; in Edit mode, it also enters it. Alt+1–0 selects macros from pitch cells without stealing piano notes.</p><div class="key-mappings">' +
+    [...labels].map((key,slot) => {
+      const current = project.macroKeys[slot];
+      const choices = project.macros.map((m,i)=>'<option value="'+i+'" '+(current===i?'selected':'')+'>'+macroId(i)+' · '+escape(m.name)+'</option>').join('');
+      const pending = current != null && current >= project.macros.length ? '<option selected value="'+current+'">'+macroId(current)+' (not created)</option>' : '';
+      return '<label><kbd>'+key+'</kbd><select class="field-control macro-key-map" aria-label="Macro shortcut '+key+'" data-slot="'+slot+'"><option value="" '+(current==null?'selected':'')+'>Unassigned</option>'+pending+choices+'</select></label>';
+    }).join('') + '</div><div class="dialog-actions"><button class="button" id="key-defaults">Reset defaults</button><button class="button play" id="key-apply">Apply</button></div>');
+  $('key-defaults').onclick=()=>{document.querySelectorAll('.macro-key-map').forEach((el,i)=>{
+    if (![...el.options].some(o=>o.value===String(i))) el.add(new Option(macroId(i)+' (not created)',String(i)));
+    el.value=String(i);
+  });};
+  $('key-apply').onclick=()=>{
+    const keys=[...document.querySelectorAll('.macro-key-map')].map(el=>el.value===''?null:Number(el.value));
+    update(()=>{project.macroKeys=keys;},false); $('dialog').close(); focusPitch(selected,selectedVoice);
+  };
+}
+
+function focusSequenceCell(row, voice, field='base') {
+  const input=playingRow(row)?.querySelector('[data-field="'+field+'"][data-voice="'+voice+'"]');
+  if (input) {selectRow(row, voice, true);input.focus({preventScroll:true});}
+}
+function selectMacroByKey(slot, target, write) {
+  const index=project.macroKeys[slot];
+  if (index == null || index >= project.macros.length) {note('No macro assigned to that key yet. Use Keys to configure it.');return;}
+  stopAuditions(); macroIndex=index; renderNoteOptions();
+  if (write) {
+    const row=Number(target.dataset.row), voice=Number(target.dataset.voice);
+    const existing=currentPattern().rows[row][voice];
+    const next=editSequenceCell(existing,'macro',index);
+    if (existing?.macro !== index) update(()=>{currentPattern().rows[row][voice]=next;},false);
+    syncRow(row,voice); for (const cell of playingRow(row).querySelectorAll('[data-voice="'+voice+'"]')) cell.defaultValue=cell.value;
+    focusSequenceCell(Math.min(row+1,rowCount()-1),voice,'macro');
+  }
+}
+
+function toggleNoteEdit() {
+  if (tab !== 'sequence') return;
+  noteEdit = !noteEdit;
+  updateNoteEditButton();
+  if (!noteEdit) stopAuditions();
+  if (noteEdit) {
+    focusPitch(selected, selectedVoice);
+    note('Edit mode: hold piano keys to audition the selected macro; release plays its paired macro.');
+  }
+}
+
+function enterPianoNote(row, voice, pitch) {
+  const old = currentPattern().rows[row][voice];
+  const next = pitch === null ? editSequenceCell(old,'base',null) : noteCell(old, pitch, macroIndex, project.autoMacro);
+  if (old?.base !== next?.base || old?.macro !== next?.macro) {
+    update(() => {currentPattern().rows[row][voice] = next;}, false);
+  }
+  syncRow(row, voice);
+  for (const cell of playingRow(row).querySelectorAll('[data-voice="' + voice + '"]')) {
+    if (cell.tagName === 'INPUT') cell.defaultValue = cell.value;
+  }
+  updateInspect();
+  focusPitch(pitch === null ? row : Math.min(row + 1, rowCount() - 1), voice);
+}
+
+function updateInspect() {
+  const button = $('inspect-macro');
+  if (!button) return;
+  const trigger = currentPattern().rows[selected]?.[selectedVoice];
+  button.disabled = trigger?.macro == null;
+  button.textContent = trigger?.macro != null ? 'Edit ' + macroId(trigger.macro) : 'Edit macro';
+}
+
+function voiceStyle(voice) {
+  return '--voice:var(--v' + voice + ')';
+}
+
+function inputCell(row, field, value, voice = 0) {
+  const seq = tab === 'sequence';
+  const label = (seq ? 'Voice ' + (voice + 1) + ', ' : '') + field + ', step ' + row;
+  const pitch = field === 'base' || field === 'pitch';
+  const placeholder = field === 'base' ? '···' : seq && field === 'volume' ? '·' : '··';
+  return `<input class="cell-input" data-row="${row}" data-field="${field}" data-voice="${voice}" ${seq ? 'readonly inputmode="none"' : ''} ${seq || pitch ? '' : 'inputmode="numeric"'}
+    aria-label="${label}" autocomplete="off" spellcheck="false" maxlength="8" placeholder="${placeholder}" value="${value}">`;
+}
+
+function renderGrid() {
+  const seq = tab === 'sequence';
+  const entry = bankItems()[itemIndex()];
+  const table = $('tracker');
+  table.className = 'tracker' + (seq ? (noteEdit ? ' note-editing' : '') : ' macro');
+  table.setAttribute('aria-label', seq ? 'Sequence trigger spreadsheet' : 'Macro step spreadsheet');
+  const head = seq
+    ? '<tr><th rowspan="2" scope="col">Step</th>' + VOICES.map((_, voice) =>
+        '<th colspan="3" scope="colgroup" class="voice-head" style="' + voiceStyle(voice) + '"><button class="voice-toggle" data-header-voice="' + voice + '" aria-pressed="false">Voice ' + (voice + 1) + '</button></th>').join('')
+      + '</tr><tr>' + VOICES.map(() => '<th scope="col" class="sub-head" title="Base pitch">Note</th><th scope="col" class="sub-head" title="Macro / sound effect">SFX</th><th scope="col" class="sub-head voice-end" title="Inline volume 0–F">V</th>').join('') + '</tr>'
+    : '<tr><th scope="col" class="voice-head">Step</th><th scope="col">Mode</th><th scope="col">Pitch byte</th><th scope="col">Duty</th><th scope="col">Volume</th></tr>'
+      + '<tr><th scope="col" class="sub-head">Index</th><th scope="col" class="sub-head">ABS / REL</th><th scope="col" class="sub-head">¼ semitone</th><th scope="col" class="sub-head">0–255</th><th scope="col" class="sub-head">0–255</th></tr>';
+  let body = '';
+  for (let row = 0; row < rowCount(); row++) {
+    const looping = !seq || entry.loop;
+    const classes = (row === selected ? ' selected' : '')
+      + (looping && row === entry.loopstart ? ' loop-start' : '')
+      + (looping && row === entry.loopend - 1 ? ' loop-last' : '');
+    body += `<tr data-row="${row}" class="${classes}"><th scope="row"><button class="row-select" data-row="${row}" aria-label="Inspect step ${row}">${digits(row)}</button></th>`;
+    if (seq) {
+      body += entry.rows[row].map((trigger, voice) => {
+        const style = voiceStyle(voice);
+        return '<td style="' + style + '">' + inputCell(row, 'base', trigger?.base != null ? trackerPitchLabel(trigger.base) : '', voice) + '</td>'
+          + '<td style="' + style + '">' + inputCell(row, 'macro', trigger?.macro != null ? digits(trigger.macro, 2) : '', voice) + '</td>'
+          + '<td class="voice-end" style="' + style + '">' + inputCell(row, 'volume', hexVolume(trigger?.volume), voice) + '</td>';
+      }).join('');
+    } else {
+      const relative = entry.relative[row];
+      body += `<td><button class="mode" data-row="${row}" data-field="mode" data-relative="${relative}" aria-label="Toggle pitch mode, step ${row}">${relative ? 'REL' : 'ABS'}</button></td>
+        <td>${inputCell(row, 'pitch', relative ? signed(entry.pitches[row]) : entry.pitches[row])}</td>
+        <td><div class="macro-duty">${inputCell(row, 'duty', entry.duties[row])}<span class="duty-meter"><i style="--duty:${entry.duties[row] / 2.55}%"></i></span></div></td>
+        <td>${inputCell(row,'volume',entry.volumes[row])}</td>`;
+    }
+    body += '</tr>';
+  }
+  const columns = '<col style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(4).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col><col><col><col>');
+  const spacer = seq ? '<tbody class="follow-spacer" aria-hidden="true"><tr><td colspan="13"></td></tr></tbody>' : '';
+  table.innerHTML = '<colgroup>' + columns + '</colgroup><thead>' + head + '</thead>' + spacer + '<tbody id="tracker-rows">' + body + '</tbody>' + spacer;
+  lastPlayingRow = null;
+  updatePlayingRow(false);
+  setVoiceHeads();
+}
+
+function playingRow(row) {
+  return $('tracker-rows')?.rows[row];
+}
+
+function keepRowVisible(row) {
+  const item = playingRow(row);
+  if (!item) return;
+  const box = $('grid-scroll');
+  const header = $('tracker').tHead.offsetHeight;
+  if (item.offsetTop < box.scrollTop + header) box.scrollTop = item.offsetTop - header;
+  if (item.offsetTop + item.offsetHeight > box.scrollTop + box.clientHeight) {
+    box.scrollTop = item.offsetTop + item.offsetHeight - box.clientHeight;
+  }
+}
+
+function followingRow() {
+  return tab === 'sequence' && followMode && currentFrame?.row != null
+    && (!songMode() || currentFrame.patternIndex === patternIndex);
+}
+
+function setFollowPadding(active) {
+  const box = $('grid-scroll');
+  const wasActive = box.classList.contains('follow-active');
+  box.classList.toggle('follow-active', active);
+  if (active) {
+    const header = $('tracker').tHead.offsetHeight;
+    const pad = Math.max(0, (box.clientHeight - header - stepHeight) / 2);
+    const value = pad + 'px';
+    if (box.style.getPropertyValue('--follow-pad') !== value) box.style.setProperty('--follow-pad', value);
+  } else if (wasActive) {
+    box.style.removeProperty('--follow-pad');
+    keepRowVisible(selected);
+  }
+  return wasActive !== active;
+}
+
+function centerFollowRow(row, moveSelection = true) {
+  const item = playingRow(row);
+  if (!item) return;
+  const box = $('grid-scroll');
+  const header = $('tracker').tHead.offsetHeight;
+  if (moveSelection && selected !== row) {
+    const focused = document.activeElement;
+    const field = focused?.dataset?.field;
+    const voice = focused?.dataset?.voice;
+    const wasGrid = $('tracker').contains(focused);
+    playingRow(selected)?.classList.remove('selected');
+    selected = row;
+    item.classList.add('selected');
+    updateInspect();
+    // Preserve the active column for keyboard editing, but never steal focus
+    // from transport controls, dropdowns or dialogs.
+    if (wasGrid && field && voice !== undefined) {
+      item.querySelector('[data-field="' + field + '"][data-voice="' + voice + '"]')?.focus({preventScroll:true});
+    } else if (wasGrid && focused?.classList.contains('row-select')) {
+      item.querySelector('.row-select')?.focus({preventScroll:true});
+    }
+  }
+  box.scrollTop = item.offsetTop + item.offsetHeight / 2 - (header + (box.clientHeight-header) / 2);
+}
+
+function selectRow(row, voice, follow = false) {
+  if (!inRange(row, 0, rowCount() - 1)) return;
+  if (voice !== undefined && tab === 'sequence') {
+    selectedVoice = voice;
+    setVoiceHeads();
+  }
+  if (row !== selected) {
+    playingRow(selected)?.classList.remove('selected');
+    selected = row;
+    playingRow(selected)?.classList.add('selected');
+  }
+  if (follow) {
+    if (followingRow() && row === currentFrame.row) centerFollowRow(row, false);
+    else keepRowVisible(row);
+    syncChartScroll();
+  }
+  updateInspect();
+  requestPlot();
+}
+
+function specifyCell(row, field, voice, text) {
+  if (tab === 'sequence') {
+    const existing = currentPattern().rows[row][voice];
+    if (text === '' || /^(?:-+|[·.]+)$/.test(text)) return {existing,next:editSequenceCell(existing,field,null)};
+    if (field === 'base') {
+      const pitch = parsePitch(text);
+      if (pitch === null) throw new Error('Pitch must be a byte (0–255) or a note such as C-4+1.');
+      return {existing, next: noteCell(existing, pitch, macroIndex, project.autoMacro)};
+    }
+    if (field === 'volume') return {existing,next:editSequenceCell(existing,field,parseInlineVolume(text))};
+    const value=integer(text.replace(/^m/i,''));
+    if (!inRange(value,0,project.macros.length-1)) throw new Error('Choose an existing macro.');
+    return {existing,next:editSequenceCell(existing,field,value)};
+  }
+  const relative = currentMacro().relative[row];
+  const value = integer(text.replace(/^\+/, ''));
+  if (field !== 'pitch' && !inRange(value, 0, 255)) throw new Error('Duty and volume must be integers from 0 to 255.');
+  if (field === 'pitch' && !inRange(value, relative ? -128 : 0, 255)) throw new Error('Enter a pitch byte from 0 to 255 or a signed REL offset from −128 to +127.');
+  return {existing: field === 'volume' ? currentMacro().volumes[row] : field === 'duty' ? currentMacro().duties[row] : currentMacro().pitches[row], next: wrap(value)};
+}
+
+function syncRow(row, voice) {
+  const node = playingRow(row);
+  if (!node) return;
+  if (tab === 'sequence') {
+    const trigger = currentPattern().rows[row][voice];
+    node.querySelector('[data-voice="' + voice + '"][data-field="base"]').value = trigger?.base != null ? trackerPitchLabel(trigger.base) : '';
+    node.querySelector('[data-voice="' + voice + '"][data-field="macro"]').value = trigger?.macro != null ? digits(trigger.macro, 2) : '';
+    node.querySelector('[data-voice="' + voice + '"][data-field="volume"]').value = hexVolume(trigger?.volume);
+  } else {
+    const macro = currentMacro();
+    const mode = node.querySelector('.mode');
+    mode.textContent = macro.relative[row] ? 'REL' : 'ABS';
+    mode.dataset.relative = macro.relative[row];
+    node.querySelector('[data-field=pitch]').value = macro.relative[row] ? signed(macro.pitches[row]) : macro.pitches[row];
+    node.querySelector('[data-field=duty]').value = macro.duties[row];
+    node.querySelector('[data-field=volume]').value = macro.volumes[row];
+    node.querySelector('.duty-meter i').style.setProperty('--duty', macro.duties[row] / 2.55 + '%');
+  }
+}
+
+function commitCell(input) {
+  const {field} = input.dataset;
+  const row = Number(input.dataset.row);
+  const voice = Number(input.dataset.voice);
+  if (input.defaultValue === input.value) return;
+  try {
+    const {existing, next} = specifyCell(row, field, voice, input.value.trim());
+    const identical = tab === 'sequence'
+      ? existing?.base === next?.base && existing?.macro === next?.macro && existing?.volume === next?.volume
+      : existing === next;
+    if (!identical) {
+      update(() => {
+        if (tab === 'sequence') currentPattern().rows[row][voice] = next;
+        else if (field === 'pitch') currentMacro().pitches[row] = next;
+        else if(field === 'duty') currentMacro().duties[row] = next;
+        else currentMacro().volumes[row] = next;
+      }, false);
+    }
+  } catch (error) {
+    note(error.message);
+  }
+  syncRow(row, voice);
+  for (const cell of playingRow(row).querySelectorAll(tab === 'sequence' ? '[data-voice="' + voice + '"]' : 'input')) {
+    cell.defaultValue = cell.value;
+  }
+  updateInspect();
+}
+
+function pasteGrid(input, text) {
+  const lines = text.replace(/\r?\n$/, '').split(/\r?\n/).map(line => line.split('\t'));
+  if (lines.length < 2 && lines[0].length < 2) return false;
+  const start = Number(input.dataset.row);
+  const voiceStart = Number(input.dataset.voice);
+  const offset = tab === 'sequence' ? voiceStart * 3 + seqFields.indexOf(input.dataset.field) : macroFields.indexOf(input.dataset.field);
+  const seq = tab === 'sequence';
+  const entry = bankItems()[itemIndex()];
+  const staged = clone(entry);
+  try {
+    for (let y = 0; y < lines.length; y++) {
+      const row = start + y;
+      if (row >= rowCount() || offset + lines[y].length > (seq ? 12 : 3)) throw new Error('The pasted cells do not fit in this sheet.');
+      for (let x = 0; x < lines[y].length; x++) {
+        const column = offset + x;
+        const value = lines[y][x].trim();
+        if (seq) {
+          const voice = Math.floor(column / 3), field=seqFields[column%3];
+          const existing=staged.rows[row][voice];
+          const empty=value === '' || /^(?:-+|[·.]+)$/.test(value);
+          let parsed=null;
+          if(!empty) {
+            if(field==='base') {parsed=parsePitch(value);if(parsed===null)throw new Error('Invalid pitch in pasted row '+row+'.');}
+            else if(field==='volume') parsed=parseInlineVolume(value);
+            else {parsed=integer(value.replace(/^m/i,''));if(!inRange(parsed,0,project.macros.length-1))throw new Error('Unknown macro in pasted row '+row+'.');}
+          }
+          staged.rows[row][voice]=editSequenceCell(existing,field,parsed);
+        } else {
+          const field = macroFields[column];
+          const {next} = specifyCell(row, field, 0, value);
+          staged[field === 'pitch' ? 'pitches' : field === 'duty' ? 'duties' : 'volumes'][row] = next;
+        }
+      }
+    }
+    update(() => { Object.assign(entry, staged); }, false);
+    renderGrid();
+    const nextInput = playingRow(start).querySelector('[data-field="' + input.dataset.field + '"][data-voice="' + voiceStart + '"]');
+    nextInput?.focus({preventScroll: true});
+    note('Pasted ' + lines.length + (lines.length === 1 ? ' row.' : ' rows.'));
+  } catch (error) {
+    note(error.message);
+  }
+  return true;
+}
+
+function updateButtons() {
+  $('undo').disabled = past.length === 0;
+  $('redo').disabled = future.length === 0;
+  updateInspect();
+}
+
+function render() {
+  $('project-name').textContent = project.name;
+  $('project-name').title = project.name;
+  const subtitle = project.subtitle ?? (project.artist ? 'By ' + project.artist : '');
+  $('project-subtitle').textContent = subtitle;
+  $('project-subtitle').hidden = !subtitle;
+  for (const name of ['sequence', 'macro']) {
+    const button = $('tab-' + name);
+    button.setAttribute('aria-selected', tab === name);
+    button.tabIndex = tab === name ? 0 : -1;
+  }
+  $('editor-pane').setAttribute('aria-labelledby', 'tab-' + tab);
+  renderControls();
+  renderGrid();
+  renderRainControls();
+  setVoiceHeads();
+  updateButtons();
+  updateTransport();
+  updateNoteEditButton();
+  refreshPlot();
+}
+
+function renderRainControls() {
+  const items = bankItems();
+  $('rain-options').innerHTML = `
+    <button id="unify-rain" class="button" aria-pressed="${unifiedRain}" title="Overlay all voices on one pitch axis">${unifiedRain?'Unified':'Separate'}</button>
+    <select id="compare" class="field-control" aria-label="Compare ${tab === 'sequence' ? 'pattern' : 'macro'}" title="Overlay another ${tab === 'sequence' ? 'pattern' : 'macro'}">
+      <option value="">Compare${items.length > 1 ? '…' : ''}</option>
+      ${items.map((item, i) => i === itemIndex() ? '' : '<option value="' + i + '"' + (i === compareIndex ? ' selected' : '') + '>' + escape(item.name) + '</option>').join('')}
+    </select>
+    <select id="color-mode" class="field-control" aria-label="Rainfall coloring" title="Rainfall coloring">
+      <option value="duty" ${colorByDuty ? 'selected' : ''}>Duty</option>
+      <option value="voice" ${colorByDuty ? '' : 'selected'}>Voice</option>
+    </select>`;
+  $('unify-rain').addEventListener('click',()=>{
+    unifiedRain=!unifiedRain;
+    $('unify-rain').setAttribute('aria-pressed',String(unifiedRain));$('unify-rain').textContent=unifiedRain?'Unified':'Separate';
+    try{localStorage.setItem('esp32-macro-tracker-unified',String(unifiedRain));}catch{}
+    requestPlot();
+  });
+  $('compare').disabled = items.length < 2;
+  if (items.length < 2) $('compare').title = 'Add or duplicate an entry to compare';
+  $('compare').addEventListener('change', event => {
+    resetTransport(false);
+    compareIndex = event.target.value === '' ? null : Number(event.target.value);
+    if (compareIndex !== null && songMode()) update(() => { project.playMode = 'pattern'; });
+    else refreshPlot();
+  });
+  $('color-mode').addEventListener('change', event => {
+    colorByDuty = event.target.value === 'duty';
+    requestPlot();
+  });
+}
+
+let meterFrame = null;
+let meterScales = [[0,255]];
+const auditionMeters = Array(4).fill(null);
+const METER_TRAIL = 12;
+const auditionTrails = Array.from({length:4}, () => []);
+function recordAuditionMeter(voice, sample) {
+  auditionMeters[voice] = sample;
+  const trail = auditionTrails[voice];
+  trail.push(sample);
+  if (trail.length > METER_TRAIL + 1) trail.shift();
+}
+// Use the same duty brightness as the waterfall, not volume (volume zero mutes both).
+function rainBrightness(sample) {
+  return colorByDuty ? .35 + .65 * sample.duty / 255 : .89;
+}
+function updateVoiceMeters() {
+  [...$('rain-voices').children].forEach((button, voice) => {
+    const sample = auditionState[voice] ? auditionMeters[voice] : meterFrame?.voices[voice];
+    const audible = !mutedVoices[voice] && sample?.duty > 0 && (sample.volume ?? 255) > 0;
+    const pitch = sample?.pitch ?? 0;
+    const [low, high] = meterScales[unifiedRain ? 0 : voice] ?? [0,255];
+    const position = Math.max(0, Math.min(1, (pitch-low)/(high-low || 1)));
+    button.style.setProperty('--pitch-position', (position * 100) + '%');
+    const history = auditionState[voice] ? auditionTrails[voice].slice(0,-1).map(s => s) :
+      currentFrame ? frames.slice(-METER_TRAIL-1,-1).map(f => f.voices[voice]) : [];
+    const ghosts = button.querySelectorAll('.meter-ghost');
+    ghosts.forEach((ghost, i) => {
+      const age = i + 1;
+      const old = history[history.length - age];
+      if (!old?.duty || old.volume === 0 || mutedVoices[voice]) { ghost.style.opacity = '0'; return; }
+      const x = Math.max(0, Math.min(1, (old.pitch-low)/(high-low || 1)));
+      ghost.style.left = (x*100) + '%';
+      ghost.style.opacity = String((1-age/(METER_TRAIL+1)) * .72 * rainBrightness(old));
+    });
+
+    button.style.setProperty('--brightness', audible ? rainBrightness(sample) : 0);
+    button.style.setProperty('--volume-level', (audible ? (sample.volume ?? 255) / 255 * 100 : 0) + '%');
+    button.classList.toggle('meter-idle', !audible);
+    const detail = audible ? pitchLabel(pitch) + ' · duty ' + sample.duty + '/255 · volume ' + (sample.volume ?? 255) + '/255' : mutedVoices[voice] ? 'Muted' : 'Idle';
+    button.title = (mutedVoices[voice] ? 'Unmute' : 'Mute') + ' Voice ' + (voice + 1) + ' · ' + detail + ' · Shift-click to select';
+    button.setAttribute('aria-label', button.title);
+  });
+}
+function setVoiceHeads() {
+  const target = $('rain-voices');
+  target.classList.toggle('unified-meters', unifiedRain);
+  if (!target.children.length) {
+    target.innerHTML = VOICES.map((role,v)=>`<button class="rain-voice" data-voice="${v}" style="${voiceStyle(v)}"><span data-short="V${v+1}">Voice ${v+1}</span><i class="pitch-meter" aria-hidden="true"><span class="meter-ghosts">${Array.from({length:METER_TRAIL},()=>'<i class="meter-ghost"></i>').join('')}</span><b></b></i></button>`).join('');
+  }
+  [...target.children].forEach((button,v)=>{
+    button.setAttribute('aria-pressed',String(mutedVoices[v]));
+    button.setAttribute('aria-label',(mutedVoices[v]?'Unmute':'Mute')+' Voice '+(v+1)+' rainfall');
+    button.dataset.selected=String(v===selectedVoice);
+    button.classList.toggle('voice-muted',mutedVoices[v]);
+  });
+  $('tracker').querySelectorAll('[data-header-voice]').forEach(button=>{
+    const v=Number(button.dataset.headerVoice);
+    button.setAttribute('aria-pressed',String(mutedVoices[v]));
+    button.setAttribute('aria-label',(mutedVoices[v]?'Unmute':'Mute')+' Voice '+(v+1)+' sequence');
+    button.closest('.voice-head').dataset.selected = String(v === selectedVoice);
+    button.classList.toggle('voice-muted',mutedVoices[v]);
+    button.title=(mutedVoices[v]?'Unmute':'Mute')+' Voice '+(v+1);
+  });
+}
+function toggleVoiceMute(voice) {
+  mutedVoices[voice] = !mutedVoices[voice];
+  syncVoiceGains();
+  setVoiceHeads();
+  requestPlot();
+}
+
+function simulate(pattern, length) {
+  const state = newClock();
+  const speed = playbackSpeed(), tempo=playbackTempo();
+  const frames=[], starts=[];
+  for(let row=0;row<length;row++) {
+    starts.push(frames.length);
+    const first=advance(state,pattern,project.macros,speed,null,tempo);
+    frames.push(first);
+    for(let j=1;j<first.rowFrames;j++) frames.push(advance(state,pattern,project.macros,speed,null,tempo));
+  }
+  starts.push(frames.length);
+  return {frames,starts};
+}
+
+function refreshPlot() {
+  const pattern = playbackPattern();
+  const comparing = compareIndex === null ? null : playbackPattern(compareIndex);
+  const length = tab === 'sequence'
+    ? Math.max(pattern.rows.length, comparing?.rows.length ?? 0)
+    : Math.max(currentMacro().loopend, compareIndex === null ? 0 : project.macros[compareIndex].loopend);
+  // Preview uses one edit pass so even rows beyond a sequence's enabled loop remain inspectable.
+  const editPass = sequence => tab === 'sequence' ? {...sequence, loop: false} : sequence;
+  const p=simulate(editPass(pattern),length), c=comparing ? simulate(editPass(comparing),length) : {frames:[],starts:[]};
+  preview=p.frames;previewRowStarts=p.starts;
+  comparePreview=c.frames;compareRowStarts=c.starts;
+  previewRanges = pitchRanges([preview, comparePreview]);
+  requestPlot();
+}
+
+function maxChartStart() {
+  return Math.max(0, rowCount() - visibleRows() + 1);
+}
+
+function requestPlot() {
+  if (!chartRequest) chartRequest = requestAnimationFrame(() => {
+    chartRequest = 0;
+    drawChart();
+  });
+}
+
+function liveWindow() {
+  const centered = followingRow();
+  let start = Math.max(0, plotRow(currentFrame) - Math.floor(visibleRows() / 3));
+  let offset = 0, localBase = null, localEnd = null;
+  if (centered) {
+    const grid = $('grid-scroll'), header = $('tracker').tHead.offsetHeight;
+    const markerTop = playingRow(currentFrame.row).getBoundingClientRect().top - grid.getBoundingClientRect().top - header;
+    const preceding = Math.ceil(markerTop / stepHeight);
+    start = plotRow(currentFrame) - preceding;
+    offset = preceding * stepHeight - markerTop;
+    // A song's timeline is absolute, while the sequence sheet is pattern-local.
+    // Keep the portions beyond this pattern blank, just like the centered sheet.
+    localBase = plotRow(currentFrame) - currentFrame.row;
+    localEnd = localBase + (songMode() ? songPatternEnd(currentPattern()) : rowCount());
+  }
+  const end = start + visibleRows() + 2;
+  const inView = frame => plotRow(frame) >= start && plotRow(frame) < end
+    && (localBase === null || (plotRow(frame) >= localBase && plotRow(frame) < localEnd));
+  const view = frames.filter(inView);
+  const compareView = compareFrames.filter(inView);
+  const futureClock = copyClock(clock);
+  const futureCompare = copyClock(compareClock);
+  const futureEnd = localEnd === null ? end : Math.min(end, localEnd);
+  while (futureClock.sequenceIndex < futureEnd && (tab === 'sequence' || futureClock.tick < futureEnd)) {
+    const frame = advancePlayback(futureClock);
+    if (inView(frame)) view.push(frame);
+    const other = advanceComparison(futureCompare);
+    if (other && inView(other)) compareView.push(other);
+  }
+  return {start, offset, localBase, localEnd, view, compareView};
+}
+
+function pitchRanges(sources, initial = []) {
+  return VOICES.map((_, voice) => {
+    let [low, high] = initial[voice] ?? [255, 0];
+    for (const source of sources) for (const frame of source) {
+      const sample = frame.voices[voice];
+      if (!sample?.duty || sample.volume === 0) continue;
+      low = Math.min(low, sample.pitch);
+      high = Math.max(high, sample.pitch);
+    }
+    return [low, high];
+  });
+}
+
+function pitchScales(view, compareView) {
+  const ranges=pitchRanges([view,compareView],previewRanges);
+  return (unifiedRain?[unifiedPitchRange(ranges)]:ranges).map(([low, high]) => {
+    if (high < low) return [0, 255];
+    const padding = Math.max(7, (32 - (high - low)) / 2);
+    return [low - padding, high + padding];
+  });
+}
+
+function drawChart() {
+  requestScope();
+  const canvas = $('rainfall');
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const dpr = window.devicePixelRatio || 1;
+  const width = rect.width;
+  const height = rect.height;
+  if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+  }
+  const context = canvas.getContext('2d');
+  context.setTransform(dpr, 0, 0, dpr, 0, 0);
+  context.clearRect(0, 0, width, height);
+  const live = currentFrame !== null;
+  const staticRows = Math.ceil((height - chartAxis + chartOffset) / stepHeight);
+  const {start, offset, localBase, localEnd, view, compareView} = live ? liveWindow() : {
+    start: chartStart, offset:chartOffset, localBase:null, localEnd:null,
+    view: preview.slice(previewRowStarts[chartStart], previewRowStarts[Math.min(chartStart+staticRows,previewRowStarts.length-1)]),
+    compareView: comparePreview.slice(compareRowStarts[chartStart],compareRowStarts[Math.min(chartStart+staticRows,compareRowStarts.length-1)])
+  };
+  const rows = Math.ceil((height - chartAxis + offset) / stepHeight);
+  const laneCount=unifiedRain?1:4;
+  const lane = (width - chartGutter) / laneCount;
+  chartGeometry = {start, offset, lane, live, view, unified:unifiedRain};
+  const rowAt = tick => chartAxis + (tick - start) * stepHeight - offset;
+  const scales = pitchScales(view, compareView);
+  const position = (voice, pitch) => {
+    const [low, high] = scales[unifiedRain?0:voice];
+    return chartGutter + lane * (unifiedRain?0:voice) + 9 + (lane - 18) * (pitch - low) / (high - low);
+  };
+
+  context.save();
+  context.beginPath();
+  context.rect(0, chartAxis, width, height - chartAxis);
+  context.clip();
+  for (let v = 0; v < laneCount; v++) {
+    if (v % 2 === 0) {
+      context.fillStyle = '#171c25';
+      context.fillRect(chartGutter + lane * v, 0, lane, height);
+    }
+    for (let q = 0; q < 4; q++) {
+      const x = Math.round(chartGutter + lane * (v + q / 4)) + .5;
+      context.strokeStyle = q === 0 ? '#354050' : '#252d3a';
+      context.beginPath();
+      context.moveTo(x, 0);
+      context.lineTo(x, height);
+      context.stroke();
+    }
+  }
+  context.font = '12px "SFMono-Regular", Consolas, monospace';
+  context.textAlign = 'right';
+  context.textBaseline = 'middle';
+  for (let i = 0; i < rows; i++) {
+    const tick = start + i;
+    const y = Math.round(rowAt(tick)) + .5;
+    const songFrame = live && songMode() ? view.find(frame => plotRow(frame) === tick) : null;
+    if (localBase !== null && (tick < localBase || tick >= localEnd)) continue;
+    const localRow = localBase !== null ? tick - localBase : songFrame?.row ?? tick;
+    const patternBoundary = songFrame?.row === 0 && songFrame.patternIndex != null;
+    const strong = patternBoundary || localRow % 4 === 0;
+    if (i > 0) {
+      context.strokeStyle = patternBoundary ? '#8cc5ad' : strong ? '#354050' : '#252d3a';
+      context.beginPath();
+      context.moveTo(strong ? 0 : chartGutter, y);
+      context.lineTo(width, y);
+      context.stroke();
+    }
+    if (strong) {
+      context.fillStyle = patternBoundary ? '#8cc5ad' : '#a5b0c3';
+      context.fillText(patternBoundary ? patternId(songFrame.patternIndex) : digits(localRow), chartGutter - 8, y + stepHeight / 2);
+    }
+  }
+
+  const marker = live ? plotRow(currentFrame) : selected;
+  if (marker >= start && marker < start + rows) {
+    const y = rowAt(marker);
+    context.fillStyle = '#b8f49714';
+    context.fillRect(0, y, width, stepHeight);
+    context.strokeStyle = '#a9e29396';
+    context.beginPath();
+    context.moveTo(chartGutter, Math.round(y) + .5);
+    context.lineTo(width, Math.round(y) + .5);
+    context.stroke();
+    context.fillStyle = '#293d30';
+    context.fillRect(2, y + 1, chartGutter - 5, stepHeight - 2);
+    context.fillStyle = '#c6f7af';
+    context.fillText(live && songMode() && currentFrame.row != null ? digits(currentFrame.row) : digits(marker), chartGutter - 8, y + stepHeight / 2);
+  }
+
+  function traces(source, isComparison) {
+    const count = [0, 0, 0, 0];
+    for (let voice = 0; voice < 4; voice++) {
+      context.globalAlpha = mutedVoices[voice] ? .18 : 1;
+      const color = colors[voice];
+      for (const frame of source) {
+        const sample = frame.voices[voice];
+        if (!sample?.duty || sample.volume === 0) {
+          continue;
+        }
+        count[voice]++;
+        const x = position(voice, sample.pitch);
+        const y = rowAt(plotRow(frame) + plotFraction(frame));
+        const h = plotHeight(frame);
+        const inset = 0;
+        const blockHeight = Math.max(1, h);
+        const brightness = rainBrightness(sample);
+        context.lineWidth = 1;
+        if (isComparison) {
+          context.strokeStyle = '#d2dcecaa';
+          context.setLineDash([2, 2]);
+          context.strokeRect(x - 6, y + inset, 12, blockHeight);
+          context.setLineDash([]);
+        } else {
+          const extent = Math.max(4, Math.min(sample.trigger ? 9 : 6, lane / 8));
+          const fade = context.createLinearGradient(0, y + inset, 0, y + inset + blockHeight);
+          fade.addColorStop(0, color + Math.round(255 * brightness).toString(16).padStart(2, '0'));
+          fade.addColorStop(1, color + Math.round(140 * brightness).toString(16).padStart(2, '0'));
+          context.fillStyle = fade;
+          context.beginPath();
+          context.roundRect(x - extent, y + inset, extent * 2, blockHeight + .5, Math.min(2, blockHeight / 2));
+          context.fill();
+          if (sample.trigger) {
+            context.fillStyle = color;
+            context.fillRect(x - extent + 1, y + inset, extent * 2 - 2, Math.min(1.5, blockHeight));
+          }
+        }
+      }
+    }
+    context.globalAlpha=1;
+    return count.some(Boolean);
+  }
+
+  const visible = traces(view, false);
+  const compared = traces(compareView, true);
+  context.restore();
+  context.fillStyle = '#202631';
+  context.fillRect(0, 0, width, chartAxis);
+  context.textBaseline = 'middle';
+  context.font = '600 12px "SFMono-Regular", Consolas, monospace';
+  context.fillStyle = '#d2d9e5';
+  context.textAlign = 'center';
+  context.fillText('Step', chartGutter / 2, chartAxis / 2);
+  for (let v = 0; v < laneCount; v++) {
+    const left = chartGutter + lane * v;
+    context.fillStyle = '#354050';
+    context.fillRect(Math.round(left), 0, 1, chartAxis);
+    context.textAlign = 'center';
+    context.fillStyle = '#d2d9e5';
+    context.fillText(unifiedRain?'Shared pitch axis':'Pitch', left + lane / 2, 16);
+    const [low, high] = scales[v];
+    context.font = '12px "SFMono-Regular", Consolas, monospace';
+    context.fillStyle = '#a5b0c3';
+    context.textAlign = 'left';
+    context.fillText(pitchLabel(Math.max(0, Math.floor(low))), left + 7, 40);
+    context.textAlign = 'right';
+    context.fillText(pitchLabel(Math.min(255, Math.ceil(high))), left + lane - 7, 40);
+  }
+  context.fillStyle = '#354050';
+  context.fillRect(0, 30, width, 1);
+  context.fillRect(0, chartAxis - 1, width, 1);
+  $('chart-empty').hidden = visible || compared;
+  const shown = live ? currentFrame : preview[previewRowStarts[selected]];
+  meterFrame = shown;
+  meterScales = scales;
+  $('rain-voices').classList.toggle('unified-meters', unifiedRain);
+  updateVoiceMeters();
+  [...$('rain-voices').children].forEach((button, voice) => {
+    const sample = shown?.voices[voice];
+
+    button.title = (mutedVoices[voice]?'Unmute':'Mute') + ' voice · ' + (sample ? VOICES[voice] + ' · ' + macroId(sample.macro) + ' · macro step ' + digits(sample.step) + ' · duty ' + sample.duty + ' · volume ' + (sample.volume ?? 255) : VOICES[voice]);
+  });
+  $('legend-key').className = 'duty-key' + (compareIndex !== null ? ' compare' : colorByDuty ? '' : ' pitch');
+  $('legend-text').textContent = compareIndex !== null ? 'Outline = comparison' : colorByDuty ? 'Brightness = duty' : 'Color = voice';
+  $('rain-position').textContent = live
+    ? tab === 'macro' ? 'Macro step ' + digits(chartCursor(shown) ?? 0) : (songMode() && shown.patternIndex != null ? patternId(shown.patternIndex) + ' · ' : '') + 'Tick ' + digits(shown.tick, 4)
+    : (tab === 'macro' ? 'Macro' : 'Sequence') + ' preview · ' + digits(start) + '–' + digits(start + Math.max(0, (view.length ? plotRow(view.at(-1)) - start : 0)));
+}
+
+function followSongPattern() {
+  if (!songMode() || currentFrame?.patternIndex == null || currentFrame.patternIndex === patternIndex) return;
+  patternIndex = currentFrame.patternIndex;
+  compareIndex = null;
+  selected = Math.min(followMode ? currentFrame.row ?? 0 : selected, rowCount() - 1);
+  chartStart = 0;
+  chartOffset = 0;
+  if (followMode) $('grid-scroll').scrollTop = 0;
+  renderControls();
+  renderGrid();
+  renderRainControls();
+  updateButtons();
+  refreshPlot();
+  if (followingRow()) { setFollowPadding(true); centerFollowRow(currentFrame.row); }
+}
+
+function updatePlayingRow(follow = true) {
+  const row = songMode() && currentFrame?.patternIndex !== patternIndex ? null : chartCursor(currentFrame) ?? null;
+  const changed = lastPlayingRow !== row;
+  if (changed) {
+    playingRow(lastPlayingRow)?.classList.remove('playing');
+    playingRow(row)?.classList.add('playing');
+    lastPlayingRow = row;
+  }
+  const active = followingRow();
+  const paddingChanged = setFollowPadding(active);
+  if (follow && active && (changed || paddingChanged || selected !== row)) centerFollowRow(row);
+  else if (follow && tab === 'macro' && changed && row !== null) keepRowVisible(row);
+}
+
+function updateTransport() {
+  $('play').innerHTML = icon(playing ? 'pause' : 'play') + '<span>' + (playing ? 'Pause' : currentFrame ? 'Resume' : 'Play') + '</span>';
+  $('step').disabled = playing;
+  $('speed-value').textContent = project.framesPerRow;
+  $('speed-value').title = project.tempo === 150 ? 'Frames per row' : 'Average ' + (project.framesPerRow*150/project.tempo).toFixed(2) + ' frames per row at tempo '+project.tempo;
+  $('speed-minus').disabled = project.framesPerRow <= 1;
+  $('speed-plus').disabled = project.framesPerRow >= MAX_FRAMES_PER_ROW;
+  updateTransportReadout();
+}
+
+function updateTransportReadout() {
+  requestScope();
+  const row = tab === 'sequence' ? currentFrame?.row : null;
+  $('seq-step').textContent = row == null ? '---' : digits(row);
+  $('tick').textContent = digits(currentFrame?.tick ?? 0, 4);
+  updateSongPosition();
+  $('status-dot').classList.toggle('active', playing);
+  $('play-status').textContent = playing
+    ? tab === 'sequence' && currentFrame?.row === null ? 'Macro tail' : 'Playing'
+    : currentFrame ? 'Paused' : 'Stopped';
+}
+
+function syncVoiceGains() {
+  if (!audioContext) return;
+  const now = audioContext.currentTime;
+  voiceBuses.forEach((bus, voice) => {
+    bus.gain.cancelScheduledValues(now);
+    bus.gain.setValueAtTime(mutedVoices[voice] ? 0 : 1, now);
+  });
+}
+
+function silence(immediate = false) {
+  sequenceStream?.stop();
+  sequenceStream = undefined;
+  if (!audioContext) return;
+  const now = audioContext.currentTime;
+  for (const voice of audioVoices) {
+    voice.gain.gain.cancelScheduledValues(now);
+    if (immediate) voice.gain.gain.setValueAtTime(0, now);
+    else voice.gain.gain.setTargetAtTime(0, now, .004);
+  }
+}
+
+function audioFailed() {
+  audioMuted = true;
+  silence(true);
+  stopAuditions();
+  updateAudioButton();
+  rebaseWallClock();
+  note('Audio preview is unavailable in this browser.');
+}
+
+function enableAudio() {
+  if (audioMuted) return;
+  try {
+    if (!audioContext) {
+      audioContext = new AudioContext();
+      // Analysers are pass-through nodes. Tap each post-mute voice, then sum
+      // those same signals at the mix analyser before the original destination.
+      mixAnalyser = audioContext.createAnalyser();
+      mixAnalyser.fftSize = SCOPE_FFT;
+      mixAnalyser.connect(audioContext.destination);
+      voiceAnalysers = VOICES.map(() => {
+        const analyser = audioContext.createAnalyser();
+        analyser.fftSize = SCOPE_FFT;
+        analyser.connect(mixAnalyser);
+        return analyser;
+      });
+      voiceBuses = VOICES.map((_, voice) => {
+        const bus = audioContext.createGain();
+        bus.connect(voiceAnalysers[voice]);
+        return bus;
+      });
+      sequenceDestination = audioContext.createChannelSplitter(4);
+      voiceBuses.forEach((bus, voice) => sequenceDestination.connect(bus, voice));
+      syncVoiceGains();
+    }
+    if (audioMode === 'oscillator' && !audioVoices.length) {
+      const makeVoice = (_, voice) => {
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        gain.gain.value = 0;
+        oscillator.connect(gain).connect(voiceBuses[voice]);
+        oscillator.start();
+        return {oscillator, gain};
+      };
+      audioVoices = VOICES.map(makeVoice);
+      auditionVoices = VOICES.map(makeVoice);
+    }
+    audioContext.resume().catch(audioFailed);
+  } catch {
+    audioFailed();
+  }
+}
+
+function disposeOscillators() {
+  for (const {oscillator, gain} of [...audioVoices, ...auditionVoices]) {
+    oscillator.stop();
+    oscillator.disconnect();
+    gain.disconnect();
+  }
+  audioVoices = [];
+  auditionVoices = [];
+}
+
+function pulseWave(duty) {
+  if (!waves.has(duty)) {
+    const real = new Float32Array(33);
+    const imag = new Float32Array(33);
+    const phase = 2 * Math.PI * duty / 255;
+    for (let i = 1; i < real.length; i++) {
+      real[i] = Math.sin(i * phase) / (Math.PI * i);
+      imag[i] = (1 - Math.cos(i * phase)) / (Math.PI * i);
+    }
+    waves.set(duty, audioContext.createPeriodicWave(real, imag, {disableNormalization: true}));
+  }
+  return waves.get(duty);
+}
+
+function soundVoice(sample, output) {
+  if (!audioContext || !output) return;
+  const now = audioContext.currentTime;
+  const {oscillator, gain} = output;
+  gain.gain.cancelScheduledValues(now);
+  if (!audioMuted && sample?.duty && sample.duty < 255) {
+    oscillator.setPeriodicWave(pulseWave(sample.duty));
+    oscillator.frequency.setValueAtTime(32.7032 * 2 ** (sample.pitch / 48), now);
+    gain.gain.setTargetAtTime(.12 * (sample.volume ?? 255) / 255, now, .002);
+  } else gain.gain.setTargetAtTime(0, now, .003);
+}
+function soundFrame(frame) {
+  if (!audioContext || audioMuted) return;
+  for (let voice = 0; voice < 4; voice++) soundVoice(frame.voices[voice], audioVoices[voice]);
+}
+function requestScope() {
+  if (!scopeRequest) scopeRequest = requestAnimationFrame(drawScope);
+}
+
+function prepareScopes() {
+  $('scope-registers').innerHTML = VOICES.map((_, v) =>
+    '<div class="scope-register" data-voice="' + v + '" style="' + voiceStyle(v) + '">' +
+    '<div class="register-line"><span data-register="pitch">---</span><span data-register="macro">---</span></div>' +
+    '<div class="register-line"><span data-register="step">S–</span><span data-register="duty">D–</span><span data-register="volume">V–</span></div></div>').join('');
+  $('scope-traces').innerHTML = VOICES.map((_, v) =>
+    '<div class="scope-trace"><canvas id="voice-scope-' + v + '" role="img" aria-label="Voice ' + (v+1) + ' waveform" title="Actual voice audio · centered rising edge · 20 ms"></canvas></div>').join('');
+}
+
+function updateScopeRegisters() {
+  [...$('scope-registers').children].forEach((card, voice) => {
+    const sample = auditionState[voice] ? auditionMeters[voice] : meterFrame?.voices[voice];
+    const muted = mutedVoices[voice] || audioMuted;
+    const value = (field, label) => {
+      const node = card.querySelector('[data-register="' + field + '"]');
+      if (node.textContent !== label) node.textContent = label;
+    };
+    value('pitch', sample?.pitch == null ? '---' : pitchLabel(sample.pitch));
+    value('macro', sample?.macro == null ? '---' : macroId(sample.macro));
+    value('step', sample?.step == null ? 'S–' : 'S' + sample.step);
+    value('duty', sample?.duty == null ? 'D–' : 'D' + sample.duty);
+    value('volume', sample?.volume == null ? 'V–' : 'V' + sample.volume);
+    card.dataset.muted = String(muted);
+    card.title = 'Voice ' + (voice+1) + (muted ? ' (muted)' : '') + (sample
+      ? ' · pitch ' + pitchLabel(sample.pitch) + ' (byte ' + sample.pitch + ') · macro ' + macroId(sample.macro) +
+        ' · step ' + sample.step + ' · duty ' + sample.duty + '/255 · volume ' + (sample.volume ?? 255) + '/255' : ' · idle');
+  });
+}
+
+// Draw actual Web Audio samples. Place a rising zero-crossing at the
+// midpoint for each single-voice scope, so the signal is phase-centered.
+function plotScope(canvas, analyser, color, mixed, live, label) {
+  const rate = audioContext?.sampleRate || 48000;
+  const count = Math.min(SCOPE_FFT, Math.max(2, Math.round(rate * SCOPE_SECONDS)));
+  let start = SCOPE_FFT - count;
+  if (live && analyser) {
+    analyser.getFloatTimeDomainData(scopeBuffer);
+    if (!mixed) {
+      const half = Math.floor(count / 2), center = start + half;
+      const first = Math.max(half + 1, center - Math.round(rate * .032));
+      for (let i = center; i >= first; i--) {
+        if (scopeBuffer[i - 1] <= 0 && scopeBuffer[i] > 0) { start = i - half; break; }
+      }
+    }
+  } else scopeBuffer.fill(0);
+  let peak = 0;
+  for (let i = start; i < start + count; i++) peak = Math.max(peak, Math.abs(scopeBuffer[i]));
+  const state = audioMuted ? 'muted' : peak > .0001 ? 'active' : 'idle';
+  const aria = label + ' · 20 ms · ' + state;
+  if (canvas.getAttribute('aria-label') !== aria) canvas.setAttribute('aria-label', aria);
+  if (canvas.clientWidth <= 0 || canvas.clientHeight <= 0) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) {canvas.width = w; canvas.height = h;}
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+  ctx.lineWidth = Math.max(1, dpr);
+  ctx.strokeStyle = '#27313e';
+  ctx.beginPath();
+  for (let x = 1; x < 4; x++) {ctx.moveTo(w*x/4,0);ctx.lineTo(w*x/4,h);}
+  for (let y = 1; y < 4; y++) {ctx.moveTo(0,h*y/4);ctx.lineTo(w,h*y/4);}
+  ctx.stroke();
+  const amplitude = Math.max(mixed ? .12 : .055, peak * 1.13);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.3 * dpr;
+  ctx.beginPath();
+  for (let i = 0; i < count; i++) {
+    const x = 1 + (w - 2) * i / (count - 1);
+    const y = h/2 - Math.max(1, h/2 - 2*dpr) * scopeBuffer[start+i] / amplitude;
+    if (i === 0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  }
+  ctx.stroke();
+}
+
+function drawScope() {
+  scopeRequest = 0;
+  const mix = $('scope-mix'), traces = $('scope-traces');
+  if (!mix || !traces) return;
+  mix.hidden = !unifiedRain;
+  traces.hidden = unifiedRain;
+  $('scope-title').textContent = unifiedRain ? 'Mix' : 'Scope';
+  updateScopeRegisters();
+  const live = !audioMuted && audioContext?.state === 'running'
+    && (playing || auditionState.some(Boolean));
+  if (unifiedRain) plotScope($('audio-scope'), mixAnalyser, '#d2e2ed', true, live, 'Summed audio waveform');
+  else for (let voice = 0; voice < 4; voice++) {
+    plotScope($('voice-scope-' + voice), voiceAnalysers[voice], colors[voice], false, live, 'Voice ' + (voice+1) + ' waveform');
+  }
+  if (live) requestScope();
+}
+
+function updateAuditionStatus() {
+  requestScope();
+  updateVoiceMeters();
+  const status = $('audition-state');
+  if (!status) return;
+  const live = auditionState.flatMap((v,i) => v ? [(v.phase === 'release' ? 'Release' : 'Held') + ' V' + (i+1) + ' · ' + macroId(v.macro)] : []);
+  status.textContent = live.join(' / ') || 'Ready';
+  status.dataset.phase = auditionState.some(v => v?.phase === 'held') ? 'held' : auditionState.some(Boolean) ? 'release' : 'idle';
+}
+function stepAudition(voice) {
+  const sample = auditionSample(auditionState, voice, project.macros);
+  recordAuditionMeter(voice, sample);
+  soundVoice(sample, auditionVoices[voice]);
+}
+
+function replaceAuditionBuffer(voice) {
+  auditionStreams[voice]?.stop();
+  auditionStreams[voice] = null;
+  auditionAhead[voice] = auditionState[voice] && {...auditionState[voice]};
+  if (auditionAhead[voice]) {
+    auditionStreams[voice] = new BufferedStream(audioContext, voiceBuses[voice], 1,
+      {lookahead: .12, chunkFrames: 3, lead: .012});
+  }
+}
+
+function pumpAuditionBuffer(voice) {
+  const stream = auditionStreams[voice];
+  if (!stream) return;
+  stream.pump(() => {
+    if (!auditionAhead[voice]) return null;
+    const sample = auditionSample(auditionAhead, voice, project.macros);
+    return {samples: [sample], state: auditionAhead[voice] && {...auditionAhead[voice]}};
+  }, entry => {
+    auditionState[voice] = entry.state && {...entry.state};
+    recordAuditionMeter(voice, entry.samples[0]);
+  });
+  if (!auditionState[voice] && !stream.queue.length) {
+    stream.stop();
+    auditionStreams[voice] = null;
+  }
+}
+
+function runAuditions() {
+  if (audioMode === 'buffer') {
+    try {
+      for (let voice = 0; voice < 4; voice++) pumpAuditionBuffer(voice);
+    } catch {
+      audioFailed();
+      return;
+    }
+  } else {
+    const now = performance.now();
+    for (let voice = 0; voice < 4; voice++) {
+      let count = 0;
+      while (auditionState[voice] && now >= auditionDue[voice] && count++ < 32) {
+        stepAudition(voice);
+        auditionDue[voice] += period;
+      }
+      // Avoid queuing an unbounded catch-up burst after a stalled background tab.
+      if (count >= 32 && auditionDue[voice] <= now) auditionDue[voice] = now + period;
+    }
+  }
+  updateAuditionStatus();
+  if (!auditionState.some(Boolean)) {
+    clearInterval(auditionTimer);
+    auditionTimer = undefined;
+  }
+}
+
+function beginAudition(key, voice, pitch) {
+  if (audioMuted) return;
+  enableAudio();
+  if (audioMuted || !audioContext) return;
+  if (!auditionPress(auditionState, key, voice, pitch, macroIndex, project.macros)) return;
+  auditionTrails[voice].length = 0;
+  if (audioMode === 'buffer') {
+    replaceAuditionBuffer(voice);
+    runAuditions();
+  } else {
+    stepAudition(voice);
+    auditionDue[voice] = performance.now() + period;
+  }
+  if (!auditionTimer && auditionState.some(Boolean)) auditionTimer = setInterval(runAuditions, 6);
+  updateAuditionStatus();
+}
+
+function endAudition(key) {
+  for (const voice of auditionRelease(auditionState, key, project.macros)) {
+    if (audioMode === 'buffer') replaceAuditionBuffer(voice);
+    else {
+      stepAudition(voice);
+      auditionDue[voice] = performance.now() + period;
+    }
+  }
+  if (audioMode === 'buffer' && auditionTimer) runAuditions();
+  updateAuditionStatus();
+}
+
+function stopAuditions() {
+  clearInterval(auditionTimer);
+  auditionTimer = undefined;
+  auditionTrails.forEach(trail => { trail.length = 0; });
+  auditionStop(auditionState);
+  auditionStop(auditionAhead);
+  auditionStreams.forEach((stream, voice) => {
+    stream?.stop();
+    auditionStreams[voice] = null;
+  });
+  if (audioContext) {
+    const now = audioContext.currentTime;
+    for (const v of auditionVoices) {
+      v.gain.gain.cancelScheduledValues(now);
+      v.gain.gain.setValueAtTime(0, now);
+    }
+  }
+  updateAuditionStatus();
+}
+
+function recordFrame(frame, compared) {
+  currentFrame = frame;
+  frames.push(frame);
+  if (frames.length > 64 * MAX_FRAMES_PER_ROW) frames.shift();
+  if (compared) {
+    compareFrames.push(compared);
+    if (compareFrames.length > 64 * MAX_FRAMES_PER_ROW) compareFrames.shift();
+  }
+}
+
+function tickOnce() {
+  const frame = advancePlayback(clock);
+  const compared = advanceComparison(compareClock);
+  recordFrame(frame, compared);
+}
+
+function produceSequenceFrame() {
+  const frame = advancePlayback(renderClock);
+  const compared = advanceComparison(renderCompareClock);
+  return {samples: frame.voices, frame, compared, clock: copyClock(renderClock), compareClock: copyClock(renderCompareClock)};
+}
+
+function acceptSequenceFrame(entry) {
+  clock = copyClock(entry.clock);
+  compareClock = copyClock(entry.compareClock);
+  recordFrame(entry.frame, entry.compared);
+}
+
+function pumpSequenceBuffer() {
+  if (!sequenceStream) {
+    sequenceStream = new BufferedStream(audioContext, sequenceDestination, 4);
+    renderClock = copyClock(clock);
+    renderCompareClock = copyClock(compareClock);
+  }
+  return sequenceStream.pump(produceSequenceFrame, acceptSequenceFrame);
+}
+
+function trimSequenceBuffer() {
+  if (!sequenceStream) return;
+  const retained = sequenceStream.truncate(acceptSequenceFrame);
+  renderClock = copyClock(retained ? retained.clock : clock);
+  renderCompareClock = copyClock(retained ? retained.compareClock : compareClock);
+  updatePlayingRow();
+  updateTransportReadout();
+  requestPlot();
+}
+
+function rebaseWallClock() {
+  playOrigin = performance.now();
+  playOriginTick = clock.tick;
+}
+
+function runClock() {
+  if (!playing) return;
+  if (audioMode === 'buffer' && !audioMuted && audioContext) {
+    try {
+      if (!pumpSequenceBuffer()) return;
+    } catch {
+      audioFailed();
+      return;
+    }
+  } else {
+    const target = playOriginTick + Math.floor((performance.now() - playOrigin) / period);
+    if (target < clock.tick) return;
+    while (clock.tick <= target) tickOnce();
+    if (audioMode === 'oscillator') soundFrame(currentFrame);
+  }
+  followSongPattern();
+  updatePlayingRow();
+  updateTransportReadout();
+  requestPlot();
+}
+
+function startAtCursor(row, fromCursor = true) {
+  const orderIndex = songMode() && fromCursor ? project.songOrder.indexOf(patternIndex) : 0;
+  if (orderIndex < 0) return note('This pattern is not in the song order. Use Pattern mode to play it.');
+  resetTransport(false);
+  const speed=playbackSpeed();
+  if (songMode()) {
+    if (fromCursor) {
+      if (row >= songPatternEnd(currentPattern())) return note('Cursor is past the song pattern end. Use Pattern mode or change loop end.');
+      clock = clockAtSongRow(project, speed, orderIndex, row);
+    }
+  } else {
+    clock=clockAtRow(playbackPattern(),project.macros,speed,row,playbackTempo());
+    if(compareIndex!==null)compareClock=clockAtRow(playbackPattern(compareIndex),project.macros,speed,row,playbackTempo());
+  }
+  togglePlay();
+}
+
+function togglePlay() {
+  if (playing) {
+    runClock();
+    playing = false;
+    clearInterval(timer);
+    silence();
+  } else {
+    enableAudio();
+    playing = true;
+    rebaseWallClock();
+    runClock();
+    timer = setInterval(runClock, 6);
+  }
+  updateTransport();
+}
+
+function resetTransport(draw = true) {
+  clearInterval(timer);
+  playing = false;
+  stopAuditions();
+  silence(true);
+  clock = newClock();
+  compareClock = newClock();
+  frames = [];
+  compareFrames = [];
+  currentFrame = null;
+  updatePlayingRow(false);
+  updateTransport();
+  if (draw) syncChartScroll();
+}
+
+function updateAudioModeButton() {
+  $('audio-mode').textContent = audioMode === 'buffer' ? 'Buffer' : 'Oscillator';
+  $('audio-mode').setAttribute('aria-pressed', audioMode === 'buffer');
+  $('audio-mode').setAttribute('aria-label', 'Buffered PCM audio');
+  $('audio-mode').title = audioMode === 'buffer'
+    ? 'Buffered PCM · 250 ms lookahead. Click to use oscillators.'
+    : 'Oscillator audio. Click to use buffered PCM.';
+}
+
+function switchAudioMode() {
+  if (playing) runClock();
+  silence(true);
+  stopAuditions();
+  audioMode = audioMode === 'buffer' ? 'oscillator' : 'buffer';
+  if (audioMode === 'buffer') disposeOscillators();
+  try { localStorage.setItem('esp32-macro-tracker-audio', audioMode); } catch {}
+  updateAudioModeButton();
+  rebaseWallClock();
+  if (playing) {
+    enableAudio();
+    runClock();
+  }
+}
+
+function updateAudioButton() {
+  const label = audioMuted ? 'Unmute audio preview' : 'Mute audio preview';
+  $('audio').innerHTML = icon(audioMuted ? 'muted' : 'volume');
+  $('audio').setAttribute('aria-label', label);
+  $('audio').setAttribute('aria-pressed', audioMuted);
+  $('audio').title = label;
+}
+
+function openDialog(title, html) {
+  $('dialog-title').textContent = title;
+  $('dialog-content').innerHTML = html;
+  if (!$('dialog').open) $('dialog').showModal();
+}
+
+function rename(title, current, apply) {
+  openDialog(title, `<form id="rename-form"><label>Name<input id="rename-text" value="${escape(current)}" maxlength="80" required></label><button class="button play" type="submit">Apply</button></form>`);
+  $('rename-text').select();
+  $('rename-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const name = $('rename-text').value.trim();
+    if (!name) return;
+    $('dialog').close();
+    apply(name);
+  });
+}
+
+function loadProject(incoming) {
+  resetTransport(false);
+  update(() => {
+    project = projectFromJSON(incoming);
+    patternIndex = 0;
+    macroIndex = 0;
+    compareIndex = null;
+    tab = 'sequence';
+    noteEdit = false;
+    selected = 0;
+    chartStart = 0;
+    chartOffset = 0;
+    $('grid-scroll').scrollTop = 0;
+  });
+}
+
+function fileDialog() {
+  const format = new Intl.DateTimeFormat('en-GB', {dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Makassar'});
+  const choices = snapshots.map((snapshot, index) => {
+    const date = new Date(snapshot.time);
+    const label = Number.isNaN(date.getTime()) ? '' : format.format(date) + ' WITA';
+    return `<button class="button" data-snapshot="${index}"><span>${escape(snapshot.project.name)}</span><span class="option-note">${escape(label)}</span></button>`;
+  }).join('');
+  openDialog('Open project', `
+    <p>Open a saved version from this browser, import a project, or explore the examples.</p>
+    <div class="options-list">${choices}</div>
+    <div class="dialog-actions"><button class="button" id="import-json">${icon('open')}Import JSON</button><button class="button" id="new-project">${icon('plus')}New blank</button><button class="button" id="open-example">Browse examples</button></div>`);
+  $('dialog-content').querySelectorAll('[data-snapshot]').forEach(button => button.addEventListener('click', () => {
+    loadProject(clone(snapshots[Number(button.dataset.snapshot)].project));
+    $('dialog').close();
+    note('Opened a saved version.');
+  }));
+  $('import-json').addEventListener('click', () => $('import-file').click());
+  $('new-project').addEventListener('click', () => {
+    loadProject(starterProject(false));
+    $('dialog').close();
+  });
+  $('open-example').addEventListener('click', exampleDialog);
+}
+
+function exampleDialog() {
+  const entries = examples.map(example => ({...example, project: example.create()}));
+  const groups = ['Music', 'Experiment'].map(kind => `
+    <h3 class="example-group">${kind === 'Music' ? 'Original music' : 'Macro experiments'}</h3>
+    <div class="options-list example-list">${entries.filter(entry => entry.kind === kind).map(entry => `
+      <button class="button example-option" data-example="${entry.id}">
+        <span class="example-details"><strong>${escape(entry.title)}</strong><span>${escape(entry.description)}</span></span>
+        <span class="option-note example-meta">${entry.project.patterns.length} patterns<br>${entry.project.framesPerRow} ${entry.project.tempo===150?'frames/row':'speed · tempo '+entry.project.tempo}<br>${entry.project.macros.length} macros</span>
+      </button>`).join('')}</div>`).join('');
+  openDialog('Examples', `
+    <p>Open a complete editable project. Save your current work first, or use Undo to return to it during this session.</p>
+    ${groups}
+    <div class="dialog-actions"><button class="button" id="back-to-projects">Saved projects &amp; import</button></div>`);
+  $('dialog-content').querySelectorAll('[data-example]').forEach(button => button.addEventListener('click', () => {
+    const entry = entries.find(item => item.id === button.dataset.example);
+    mutedVoices.fill(false);
+    syncVoiceGains();
+    loadProject(entry.project);
+    $('dialog').close();
+    note('Opened ' + entry.title + '. Press Play to listen.');
+  }));
+  $('back-to-projects').addEventListener('click', fileDialog);
+}
+
+function download(text, suffix, type) {
+  const filename = project.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'macro-tracker';
+  const url = URL.createObjectURL(new Blob([text], {type}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename + suffix;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportDialog() {
+  openDialog('Export project', `<div class="options-list">
+    <button class="button" id="export-json"><span>Project JSON</span><span class="option-note">Editable project and backup</span></button>
+    <button class="button" id="export-h"><span>ESP32 C header</span><span class="option-note">Macro arrays and sequence bytes</span></button>
+  </div><p>The C header contains the data, the 60 Hz clock and frames-per-row settings, and the loop and trigger conventions.</p>`);
+  $('export-json').addEventListener('click', () => {
+    download(JSON.stringify(project, null, 2) + '\n', '.json', 'application/json');
+    $('dialog').close();
+  });
+  $('export-h').addEventListener('click', () => {
+    download(cHeader(project), '_tracker.h', 'text/plain');
+    $('dialog').close();
+  });
+}
+
+function showGuide() {
+  openDialog('Tracker guide', `
+    <p><strong>Sequence.</strong> Each row lasts Speed frames (6 by default). A frame is one 60 Hz tick. A note with a macro index triggers that voice; a pitch-only note changes the base without restarting the running macro. An empty cell continues the current macro. Retriggers start at macro step 0, including when they select the same macro.</p>
+    <p><strong>Song order.</strong> Song plays the full arrangement (P01, P02, … by default), continuously carrying active macros into the next pattern. Edit Order to rearrange or repeat patterns; Loop song wraps the order. Each entry plays once, from row 0 to loop end when the pattern loop is enabled, otherwise its full length. Pattern mode auditions only the selected pattern and respects its individual loop start/end. Comparing patterns switches to Pattern mode. Shift+Space starts at the first occurrence of the selected pattern in Song mode.</p>
+    <p><strong>Volume.</strong> The inline sequence V column accepts hexadecimal 0–F in Edit mode. Blank leaves the volume unchanged, and volume-only edits never retrigger a macro. Macro Volume is 0–255 per frame. Output amplitude = macro volume × inline volume / 15; PWM duty remains independent. Hardware needs separate amplitude control to reproduce this.</p>
+    <p><strong>Tempo.</strong> At tempo 150, Speed is frames/row. Other tempos distribute Speed × 150 / tempo across whole 60 Hz frames; macro timing is unchanged.</p>
+    <p><strong>Macros.</strong> Edit <code>pitches[256]</code> and <code>duties[256]</code> with ABS or REL on each step. A byte spans 64 semitones in four fine steps each. REL adds the offset to the current base and wraps at 256. Enter a pitch byte (0–255), or use a signed REL offset (−128 to +127). Sequence pitch also accepts notes such as C4+1.</p>
+    <p><strong>Timing.</strong> Macros advance every 60 Hz frame; the sequence advances once per Speed frames (6 = 10 rows/second). Changing Speed during playback takes effect at the next row. Loop end is exclusive. In a macro it also sets the active length. Duty 0 mutes that step while its macro clock advances. When a finite sequence ends, the macros keep looping. Stop resets all voices to muted.</p>
+    <p><strong>Follow-mode.</strong> In Sequence, keep the audible row and the selection centered, with Rainfall aligned beside it. Turn Follow-mode off to browse and edit without moving the cursor automatically.</p>
+    <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Unified overlays the four voices on one pitch axis. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
+    <p><strong>Piano entry.</strong> In Macros, press piano keys to audition the selected macro on the preview voice. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the bottom row to octave 2 or raise the top row to octave 5. Hold a key to audition the selected Macro at 60 Hz, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row.</p>
+    <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison. Stop cancels all scheduled audio, including live audition and release.</p>
+    <p><strong>Examples.</strong> Open an original song or a macro experiment from Examples. Each has editable patterns and macros for comparison, playback, and export.</p>
+    <p><strong>Editing.</strong> Use Up, Down, or Enter to move through cells. Paste tab-separated sequence pitch, macro and volume columns or macro pitch, duty and volume columns. Save stores a version in this browser. Export JSON for a portable copy.</p>`);
+}
+
+$('tracker').addEventListener('focusin', event => {
+  const target = event.target.closest('[data-row]');
+  if (!target) return;
+  const voice = target.dataset.voice === undefined ? undefined : Number(target.dataset.voice);
+  selectRow(Number(target.dataset.row), voice, true);
+});
+
+$('tracker').addEventListener('click', event => {
+  const voiceHeader = event.target.closest('[data-header-voice]');
+  if (voiceHeader) {toggleVoiceMute(Number(voiceHeader.dataset.headerVoice)); return;}
+  const target = event.target.closest('button[data-row]');
+  if (!target) return;
+  const row = Number(target.dataset.row);
+  selectRow(row);
+  if (target.dataset.field === 'mode') {
+    update(() => { currentMacro().relative[row] = !currentMacro().relative[row]; }, false);
+    syncRow(row, 0);
+    const pitch = playingRow(row).querySelector('[data-field=pitch]');
+    pitch.defaultValue = pitch.value;
+  }
+});
+
+$('tracker').addEventListener('change', event => {
+  if (event.target.matches('.cell-input')) commitCell(event.target);
+});
+
+$('tracker').addEventListener('paste', event => {
+  if (!event.target.matches('.cell-input')) return;
+  if (tab === 'sequence' && !noteEdit) {event.preventDefault();return;}
+  if (pasteGrid(event.target, event.clipboardData.getData('text/plain'))) event.preventDefault();
+});
+
+$('tracker').addEventListener('keydown', event => {
+  const target = event.target;
+  const seq = tab === 'sequence';
+  if (seq && !event.ctrlKey && !event.metaKey && !event.isComposing && target.matches('[data-row]')) {
+    const slot=macroKeySlot(event.code);
+    if (slot !== null && !event.shiftKey && (event.altKey || target.matches('[data-field=macro]'))) {
+      event.preventDefault();
+      if (!event.repeat) selectMacroByKey(slot,target,noteEdit && !event.altKey && target.matches('[data-field=macro]'));
+      return;
+    }
+    if (!event.altKey && target.matches('[data-field=base], .row-select')) {
+      const pitch = pianoKeyPitch(event.code, event.shiftKey);
+      const clear = event.key === 'Delete' || event.key === 'Backspace';
+      if (pitch !== null || clear) {
+        event.preventDefault(); if (event.repeat) return;
+        const row=Number(target.dataset.row), voice=target.dataset.voice===undefined?selectedVoice:Number(target.dataset.voice);
+        if (!clear) beginAudition(event.code, voice, pitch);
+        if (noteEdit) enterPianoNote(row, voice, clear ? null : pitch);
+        return;
+      }
+    }
+    if (!event.altKey && noteEdit && target.matches('[data-field=volume]') && (/^[0-9a-f]$/i.test(event.key) || ['Delete','Backspace'].includes(event.key))) {
+      event.preventDefault();if(event.repeat)return;
+      const row=Number(target.dataset.row),voice=Number(target.dataset.voice);
+      const value=/^[0-9a-f]$/i.test(event.key)?parseInlineVolume(event.key):null;
+      const next=editSequenceCell(currentPattern().rows[row][voice],'volume',value);
+      update(()=>{currentPattern().rows[row][voice]=next;},false);
+      syncRow(row,voice);for(const cell of playingRow(row).querySelectorAll('[data-voice="'+voice+'"]'))cell.defaultValue=cell.value;
+      if(value!==null)focusSequenceCell(Math.min(row+1,rowCount()-1),voice,'volume');
+      return;
+    }
+    if (noteEdit && target.matches('[data-field=macro]') && ['Delete','Backspace'].includes(event.key)) {
+      event.preventDefault();const row=Number(target.dataset.row),voice=Number(target.dataset.voice);
+      const cell=currentPattern().rows[row][voice];
+      if (cell?.macro != null) update(()=>{cell.macro=null;},false);
+      syncRow(row,voice);return;
+    }
+    if (target.matches('.cell-input') && ['ArrowLeft','ArrowRight'].includes(event.key)) {
+      event.preventDefault();
+      const column=Number(target.dataset.voice)*3+seqFields.indexOf(target.dataset.field);
+      const next=Math.max(0,Math.min(11,column+(event.key==='ArrowLeft'?-1:1)));
+      focusSequenceCell(Number(target.dataset.row),Math.floor(next/3),seqFields[next%3]);return;
+    }
+  }
+  if (!target.matches('[data-row]') || !['ArrowDown','ArrowUp','Enter'].includes(event.key)) return;
+  if (event.key === 'Enter' && target.tagName === 'BUTTON') return;
+  event.preventDefault();
+  if (!seq && target.matches('.cell-input')) commitCell(target);
+  const direction=event.key==='ArrowUp'||(event.key==='Enter'&&event.shiftKey)?-1:1;
+  const row=Math.max(0,Math.min(rowCount()-1,Number(target.dataset.row)+direction));
+  const selector=target.dataset.field?'[data-field="'+target.dataset.field+'"]':'.row-select';
+  const voice=target.dataset.voice===undefined?'':'[data-voice="'+target.dataset.voice+'"]';
+  const next=playingRow(row)?.querySelector(selector+voice);
+  next?.focus({preventScroll:true});if (!seq && next?.tagName==='INPUT') next.select();
+});
+
+function syncChartScroll() {
+  if (currentFrame !== null) { if (followingRow()) requestPlot(); return; }
+  const top = $('grid-scroll').scrollTop;
+  chartStart = Math.min(maxChartStart(), Math.floor(top / stepHeight));
+  chartOffset = top % stepHeight;
+  requestPlot();
+}
+
+$('grid-scroll').addEventListener('scroll', syncChartScroll);
+
+$('rain-voices').addEventListener('click', event => {
+  const button = event.target.closest('[data-voice]');
+  if (!button) return;
+  if (event.shiftKey) {if(tab==='macro')resetTransport(false);selectedVoice=Number(button.dataset.voice);setVoiceHeads();updateInspect();renderNoteOptions();refreshPlot();} else toggleVoiceMute(Number(button.dataset.voice));
+});
+
+$('rainfall').addEventListener('click', event => {
+  if (!chartGeometry) return;
+  const {start, live, offset, lane, view, unified} = chartGeometry;
+  const x = event.offsetX;
+  const voice = unified || x < chartGutter ? undefined : Math.max(0, Math.min(3, Math.floor((x - chartGutter) / lane)));
+  if (event.offsetY < chartAxis) return;
+  const index = Math.floor((event.offsetY - chartAxis + offset) / stepHeight);
+  const targetFrame = live ? view.find(frame => plotRow(frame) === start + index) : null;
+  if (live && songMode() && targetFrame?.patternIndex !== patternIndex) return;
+  const row = live ? chartCursor(targetFrame) : start + index;
+  if (row != null && row < rowCount()) {
+    selectRow(row, voice, true);
+  }
+});
+
+$('rainfall').addEventListener('keydown', event => {
+  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+  event.preventDefault();
+  const row = selected + (event.key === 'ArrowUp' ? -1 : 1);
+  selectRow(Math.max(0, Math.min(rowCount() - 1, row)), undefined, true);
+});
+
+$('tab-sequence').addEventListener('click', () => setTab('sequence'));
+$('tab-macro').addEventListener('click', () => setTab('macro'));
+document.querySelector('.tabs').addEventListener('keydown', event => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const next = event.key === 'Home' ? 'sequence' : event.key === 'End' ? 'macro' : tab === 'sequence' ? 'macro' : 'sequence';
+  setTab(next);
+  $('tab-' + next).focus();
+});
+$('play').addEventListener('click', togglePlay);
+$('stop').addEventListener('click', () => resetTransport());
+function adjustSpeed(delta) {
+  const speed = Math.max(1, Math.min(MAX_FRAMES_PER_ROW, project.framesPerRow + delta));
+  if (speed === project.framesPerRow) return;
+  update(() => { project.framesPerRow = speed; }, false);
+  updateTransport();
+}
+$('speed-minus').addEventListener('click', () => adjustSpeed(-1));
+$('speed-plus').addEventListener('click', () => adjustSpeed(1));
+$('step').addEventListener('click', () => {
+  if (playing) return;
+  tickOnce();
+  followSongPattern();
+  updatePlayingRow();
+  updateTransport();
+  requestPlot();
+});
+$('audio-mode').addEventListener('click', switchAudioMode);
+$('audio').addEventListener('click', () => {
+  if (playing) runClock();
+  audioMuted = !audioMuted;
+  updateAudioButton();
+  rebaseWallClock();
+  if (audioMuted) {
+    silence(true);
+    stopAuditions();
+  } else if (playing) {
+    enableAudio();
+    runClock();
+  }
+});
+$('note-edit').addEventListener('click', toggleNoteEdit);
+$('follow-mode').addEventListener('click', () => {
+  followMode = !followMode;
+  try { localStorage.setItem('esp32-macro-tracker-follow', String(followMode)); } catch {}
+  $('follow-mode').setAttribute('aria-pressed', String(followMode));
+  const active = followingRow();
+  setFollowPadding(active);
+  if (active) centerFollowRow(currentFrame.row);
+  else syncChartScroll();
+  requestPlot();
+});
+$('undo').addEventListener('click', () => restore(true));
+$('redo').addEventListener('click', () => restore(false));
+function closeSongHeadingEdit() {
+  $('song-heading-edit').hidden = true;
+  $('song-heading').hidden = false;
+  $('rename-project').hidden = false;
+}
+$('rename-project').addEventListener('click', () => {
+  $('song-title-input').value = project.name;
+  $('song-subtitle-input').value = project.subtitle ?? (project.artist ? 'By ' + project.artist : '');
+  $('song-heading').hidden = true;
+  $('rename-project').hidden = true;
+  $('song-heading-edit').hidden = false;
+  $('song-title-input').focus();
+  $('song-title-input').select();
+});
+$('cancel-song-edit').addEventListener('click', closeSongHeadingEdit);
+$('song-heading-edit').addEventListener('keydown', event => {
+  if (event.key === 'Escape') { event.preventDefault(); closeSongHeadingEdit(); $('rename-project').focus(); }
+});
+$('song-heading-edit').addEventListener('submit', event => {
+  event.preventDefault();
+  const name = $('song-title-input').value.trim();
+  const subtitle = $('song-subtitle-input').value.trim();
+  if (!name) return;
+  closeSongHeadingEdit();
+  update(() => { project.name = name; project.subtitle = subtitle; });
+  $('rename-project').focus();
+});
+$('open').addEventListener('click', fileDialog);
+$('save').addEventListener('click', saveSnapshot);
+$('export').addEventListener('click', exportDialog);
+$('help').addEventListener('click', showGuide);
+$('close-dialog').addEventListener('click', () => $('dialog').close());
+$('import-file').addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    const incoming = projectFromJSON(JSON.parse(await file.text()));
+    loadProject(incoming);
+    $('dialog').close();
+    note('Imported ' + incoming.name + '.');
+  } catch (error) {
+    note(error instanceof SyntaxError ? 'This file is not valid JSON.' : error.message);
+  } finally {
+    event.target.value = '';
+  }
+});
+
+document.addEventListener('keydown', event => {
+  if ($('dialog').open || event.altKey) return;
+  const editing = event.target.matches('input:not([readonly]), textarea, select, [contenteditable=true]');
+  const key = event.key.toLowerCase();
+  if (tab === 'macro' && !editing && !event.ctrlKey && !event.metaKey && !event.isComposing) {
+    const pitch = pianoKeyPitch(event.code, event.shiftKey);
+    if (pitch !== null) {
+      event.preventDefault();
+      if (!event.repeat) beginAudition(event.code, selectedVoice, pitch);
+      return;
+    }
+  }
+  if ((event.ctrlKey || event.metaKey) && key === 's') {
+    event.preventDefault();
+    if (editing) event.target.blur();
+    saveSnapshot();
+  } else if ((!editing || (noteEdit && tab === 'sequence' && event.target.matches('[data-field=base]'))) && (event.ctrlKey || event.metaKey) && (key === 'z' || key === 'y')) {
+    event.preventDefault();
+    restore(key === 'z' && !event.shiftKey);
+    if (noteEdit && tab === 'sequence') focusPitch(selected, selectedVoice);
+  } else if (event.code === 'Space' && !editing && (!event.target.closest('button') || event.target.matches('.row-select'))) {
+    event.preventDefault();
+    if (!event.repeat) {if (event.shiftKey) startAtCursor(selected); else if (playing) togglePlay(); else startAtCursor(0,false);}
+  }
+});
+
+window.addEventListener('keyup', event => endAudition(event.code));
+window.addEventListener('blur', stopAuditions);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {stopAuditions(); if (playing) togglePlay();}
+});
+new ResizeObserver(() => {
+  if (followingRow()) { setFollowPadding(true); centerFollowRow(currentFrame.row); }
+  syncChartScroll(); requestPlot();
+}).observe($('grid-scroll'));
+new ResizeObserver(() => { syncChartScroll(); requestPlot(); }).observe($('chart-shell'));
+prepareScopes();
+new ResizeObserver(requestScope).observe($('scope-panel'));
+// Match the top of actual sequence rows to the rainfall time axis, accounting
+// for wrapping controls, the sticky table header and separate/unified meters.
+function alignSideBySide() {
+  if (!matchMedia('(min-width:1000px)').matches || !$('tracker').tHead) return;
+  const bar = document.querySelector('.audition-bar');
+  const target = $('grid-scroll').getBoundingClientRect().top + $('tracker').tHead.offsetHeight;
+  const actual = $('rainfall').getBoundingClientRect().top + chartAxis;
+  const next = Math.max(0, Math.round(bar.getBoundingClientRect().height + target - actual));
+  const panels = document.querySelector('.panels');
+  const value = next + 'px';
+  if (panels.style.getPropertyValue('--note-bar-height') !== value) panels.style.setProperty('--note-bar-height',value);
+}
+const barObserver = new ResizeObserver(alignSideBySide);
+for (const el of [$('editor-controls'), $('note-options'), $('song-controls'), $('rain-voices'), $('tracker'), document.querySelector('.editor-head'), document.querySelector('.rain .panel-head')]) barObserver.observe(el);
+window.addEventListener('resize', alignSideBySide);
+updateAudioModeButton();
+render();
+writeDraft();

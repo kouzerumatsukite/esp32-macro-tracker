@@ -1,2 +1,52 @@
-# esp32-macro-tracker
-Four-voice PWM music tracker for ESP32, with editable macros, rainfall visualization, and original chiptunes.
+# ESP32 Macro Tracker
+
+A browser-based four-voice PWM music workstation inspired by classic trackers, built for experimenting with ESP32 LEDC sound.
+
+**[Play the tracker on GitHub Pages](https://kouzerumatsukite.github.io/esp32-macro-tracker/)**
+
+## Features
+
+- Four independent voices, sequence patterns, song order, loop bounds and a synchronized rainfall pitch visualization.
+- 256-step pitch and duty macros with looping, relative and absolute pitch, release macros and per-voice volume.
+- A 60 Hz macro clock independent of sequence speed and tempo; 8-bit pitch wraps across 64 semitones (four fine steps per semitone).
+- Keyboard note entry, live macro audition, undo/redo, Auto Macro, Follow-mode, per-voice mute and separate or unified oscilloscope views.
+- Web Audio preview using buffered PWM or oscillators, local browser saves, project JSON import/export and C header export.
+
+## Try it
+
+Open the live tracker, choose **Open → Browse examples**, and select a song or experiment. For editing, enable Edit mode and select a sequence cell. Play with the computer keyboard or edit the macro directly.
+
+| Example | Composer | Description |
+| --- | --- | --- |
+| Plainland | Kouzerumatsukite | Adapted from the original Dn-FamiTracker composition, including slides and independent volume |
+| Tiny Victory Paws | CutieDot | Playful D-major fox theme |
+| Starlight Scribbles | CutieDot | Gentle C-major / A-minor night theme |
+
+Other built-in examples demonstrate macro looping, legato, fine pitch and PWM duty. The songs are editable projects, not audio recordings.
+
+## Run locally
+
+No build system or dependencies are required. With Python installed:
+
+```sh
+python3 -m http.server 8000 --directory dist
+```
+
+Open http://localhost:8000. A local HTTP server is needed for JavaScript modules.
+
+Run the regression tests with Node.js 22 or newer:
+
+```sh
+node --test tests/*.mjs
+```
+
+## Source layout
+
+- `dist/` — static web app, PWM preview, tracker engine and bundled examples
+- `sources/` — original Plainland module JSON
+- `tools/` — Dn-FamiTracker-to-PWM project conversion
+- `tests/` — engine, audio and input regression tests
+
+The exported C header contains tracker data for hardware integration; the browser preview does not itself program the ESP32.
+
+Project by **Kouzerumatsukite** with **CutieDot**. Plainland retains its original author's credit.

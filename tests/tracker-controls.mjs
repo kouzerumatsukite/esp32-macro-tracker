@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {macroKeySlot, defaultMacroKeys, projectFromJSON, starterProject, blankPattern, blankMacro, clockAtRow, advance, unifiedPitchRange} from '../dist/engine.mjs';
+assert.deepEqual([...Array(10)].map((_,i)=>macroKeySlot('Digit'+((i+1)%10))),defaultMacroKeys());
+assert.equal(macroKeySlot('Numpad0'),9);assert.equal(macroKeySlot('KeyQ'),null);
+const proj=starterProject();
+assert.deepEqual(proj.macroKeys,defaultMacroKeys());
+const old=structuredClone(proj);delete old.macroKeys;assert.deepEqual(projectFromJSON(old).macroKeys,defaultMacroKeys());
+const keys=[4,0,1,2,3,null,6,7,8,9];assert.deepEqual(projectFromJSON({...proj,macroKeys:keys}).macroKeys,keys);
+assert.throws(()=>projectFromJSON({...proj,macroKeys:[1]}));
+const m=blankMacro('loop',4);m.loopstart=1;m.duties.fill(100);
+const pat=blankPattern('song',6);pat.loopstart=1;pat.loopend=4;pat.rows[0][0]={base:60,macro:0};pat.rows[2][0]={base:72,macro:null};
+let clock=clockAtRow(pat,[m],6,2);let f=advance(clock,pat,[m],6);
+assert.equal(f.row,2);assert.equal(f.tick,12);assert.equal(f.voices[0].base,72);assert.equal(f.voices[0].trigger,false);
+clock=clockAtRow(pat,[m],6,3);f=advance(clock,pat,[m],6);assert.equal(f.row,3);assert.equal(clock.nextRow,1);
+clock=clockAtRow(pat,[m],6,5);f=advance(clock,pat,[m],6);assert.equal(f.row,5);
+assert.deepEqual(unifiedPitchRange([[10,30],[65,120],[255,0],[30,100]]),[10,120]);
+assert.deepEqual(unifiedPitchRange([[255,0],[255,0]]),[0,255]);
+console.log('PASS: ten macro slots, saved assignments, cursor playback pre-roll, shared pitch scale');
