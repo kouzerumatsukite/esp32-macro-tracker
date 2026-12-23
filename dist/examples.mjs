@@ -2,7 +2,12 @@ import {theLongWayHome} from './claude-song.mjs';
 import {pocketSunrise} from './sol-song.mjs';
 import {tinyVictoryPaws, starlightScribbles} from './cutiedot-songs.mjs';
 import {plainlandData} from './plainland-data.mjs';
-import {HZ, DEFAULT_FRAMES_PER_ROW, blankMacro, blankPattern, parsePitch, releasePreset, starterProject, wrap} from './engine.mjs';
+import {HZ, DEFAULT_FRAMES_PER_ROW, blankMacro, blankPattern, parsePitch, releasePreset, starterProject, wrap, projectFromJSON} from './engine.mjs';
+
+// Fresh browsers open Claude’s suite; existing drafts still take priority.
+export function initialProject(stored = null) {
+  return stored ? projectFromJSON(JSON.parse(stored)) : theLongWayHome();
+}
 
 // Pitch offsets are in quarter-semitone units. A numeric sequence pitch is a raw byte.
 function macro(name, loopstart, pitches, duties, absolute = {}) {

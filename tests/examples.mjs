@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import {advance, auditionPress, auditionRelease, auditionSample, cHeader, newAudition, newClock, parsePitch, projectFromJSON} from '../dist/engine.mjs';
-import {examples} from '../dist/examples.mjs';
+import {examples, initialProject} from '../dist/examples.mjs';
 
+// The first-open song is Claude's composition, never a replacement for a draft.
+const incoming = initialProject();
+assert.equal(incoming.name, 'The Long Way Home');
+assert.equal(incoming.artist, 'Claude');
+const saved = examples.find(x => x.id === 'plainland').create();
+saved.name = 'My edited draft';
+assert.deepEqual(initialProject(JSON.stringify(saved)), saved);
+incoming.name = 'Edited';
+assert.equal(initialProject().name, 'The Long Way Home');
 const ids = new Set();
 for (const example of examples) {
   assert(!ids.has(example.id));

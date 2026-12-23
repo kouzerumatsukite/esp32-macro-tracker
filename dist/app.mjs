@@ -3,7 +3,7 @@ import {
   blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_SONG_ORDER, defaultSongOrder,
   auditionPattern, projectFromJSON, cHeader, noteCell, releasePreset, newAudition, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
 } from './engine.mjs';
-import {examples} from './examples.mjs';
+import {examples, initialProject} from './examples.mjs';
 import {BufferedStream} from './audio-buffer.mjs';
 
 const $ = id => document.getElementById(id);
@@ -26,7 +26,7 @@ const stepHeight = 28;
 const visibleRows = () => Math.max(1, Math.ceil(($('rainfall').clientHeight - chartAxis) / stepHeight));
 const period = 1000 / HZ;
 
-let project = starterProject();
+let project;
 let snapshots = [];
 let tab = 'sequence';
 let noteEdit = false;
@@ -88,7 +88,7 @@ const waves = new Map();
 
 try {
   const stored = localStorage.getItem(autosaveKey);
-  if (stored) project = projectFromJSON(JSON.parse(stored));
+  project = initialProject(stored);
   followMode = localStorage.getItem('esp32-macro-tracker-follow') !== 'false';
   const layout = localStorage.getItem('esp32-macro-tracker-unified');
   if (layout === 'true') unifiedRain = true;
@@ -103,6 +103,7 @@ try {
 } catch {
   storageOK = false;
 }
+project ??= initialProject();
 
 const currentPattern = () => project.patterns[patternIndex];
 const currentMacro = () => project.macros[macroIndex];
