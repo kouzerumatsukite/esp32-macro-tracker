@@ -6,7 +6,7 @@ import {
 } from './engine.mjs';
 import {examples, initialProject} from './examples.mjs';
 import {BufferedStream} from './audio-buffer.mjs';
-import {occurrenceForPattern, editOrder, orderHue} from './song-order-controls.mjs';
+import {occurrenceForPattern, editOrder, orderHue, transportJump} from './song-order-controls.mjs';
 
 const $ = id => document.getElementById(id);
 const icon = name => '<svg aria-hidden="true"><use href="#i-' + name + '"/></svg>';
@@ -347,12 +347,22 @@ function renderSongControls() {
   <button id="song-order" class="button" title="Focus the pattern playback order">Order · ${project.songOrder.length}</button>
   <button id="song-loop" class="button" aria-pressed="${project.songLoop}" title="Loop the entire song">${project.songLoop ? 'Loop song' : 'Once'}</button>
   <label class="tempo-control">Tempo <input id="tempo" inputmode="numeric" type="text" value="${project.tempo}" maxlength="3" title="150 = integer frames per row; other values change sequence tempo only"></label>
+  <div class="arrangement-speed" aria-label="Sequence speed">
+    <span class="speed-label">Speed <small>frames/row</small></span>
+    <div class="speed-buttons">
+      <button id="speed-minus" class="icon" type="button" aria-label="Decrease frames per row" title="Fewer frames per row (faster)">−</button>
+      <output id="speed-value" aria-live="polite">${project.framesPerRow}</output>
+      <button id="speed-plus" class="icon" type="button" aria-label="Increase frames per row" title="More frames per row (slower)">+</button>
+    </div>
+  </div>
   <span id="song-position" class="song-position"></span>
   <div id="song-order-editor" class="song-order-editor">${orderEditorMarkup()}</div>`;
   $('play-song').addEventListener('click', () => setPlayMode('song'));
   $('play-pattern').addEventListener('click', () => setPlayMode('pattern'));
   $('song-order').addEventListener('click', () => revealOrderCell(selectedSongOrderIndex(), true));
   bindOrderEditor();
+  $('speed-minus').addEventListener('click', () => adjustSpeed(-1));
+  $('speed-plus').addEventListener('click', () => adjustSpeed(1));
   $('song-loop').disabled = !transportSongMode();
   $('song-loop').addEventListener('click', () => {
     // Recycle the queue safely so changing order loop policy never corrupts a live cursor.
@@ -1529,10 +1539,12 @@ function updatePlayingRow(follow = true) {
 function updateTransport() {
   $('play').innerHTML = icon(playing ? 'pause' : 'play') + '<span>' + (playing ? 'Pause' : currentFrame ? 'Resume' : 'Play') + '</span>';
   $('step').disabled = playing;
+  if ($('speed-value')) {
   $('speed-value').textContent = project.framesPerRow;
   $('speed-value').title = project.tempo === 150 ? 'Frames per row' : 'Average ' + (project.framesPerRow*150/project.tempo).toFixed(2) + ' frames per row at tempo '+project.tempo;
   $('speed-minus').disabled = project.framesPerRow <= 1;
   $('speed-plus').disabled = project.framesPerRow >= MAX_FRAMES_PER_ROW;
+  }
   updateTransportReadout();
 }
 
@@ -2068,6 +2080,22 @@ function seekToPatternRow(row, resume = playing) {
   else updateTransport();
   if (resume) resumeTransport();
 }
+function jumpTransport(direction) {
+  const resume = playing;
+  // If the audio clock is running, use its most recently audible occurrence.
+  if (resume) runClock();
+  const destination = transportJump(project, direction, currentFrame ? transportPatternIndex : patternIndex,
+    selectedSongOrderIndex(), currentFrame);
+  if (transportSongMode()) {
+    seekToOrderRow(destination.orderIndex,destination.row,resume);
+    revealOrderCell(destination.orderIndex);
+  } else {
+    patternIndex = destination.patternIndex;
+    seekToPatternRow(destination.row,resume);
+    revealOrderCell(selectedSongOrderIndex());
+  }
+}
+
 function startAtCursor(row, fromCursor = true) {
   if (transportSongMode()) {
     const index = fromCursor && tab === 'sequence' ? selectedSongOrderIndex() : 0;
@@ -2255,7 +2283,7 @@ function exportDialog() {
 function showGuide() {
   openDialog('Tracker guide', `
     <p><strong>Sequence.</strong> Each row lasts Speed frames (6 by default). A frame is one 60 Hz tick. A note with a macro index triggers that voice; a pitch-only note changes the base without restarting the running macro. An empty cell continues the current macro. Retriggers start at macro step 0, including when they select the same macro.</p>
-    <p><strong>Song order.</strong> Song plays the full arrangement (P01, P02, … by default), continuously carrying active macros into the next pattern. Edit Order to rearrange or repeat patterns; Loop song wraps the order. Each entry plays once, from row 0 to loop end when the pattern loop is enabled, otherwise its full length. Pattern mode auditions only the selected pattern and respects its individual loop start/end. Comparing patterns switches to Pattern mode. Shift+Space starts at the selected order occurrence in Song mode. Drag the transport seek bar to jump to another position.</p>
+    <p><strong>Song order.</strong> Song plays the full arrangement (P01, P02, … by default), continuously carrying active macros into the next pattern. Edit Order to rearrange or repeat patterns; Loop song wraps the order. Each entry plays once, from row 0 to loop end when the pattern loop is enabled, otherwise its full length. Pattern mode auditions only the selected pattern and respects its individual loop start/end. Comparing patterns switches to Pattern mode. Shift+Space starts at the selected order occurrence in Song mode. Drag the transport seek bar to jump to another position. First/Last seek to the boundaries of the current playback scope; Previous/Next jump to adjacent sequence occurrences (or adjacent patterns in Pattern mode). Speed and Tempo live together in Song order.</p>
     <p><strong>Volume.</strong> The inline sequence V column accepts hexadecimal 0–F in Edit mode. Blank leaves the volume unchanged, and volume-only edits never retrigger a macro. Macro Volume is 0–255 per frame. Output amplitude = macro volume × inline volume / 15; PWM duty remains independent. Hardware needs separate amplitude control to reproduce this.</p>
     <p><strong>Tempo.</strong> At tempo 150, Speed is frames/row. Other tempos distribute Speed × 150 / tempo across whole 60 Hz frames; macro timing is unchanged.</p>
     <p><strong>Macros.</strong> Edit <code>pitches[256]</code> and <code>duties[256]</code> with ABS or REL on each step. A byte spans 64 semitones in four fine steps each. REL adds the offset to the current base and wraps at 256. Enter a pitch byte (0–255), or use a signed REL offset (−128 to +127). Sequence pitch also accepts notes such as C4+1.</p>
@@ -2414,6 +2442,9 @@ document.querySelector('.tabs').addEventListener('keydown', event => {
   $('tab-' + next).focus();
 });
 $('play').addEventListener('click', togglePlay);
+for (const [id,direction] of [['seek-first','first'],['seek-prev','previous'],['seek-next','next'],['seek-last','last']]) {
+  $(id).addEventListener('click',()=>jumpTransport(direction));
+}
 $('seek-position').addEventListener('input', () => {seekDragging = true; updateSeekReadout();});
 $('seek-position').addEventListener('change', () => {
   const value = Number($('seek-position').value);
@@ -2433,8 +2464,6 @@ function adjustSpeed(delta) {
   update(() => { project.framesPerRow = speed; }, false);
   updateTransport();
 }
-$('speed-minus').addEventListener('click', () => adjustSpeed(-1));
-$('speed-plus').addEventListener('click', () => adjustSpeed(1));
 $('step').addEventListener('click', () => {
   if (playing) return;
   if (!currentFrame) transportPatternIndex=patternIndex;

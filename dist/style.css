@@ -53,7 +53,12 @@ h1 { font-size: clamp(1.7rem, 3vw, 2.45rem); letter-spacing: -.055em; line-heigh
 .project p { color: var(--muted); font-size: .9375rem; margin: 7px 0 0; }
 .surface { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 .transport { min-height: 64px; display: flex; align-items: center; padding: 9px 13px; margin-bottom: 18px; }
-.transport-buttons { gap: 7px; padding-right: 17px; }
+.transport-buttons { gap: 4px; padding-right: 12px; flex:0 0 auto; }
+.transport-buttons .icon { width:32px; }
+.tick-controls {display:flex;align-items:center;gap:4px;}
+.tick-controls #step {width:23px;min-height:21px;height:21px;border-color:transparent;background:transparent;}
+.tick-controls #step svg {width:14px;height:14px;}
+.tick-controls #step:disabled {opacity:.25;}
 .play { min-width: 87px; background: var(--mint); color: #172119; border-color: var(--mint); }
 .play:hover:not(:disabled) { background: #cfffae; border-color: #cfffae; }
 .play svg { width: 17px; }
@@ -180,7 +185,7 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
   .project p, #help { font-size: .75rem; }
   #help { padding-inline: 3px; }
   .transport { padding: 6px; min-height: 52px; margin-bottom: 12px; }
-  .transport-buttons { padding-right: 6px; gap: 3px; }
+  .transport-buttons { padding-right: 6px; gap: 3px; flex-basis:100%; justify-content:center; }
   .transport-buttons .icon, .transport-tail .icon { width: 29px; min-height: 32px; }
   .transport .play { min-width: 60px; min-height: 32px; padding-inline: 6px; gap: 2px; }
   .readout { min-width: 48px; padding: 0 6px; }
@@ -192,14 +197,14 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
   .keyboard-hints { display: none; }
 }
 
-.speed-readout { min-width: 0; padding-inline: 12px; }
-.speed-readout .readout-label small { font-size: .69rem; letter-spacing: 0; }
+.arrangement-speed {display:inline-flex;align-items:center;gap:4px;white-space:nowrap;min-width:0;}
+.speed-label {font-size:.75rem;color:var(--muted);}
+.speed-label small {font-size:.67rem;}
 .speed-buttons { display: flex; align-items: center; gap: 3px; }
 .speed-buttons .icon { min-height: 28px; width: 28px; font-size: 1rem; }
-.speed-buttons output { min-width: 26px; text-align: center; font-weight: 650; font-size: 1.02rem; font-variant-numeric: tabular-nums; }
+.speed-buttons output { min-width: 24px; text-align: center; font-weight: 650; font-size: 1.02rem; font-variant-numeric: tabular-nums; }
 @media (max-width: 580px) {
   .transport { flex-wrap: wrap; row-gap: 7px; }
-  .speed-readout { order: 1; flex: 1 1 100%; border-left: 0; border-top: 1px solid var(--line); padding: 6px 3px 1px; display: flex; align-items: center; justify-content: center; gap: 10px; }
   .speed-buttons .icon { min-height: 34px; width: 36px; }
 }
 
@@ -296,7 +301,7 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .audio-mode[aria-pressed=true] { color: var(--mint); border-color: #425c43; background: #24372b; }
 @media (max-width: 720px) {
   .transport { flex-wrap: wrap; row-gap: 7px; }
-  .speed-readout, .audio-engine-readout {
+  .audio-engine-readout {
     order: 1;
     flex: 1 1 42%;
     border-left: 0;

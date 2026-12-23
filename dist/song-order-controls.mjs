@@ -1,4 +1,4 @@
-import {MAX_SONG_ORDER} from './engine.mjs';
+import {MAX_SONG_ORDER,songPatternEnd} from './engine.mjs';
 
 // A pattern can occur several times. Prefer the explicitly selected occurrence;
 // a bank selection without an occurrence falls back to its first appearance.
@@ -37,4 +37,23 @@ export function editOrder(order, index, action, value, max = MAX_SONG_ORDER) {
 // A consistent color identifies a pattern across all repeated occurrences.
 export function orderHue(pattern) {
   return (pattern * 137.508 + 118) % 360;
+}
+
+
+// Transport navigation is scoped to Song or Pattern, not to the active editor.
+// Song indices are occurrences, so repeated patterns remain separate destinations.
+export function transportJump(project, direction, patternIndex, occurrence, frame = null) {
+  const clamp=(n,max)=>Math.max(0,Math.min(max,n));
+  if (project.playMode==='song') {
+    const last = project.songOrder.length-1;
+    const current = clamp(frame?.orderIndex ?? occurrence ?? 0,last);
+    const target = direction==='first' ? 0 : direction==='last' ? last :
+      clamp(current+(direction==='previous'?-1:1),last);
+    const pattern = project.songOrder[target];
+    return {orderIndex:target,patternIndex:pattern,row:direction==='last'?songPatternEnd(project.patterns[pattern])-1:0};
+  }
+  const current=clamp(patternIndex,project.patterns.length-1);
+  const target=direction==='previous'?clamp(current-1,project.patterns.length-1):
+    direction==='next'?clamp(current+1,project.patterns.length-1):current;
+  return {patternIndex:target,row:direction==='last'?project.patterns[target].rows.length-1:0};
 }

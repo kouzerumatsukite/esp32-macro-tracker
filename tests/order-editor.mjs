@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {occurrenceForPattern,editOrder,orderHue} from '../dist/song-order-controls.mjs';
+import {occurrenceForPattern,editOrder,orderHue,transportJump} from '../dist/song-order-controls.mjs';
 import {clockAtSongRow,advanceSong,starterProject,projectFromJSON,MAX_SONG_ORDER} from '../dist/engine.mjs';
 const original=[0,1,0,2];
 assert.equal(occurrenceForPattern(original,0,2),2);
@@ -27,3 +27,18 @@ const frame=advanceSong(clockAtSongRow(project,project.framesPerRow,index,0),pro
 assert.equal(frame.orderIndex,2);
 assert.deepEqual(projectFromJSON(JSON.parse(JSON.stringify(project))).songOrder,[0,1,0]);
 console.log('PASS: graphical song order insert, duplicate, move, replace, remove, limits, stable colors, repeated occurrence seek and save');
+
+// Jump through occurrences (including duplicate patterns), not bank IDs.
+project.playMode='song';
+project.patterns[0].loop=true;
+project.patterns[0].loopend=8;
+assert.deepEqual(transportJump(project,'first',1,1,{orderIndex:1}),{orderIndex:0,patternIndex:0,row:0});
+assert.deepEqual(transportJump(project,'next',0,0,{orderIndex:1}),{orderIndex:2,patternIndex:0,row:0});
+assert.deepEqual(transportJump(project,'previous',0,2,null),{orderIndex:1,patternIndex:1,row:0});
+assert.deepEqual(transportJump(project,'last',0,0,null),{orderIndex:2,patternIndex:0,row:7});
+assert.deepEqual(transportJump(project,'next',0,2,{orderIndex:2}),{orderIndex:2,patternIndex:0,row:0});
+project.playMode='pattern';
+assert.deepEqual(transportJump(project,'previous',1,0),{patternIndex:0,row:0});
+assert.deepEqual(transportJump(project,'next',0,0),{patternIndex:1,row:0});
+assert.deepEqual(transportJump(project,'last',0,0),{patternIndex:0,row:project.patterns[0].rows.length-1});
+console.log('PASS: first/previous/next/last navigation across repeated song occurrences and independent pattern scope');

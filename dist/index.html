@@ -19,6 +19,10 @@
   <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 12 7-12 7Z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14m6-14v14" stroke-width="3"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-first" viewBox="0 0 24 24"><path d="M4 5v14"/><path d="m13 5-8 7 8 7Zm8 0-8 7 8 7Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M5 5v14"/><path d="m18 5-11 7 11 7Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M19 5v14"/><path d="m6 5 11 7-11 7Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-last" viewBox="0 0 24 24"><path d="M20 5v14"/><path d="m3 5 8 7-8 7Zm8 0 8 7-8 7Z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-step" viewBox="0 0 24 24"><path d="m5 5 11 7-11 7Z" fill="currentColor" stroke="none"/><path d="M18 5v14"/></symbol>
   <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4Zm12 0c2 2 2 4 0 6m3-9c4 3 4 9 0 12"/></symbol>
   <symbol id="i-muted" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4Zm12 0 5 6m0-6-5 6"/></symbol>
@@ -56,21 +60,16 @@
 <main class="workspace">
   <section class="transport surface" aria-label="Transport">
     <div class="transport-buttons">
+      <button id="seek-first" class="icon" type="button" aria-label="Seek to start" title="Seek to start"><svg><use href="#i-first"/></svg></button>
+      <button id="seek-prev" class="icon" type="button" aria-label="Previous sequence" title="Previous sequence"><svg><use href="#i-prev"/></svg></button>
       <button id="play" class="button play"><svg><use href="#i-play"/></svg><span>Play</span></button>
       <button id="stop" class="icon" aria-label="Stop and reset" title="Stop and reset"><svg><use href="#i-stop"/></svg></button>
-      <button id="step" class="icon" aria-label="Advance one tick" title="Advance one tick"><svg><use href="#i-step"/></svg></button>
+      <button id="seek-next" class="icon" type="button" aria-label="Next sequence" title="Next sequence"><svg><use href="#i-next"/></svg></button>
+      <button id="seek-last" class="icon" type="button" aria-label="Seek to end" title="Seek to end"><svg><use href="#i-last"/></svg></button>
     </div>
     <div class="readout"><span class="readout-label">SEQ STEP</span><strong id="seq-step">---</strong></div>
-    <div class="readout"><span class="readout-label">TICK</span><strong id="tick">0000</strong></div>
+    <div class="readout"><span class="readout-label">TICK</span><div class="tick-controls"><strong id="tick">0000</strong><button id="step" class="icon" type="button" aria-label="Advance one tick" title="Advance one tick"><svg><use href="#i-step"/></svg></button></div></div>
     <div class="readout clock-rate"><span class="readout-label">CLOCK</span><strong>60 <small>Hz</small></strong></div>
-    <div class="readout speed-readout" aria-label="Sequence speed">
-      <span class="readout-label">SPEED <small>frames/row</small></span>
-      <div class="speed-buttons">
-        <button id="speed-minus" class="icon" aria-label="Decrease frames per row" title="Fewer frames per row (faster)">−</button>
-        <output id="speed-value" aria-live="polite">6</output>
-        <button id="speed-plus" class="icon" aria-label="Increase frames per row" title="More frames per row (slower)">+</button>
-      </div>
-    </div>
     <div class="readout audio-engine-readout">
       <span class="readout-label">AUDIO</span>
       <button id="audio-mode" class="button audio-mode" type="button" aria-pressed="true" aria-label="Buffered PCM audio" title="Switch audio engine">Buffer</button>
