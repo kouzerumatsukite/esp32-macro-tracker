@@ -12,7 +12,7 @@ for(const width of [53,109.5,480]){
   const [lo,hi]=projectionRange(next);near(lo,40);near(hi,82);
 }
 let animations=[];
-const strip={animate(frames,options){
+const strip={style:{},animate(frames,options){
   const a={frames,options,progress:0,playState:'running',cancel(){this.playState='idle'},effect:{getComputedTiming:()=>({progress:a.progress})}};
   animations.push(a);return a;
 }};
@@ -27,3 +27,30 @@ animations[1].progress=1;animations[1].playState='finished';near(motion.sample()
 motion.update([30,70],100,true);assert.equal(motion.active(),false);assert.equal(animations.length,2);
 motion.update([30,80],200);assert.equal(animations.length,2);
 console.log('pitch affine transforms, interruption continuity, reduced motion, and resize reset passed');
+
+// The reference is invariant across fit changes; the inline transform freezes
+// the last displayed projection even before the new animation is ready.
+const track={style:{},animate:strip.animate};
+const camera=new RainPitchMotion(track);
+camera.update([20,130],200);
+const reference=camera.reference,first=animations.length;
+camera.update([40,82],200);
+const a=animations[first];
+assert.equal(camera.reference,reference);
+assert.equal(a.options.fill,'both');
+assert.equal(track.style.transform,a.frames[0].transform);
+assert.notEqual(a.frames[1].transform,'translateX(0px) scaleX(1)');
+a.progress=.37;
+const during=camera.sample();
+camera.update([-128,382],200);
+const b=animations[first+1];
+assert.equal(camera.reference,reference);
+assert.equal(track.style.transform,b.frames[0].transform);
+near(camera.sample().slope,during.slope);near(camera.sample().offset,during.offset);
+b.progress=null;near(camera.sample().offset,during.offset);
+b.progress=1;b.playState='finished';b.onfinish();
+assert.equal(camera.animation,null);assert.equal(track.style.transform,b.frames[1].transform);
+camera.update([100,200],200,true);assert.equal(camera.reference,reference);assert.equal(camera.animation,null);
+camera.update([100,200],150);assert.notEqual(camera.reference,reference);
+assert.equal(track.style.transform,'translateX(0px) scaleX(1)');
+console.log('stable reference, pending animation continuity, interrupted camera and exact finish');

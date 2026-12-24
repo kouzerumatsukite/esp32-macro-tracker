@@ -18,30 +18,60 @@ export function pitchTransform(from,to) {
   const scale=from.slope/to.slope;
   return {scale,translate:from.offset-scale*to.offset};
 }
+// Map a stable lane coordinate system to any visible camera projection.
+// These strings compose in the same order for both keyframes, avoiding
+// matrix decomposition surprises at retarget time.
+export function pitchCameraTransform(projection,reference) {
+  const {scale,translate}=pitchTransform(projection,reference);
+  return 'translateX('+translate+'px) scaleX('+scale+')';
+}
 export class RainPitchMotion {
-  constructor(element) { this.element=element;this.from=null;this.to=null;this.animation=null; }
+  constructor(element) { this.element=element;this.reference=null;this.from=null;this.to=null;this.animation=null; }
   sample() {
     if(!this.animation||this.animation.playState==='finished')return this.to;
     const progress=this.animation.effect.getComputedTiming().progress;
     return interpolateProjection(this.from,this.to,progress??0);
   }
   active() {return !!this.animation && (this.animation.pending||this.animation.playState==='running');}
-  update(range,width,reduced=false) {
-    const to=pitchProjection(range,width),old=this.to;
-    if(old&&old.slope===to.slope&&old.offset===to.offset&&old.width===width&&!reduced)return;
-    const from=this.sample();
-    this.animation?.cancel();this.animation=null;this.to=to;this.from=to;
-    if(reduced||!from||from.width!==width||!this.element.animate)return;
-    const {scale,translate}=pitchTransform(from,to);
-    if(Math.abs(scale-1)<1e-7&&Math.abs(translate)<1e-5)return;
-    this.from=from;
-    // Reproject retained tiles to the target, then FLIP from the actual
-    // in-flight projection. Transform-only Web Animations run on the CSS
-    // compositor; rapid target changes do not restart from stale endpoints.
-    this.animation=this.element.animate([
-      {transform:'translateX('+translate+'px) scaleX('+scale+')'},
-      {transform:'translateX(0px) scaleX(1)'}
-    ],{duration:RAIN_PITCH_DURATION,easing:'cubic-bezier(.2,.7,.25,1)',fill:'backwards'});
+  write(projection) {
+    const transform=pitchCameraTransform(projection,this.reference);
+    // Avoid duplicate style writes, including false differences introduced
+    // by CSSOM's numeric string normalization.
+    if(this.inlineTransform!==transform){this.element.style.transform=transform;this.inlineTransform=transform;}
   }
-  dispose(){this.animation?.cancel();}
+  cancel() {
+    const animation=this.animation;
+    this.animation=null;
+    if(animation){animation.onfinish=null;animation.cancel();}
+  }
+  update(range,width,reduced=false) {
+    const target=pitchProjection(range,width),old=this.to;
+    if(old&&old.slope===target.slope&&old.offset===target.offset&&old.width===width&&!reduced)return;
+    const current=this.sample();
+    // Rebase only for real layout size changes (not a pitch fit change).
+    // Every retained or newly painted tile maps to this one coordinate space.
+    if(!this.reference||this.reference.width!==width){
+      this.cancel();this.reference=target;this.from=target;this.to=target;this.write(target);return;
+    }
+    // Freeze the actual in-flight camera before canceling the old animation.
+    // While the replacement is pending the inline transform is still this
+    // exact projection, never the new range or an identity transform.
+    const from=current??target;
+    this.write(from);this.cancel();this.from=from;this.to=target;
+    const {scale,translate}=pitchTransform(from,target);
+    if(reduced||!this.element.animate||(Math.abs(scale-1)<1e-7&&Math.abs(translate)<1e-5)){
+      this.from=target;this.write(target);return;
+    }
+    const animation=this.element.animate([
+      {transform:pitchCameraTransform(from,this.reference)},
+      {transform:pitchCameraTransform(target,this.reference)}
+    ],{duration:RAIN_PITCH_DURATION,easing:'cubic-bezier(.2,.7,.25,1)',fill:'both'});
+    this.animation=animation;
+    animation.onfinish=()=>{
+      if(this.animation!==animation)return;
+      // Preserve the exact final camera when releasing the finished effect.
+      this.write(target);this.cancel();this.from=target;
+    };
+  }
+  dispose(){this.cancel();}
 }

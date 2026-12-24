@@ -65,17 +65,21 @@ export class RainCanvasTiles {
   constructor(track,createCanvas=()=>document.createElement('canvas')) {
     this.track=track;this.createCanvas=createCanvas;this.slots=new Map();this.free=[];this.origin=null;
     this.paints=0;this.allocations=0;this.resizes=0;this.pending=false;
-    this.lastTiles=null;this.lastKey=null;this.lastWidth=null;this.lastDpr=null;this.lastTileHeight=null;this.lastProjection=null;this.lastSettled=null;this.lastCapacity=null;
+    this.lastTiles=null;this.lastKey=null;this.lastWidth=null;this.lastDpr=null;this.lastTileHeight=null;this.lastProjection=null;this.lastQuality=null;this.lastSettled=null;this.lastCapacity=null;
   }
   display(tiles,{width,dpr,tileHeight,stepHeight,top,styleKey,capacity=tiles.length+1,projection=null},paint){
     const origin=tiles[0]?.start??0;
     const translate=(origin-top)*stepHeight;
     if(this.origin!==translate){this.track.style.transform='translate3d(0,'+translate+'px,0)';this.origin=translate;}
-    const target=projection?.target??null,settled=!!projection?.settled,oldTarget=this.lastProjection;
+    // The tile mapping target is the lane's stable reference. The camera's
+    // desired projection is used only for optional settled quality refresh.
+    const target=projection?.target??null,quality=projection?.quality??target;
+    const settled=!!projection?.settled,oldTarget=this.lastProjection,oldQuality=this.lastQuality;
+    const sameQuality=!settled||(!quality&&!oldQuality)||quality&&oldQuality&&quality.slope===oldQuality.slope;
     const sameProjection=!target&&!oldTarget||target&&oldTarget&&target.slope===oldTarget.slope&&target.offset===oldTarget.offset;
     const sameTiles=this.lastTiles===tiles;
     const geometryChanged=this.lastWidth!==width||this.lastDpr!==dpr||this.lastTileHeight!==tileHeight;
-    if(sameTiles&&!geometryChanged&&this.lastKey===styleKey&&sameProjection&&this.lastSettled===settled&&this.lastCapacity===capacity&&!this.pending)return false;
+    if(sameTiles&&!geometryChanged&&this.lastKey===styleKey&&sameProjection&&sameQuality&&this.lastSettled===settled&&this.lastCapacity===capacity&&!this.pending)return false;
     if(!sameTiles){
       const wanted=new Set(tiles.map(t=>t.start));
       for(const [key,slot] of this.slots)if(!wanted.has(key)){
@@ -110,7 +114,7 @@ export class RainCanvasTiles {
         // very stretched glyphs only after motion has settled, with a shared
         // one-tile budget per visual frame across all voices.
         else if(settled){
-          const ratio=target.slope/basis.slope;
+          const ratio=quality.slope/basis.slope;
           if(ratio<.8||ratio>1.25){
             const desired=projection.basis(tile);
             if(Math.abs(desired.slope/basis.slope-1)>1e-6){
@@ -135,7 +139,7 @@ export class RainCanvasTiles {
       if(slot.transform!==transform){slot.canvas.style.transform=transform;slot.transform=transform;}
     }
     this.lastTiles=tiles;this.lastKey=styleKey;this.lastWidth=width;this.lastDpr=dpr;this.lastTileHeight=tileHeight;
-    this.lastProjection=target;this.lastSettled=settled;this.lastCapacity=capacity;this.pending=pending;
+    this.lastProjection=target;this.lastQuality=quality;this.lastSettled=settled;this.lastCapacity=capacity;this.pending=pending;
     return pending;
   }
 }

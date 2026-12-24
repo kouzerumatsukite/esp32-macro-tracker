@@ -88,3 +88,30 @@ const actual=p3.slots.get(0).canvas;
 draw(b,true,{remaining:1});assert.equal(paints,6);assert.equal(p3.slots.get(0).canvas,actual);
 assert.equal(p3.allocations,3);assert.equal(p3.resizes,3);
 console.log('high-water pool: 100 crossings, no reallocations after warm-up; exact reprojection and one-tile reraster budget');
+
+// A moving camera does not change existing tile CSS transforms at all.
+// A tile entering during a pan uses its own basis but maps into the same
+// reference, so the parent transform places both at identical pitch x.
+const stableTrack={style:{},children:[],append(c){this.children.push(c);c.remove=()=>{this.children=this.children.filter(item=>item!==c)}}};
+const stable=new RainCanvasTiles(stableTrack,()=>({style:{},dataset:{},getContext:()=>({setTransform(){},clearRect(){}})}));
+const ref=pitchProjection([0,100],80);
+const desired=pitchProjection([30,60],80);
+const sourceBasis=pitchProjection([0,160],80);
+const tx=range.acquire([0,16],produce,rowOf);
+let count=0;
+const display=(tiles,quality,basis,settled)=>stable.display(tiles,{...allOptions,width:80,top:0,projection:{target:ref,quality,basis:()=>basis,settled,budget:{remaining:1}}},()=>count++);
+display(tx,ref,ref,true);
+const unchanged=stable.slots.get(16).canvas.style.transform;
+display(tx,desired,sourceBasis,false);
+assert.equal(count,2);assert.equal(stable.slots.get(16).canvas.style.transform,unchanged);
+const ty=range.acquire([0,16,32],produce,rowOf);
+display(ty,desired,sourceBasis,false);assert.equal(count,3);assert.equal(stable.slots.get(16).canvas.style.transform,unchanged);
+const cameraProjection=pitchProjection([12,80],80);
+const cameraTransform=pitchTransform(cameraProjection,ref);
+for(const slot of stable.slots.values()){
+  const map=pitchTransform(ref,slot.basis);
+  const sourceX=slot.basis.offset+slot.basis.slope*48;
+  const actual=(sourceX*map.scale+map.translate)*cameraTransform.scale+cameraTransform.translate;
+  assert(Math.abs(actual-(cameraProjection.offset+cameraProjection.slope*48))<1e-8);
+}
+console.log('moving camera never repositions retained children; new tile source composes to same instantaneous x');

@@ -1813,17 +1813,18 @@ function displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey,ca
     if(entry.laneWidth!==lane){clip.style.left=(chartGutter+laneIndex*lane)+'px';clip.style.width=lane+'px';entry.laneWidth=lane;}
     motion.update(scale,lane,reducePitchMotion.matches);
     const moving=motion.active();animating||=moving;
-    const target=motion.to;
+    const target=motion.to,reference=motion.reference;
     // A tile may include overscan pitches outside a static viewport's fit.
-    // Rasterize them once in a safe source range, then clip after mapping
-    // back to the animated target. No note is lost when the camera pans.
+    // Rasterize them once in a safe source range, then map them into
+    // the stable lane reference. The parent camera alone changes pitch
+    // position during pan/zoom, even for a newly mounted tile.
     const basis=tile=>{
       const ranges=tile.pitchRanges??=pitchRanges([tile.view,tile.compareView]);
       const [low,high]=laneCount===1?(ranges.some(([lo,hi])=>hi>=lo)?unifiedPitchRange(ranges):[Infinity,-Infinity]):ranges[laneIndex];
       const expanded=high>=low?[Math.min(scale[0],low-7),Math.max(scale[1],high+7)]:scale;
       return pitchProjection(expanded,lane);
     };
-    if(pool.display(tiles,{width:lane,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey,capacity,projection:{target,basis,settled:!moving,budget}},
+    if(pool.display(tiles,{width:lane,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey,capacity,projection:{target:reference,quality:target,basis,settled:!moving,budget}},
       (context,tile,projection)=>paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection})))pending=true;
     return moving?projectionRange(motion.sample()):scale;
   });
@@ -1844,8 +1845,8 @@ function drawChart(){
   };
   const {tiles,view,compareView}=acquireRainWindow(live,start,end,localBase,localEnd);
   const laneCount=unifiedRain?1:4,lane=(width-chartGutter)/laneCount;
-  // Pitch range changes now reproject retained pixels, not invalidate tile
-  // paint keys or allocate new backing stores.
+  // A fixed lane reference isolates each tile from pitch fit changes.
+  // Only the camera transform moves horizontally during playback.
   const scales=rainVisibleCache.unified===unifiedRain&&rainVisibleCache.scales?rainVisibleCache.scales:live&&songMode()?pitchScales(tiles.flatMap(t=>t.view),tiles.flatMap(t=>t.compareView),[]):pitchScales(view,compareView);
   rainVisibleCache.unified=unifiedRain;rainVisibleCache.scales=scales;
   chartGeometry={start,offset,lane,live,view,unified:unifiedRain};

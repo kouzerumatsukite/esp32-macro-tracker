@@ -140,3 +140,37 @@ A browser test also exercised Separate/Unified and comparison, with zero
 horizontal overflow at 360 px. Synthetic regression crosses 100 alternating
 2/3-tile windows: exactly three canvas allocations and three initial resizes,
 no additional allocation or resize. All 21 tests pass.
+
+## Single horizontal camera (v57)
+
+The target-range tile transform and the animated lane transform previously
+changed together. Even though their affine composition should agree, that
+created two independently updated layers at every retarget. Each lane now
+has a fixed pitch reference until an actual viewport or lane-layout change.
+A retained raster maps into that reference once; an incoming raster uses
+its own source projection but maps to the same reference. The lane's single
+composited CSS transform maps that reference to the displayed pitch camera.
+
+When the target changes, freeze the sampled in-flight camera as the inline
+style *before* canceling the previous animation. An animation that has not
+yet started therefore displays the old camera. At the end, commit the exact
+final transform before canceling the filled effect. Axis labels and meter
+positions use that same eased projection. No full-pool repaint, child
+horizontal transform change, or new canvas allocation is required to pan;
+stretched glyphs still use the existing one-tile quality-refresh budget.
+The horizontal reference is reset only on true layout resize or view-mode
+recreation. Reduced-motion users get an immediate camera change.
+
+Real Chromium transform measurement at 240px lane width, with two retained
+canvases and a third tile arriving during a zoom, then an interrupted pan:
+- Immediate target change jump: 0 CSS px.
+- Immediate retarget while moving: 0 CSS px.
+- Matching pitch centers across old/new tiles: 0 CSS px spread.
+- Largest measured error versus the eased mathematical projection:
+  0.000361 CSS px (CSS matrix serialization precision).
+- Final projection reached, compositor animation released, no active motion.
+The regression also confirms the retained child transform did not change
+when a target changed or a new tile arrived. For reproduction copy
+`tools/rainfall-camera-probe.html` to `dist/qa-camera.html` in a temporary
+preview; click Run continuity check. Remove it from production output.
+The live tracker was also smoke-tested muted with Separate/Unified switching.
