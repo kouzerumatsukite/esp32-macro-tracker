@@ -465,3 +465,39 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .duty-key.hue-key {background:linear-gradient(90deg,#db3838,#dada38,#38db38,#38dbdb,#3838db,#db38db);}
 .rain-key {min-width:0;flex-wrap:wrap;}
 #legend-text {white-space:normal;}
+
+/* Phone layout: keep each control in its own row and preserve all four voices
+   within the viewport, rather than requiring a horizontal pan to reach V4. */
+@media (max-width: 580px) {
+  .top-inner, .workspace { width: calc(100% - 14px); }
+  .panels { gap: 12px; }
+  .editor-controls { padding: 8px; gap: 8px; }
+  .editor-controls .bank { flex: 1 1 100%; width: 100%; gap: 5px; }
+  .editor-controls .bank select { flex: 1 1 0; width: 0; min-width: 0; max-width: none; }
+  .editor-controls .bank .icon { flex: 0 0 34px; min-height: 34px; }
+  .editor-controls .bounds { flex: 1 1 100%; width: 100%; min-width: 0; gap: 6px; }
+  .editor-controls .bounds label { flex: 1 1 0; min-width: 0; display: grid; gap: 2px; text-align: center; font-size: .69rem; }
+  .editor-controls .bounds input { width: 100%; min-width: 0; min-height: 34px; }
+  .editor-controls .bounds .icon { flex: 0 0 34px; align-self: end; min-height: 34px; }
+  .note-options .note-selects { flex: 1 1 100%; }
+  .note-options .note-actions { flex: 1 1 100%; justify-content: flex-end; }
+  .tracker:not(.macro) { min-width: 0; font-size: clamp(.61rem, 2.9vw, .78125rem); }
+  .tracker:not(.macro) col:first-child { width: 28px !important; }
+  .tracker:not(.macro) .sfx-col { width: 7%; }
+  .tracker:not(.macro) .vol-col { width: 4.7%; }
+  .tracker:not(.macro) .voice-head { font-size: clamp(.65rem, 2.9vw, .8125rem); }
+  .tracker:not(.macro) .sub-head { font-size: clamp(.63rem, 2.65vw, .75rem); }
+  .tracker:not(.macro) .voice-head:not(:last-child),
+  .tracker:not(.macro) .voice-end:not(:last-child),
+  .voice-scope-panel .scope-trace { border-right-width: 2px; }
+  .voice-scope-panel .scope-trace:last-child { border-right-width: 0; }
+  .tracker.macro { min-width: 0; font-size: .72rem; }
+  .tracker.macro col:first-child { width: 38px !important; }
+  .tracker.macro .sub-head { font-size: .62rem; }
+  .tracker.macro .macro-duty { display: block; padding-right: 0; }
+  .tracker.macro .duty-meter { display: none; }
+  .editor-footer, .rain-footer { flex-wrap: wrap; padding: 6px 8px; }
+  .rain .panel-head { flex-wrap: wrap; padding: 6px 8px; }
+  .rain-options { min-width: 0; margin-left: auto; }
+  .rain-options select { min-width: 0; max-width: min(105px, 24vw); padding-inline: 6px 18px; background-position: right 3px center; }
+}
