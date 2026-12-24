@@ -388,6 +388,7 @@ function renderControls() {
   const current = items[itemIndex()];
   const seq = tab === 'sequence';
   const itemName = seq ? 'pattern' : 'macro';
+  const numberBound=(id,label,value,title)=>`<div class="bound-control"><label for="${id}">${label}</label><div class="bound-stepper"><input id="${id}" type="text" inputmode="numeric" value="${value}" title="${title}" maxlength="3"><div class="bound-arrows"><button type="button" data-bound="${id}" data-delta="1" aria-label="Increase ${label.toLowerCase()}" title="Increase ${label.toLowerCase()}">▴</button><button type="button" data-bound="${id}" data-delta="-1" aria-label="Decrease ${label.toLowerCase()}" title="Decrease ${label.toLowerCase()}">▾</button></div></div></div>`;
   $('editor-controls').innerHTML = `
     <div class="bank">
       <select id="bank" class="field-control" aria-label="${itemName}"><option value="" disabled>${seq ? 'Pattern' : 'Macro'}</option>${items.map((entry, i) => `
@@ -396,11 +397,12 @@ function renderControls() {
       <button id="copy-item" class="icon subtle" aria-label="Duplicate ${itemName}" title="Duplicate ${itemName}">${icon('copy')}</button>
       <button id="rename-item" class="icon subtle" aria-label="Rename ${itemName}" title="Rename ${itemName}">${icon('edit')}</button>
     </div>
+    ${!seq ? `<div class="macro-rate-control"><span>Rate</span><div class="rate-segments" id="macro-rate" role="group" aria-label="Macro rate" title="Engine ticks per macro step">${[...MACRO_RATES].reverse().map(r=>`<button type="button" data-rate="${r}" aria-pressed="${macroRate(current)===r}" title="One macro step every ${1/r} engine tick${r===1?'':'s'}">1/${1/r}</button>`).join('')}</div></div>` : ''}
     <div class="bounds">
-      ${seq ? `<label>Length<input id="length" type="text" inputmode="numeric" value="${current.rows.length}" title="Pattern length in rows" maxlength="3"></label>` : ''}
-      ${!seq ? `<label class="macro-rate-control">Rate <select id="macro-rate" aria-label="Macro rate" title="Engine ticks per macro step">${MACRO_RATES.map(r=>`<option value="${r}" ${macroRate(current)===r?'selected':''}>${r===1?'×1':'1/'+(1/r)}</option>`).join('')}</select></label>` : ''}
-      <label>Loop start<input id="loopstart" type="text" inputmode="numeric" value="${current.loopstart}" title="First step of loop, inclusive" maxlength="3"></label>
-      <label>Loop end<input id="loopend" type="text" inputmode="numeric" value="${current.loopend}" title="End of loop, exclusive" maxlength="3"></label>
+      ${seq ? numberBound('length','Length',current.rows.length,'Pattern length in rows') : ''}
+
+      ${numberBound('loopstart','Loop start',current.loopstart,'First step of loop, inclusive')}
+      ${numberBound('loopend','Loop end',current.loopend,'End of loop, exclusive')}
       ${seq ? `<button id="loop" class="icon" aria-label="Loop sequence" title="Loop sequence" aria-pressed="${current.loop}">${icon('loop')}</button>` : ''}
     </div>`;
   $('bank').addEventListener('change', event => selectItem(Number(event.target.value)));
@@ -411,14 +413,31 @@ function renderControls() {
     $(field).addEventListener('change', event => changeBound(event.target));
     $(field).addEventListener('keydown', event => {
       if (event.key === 'Enter') event.target.blur();
+      if(event.key==='ArrowUp'||event.key==='ArrowDown') {
+        event.preventDefault();event.stopPropagation();
+        stepBound(field,event.key==='ArrowUp'?1:-1);
+      }
     });
   }
-  $('macro-rate')?.addEventListener('change', event=>{
-    const rate=Number(event.target.value);
+  $('editor-controls').querySelectorAll('[data-bound]').forEach(button=>button.addEventListener('click',()=>stepBound(button.dataset.bound,Number(button.dataset.delta))));
+  syncBoundSteppers();
+  const changeRate=rate=>{
     if(!MACRO_RATES.includes(rate)||macroRate(current)===rate)return;
     stopAuditions();
     update(()=>{current.rate=rate;});
-    $('macro-rate')?.focus({preventScroll:true});
+    $('macro-rate')?.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+  };
+  $('macro-rate')?.addEventListener('click',event=>{
+    const button=event.target.closest('button[data-rate]');
+    if(button)changeRate(Number(button.dataset.rate));
+  });
+  $('macro-rate')?.addEventListener('keydown',event=>{
+    const button=event.target.closest('button[data-rate]');
+    if(!button || !['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+    event.preventDefault();event.stopPropagation();
+    const rates=[...MACRO_RATES].reverse(), at=rates.indexOf(Number(button.dataset.rate));
+    const i=event.key==='Home'?0:event.key==='End'?rates.length-1:Math.max(0,Math.min(rates.length-1,at+(event.key==='ArrowLeft'?-1:1)));
+    changeRate(rates[i]);
   });
   $('loop')?.addEventListener('click', () => {
     const wasRunning = playing;
@@ -746,6 +765,29 @@ function bindOrderEditor() {
   syncOrderActions();
 }
 
+function boundRange(key,current=bankItems()[itemIndex()]) {
+  const max=tab==='sequence'?current.rows.length:STEPS;
+  return key==='loopstart'?[0,current.loopend-1]:key==='loopend'?[current.loopstart+1,max]:[1,STEPS];
+}
+function syncBoundSteppers() {
+  const current=bankItems()[itemIndex()];
+  $('editor-controls').querySelectorAll('[data-bound]').forEach(button=>{
+    const key=button.dataset.bound, value=key==='length'?current.rows.length:current[key];
+    const [min,max]=boundRange(key,current);
+    setValue(button,'disabled',!inRange(value+Number(button.dataset.delta),min,max));
+  });
+}
+function stepBound(key,delta) {
+  const input=$(key);if(!input)return;
+  const current=bankItems()[itemIndex()];
+  const old=key==='length'?current.rows.length:current[key];
+  const value=integer(input.value.trim());
+  const [min,max]=boundRange(key,current);
+  const next=Math.max(min,Math.min(max,(inRange(value,min,max)?value:old)+delta));
+  if(next===old){input.value=old;return;}
+  input.value=String(next);
+  changeBound(input);
+}
 function changeBound(input) {
   const key = input.id;
   const current = bankItems()[itemIndex()];
@@ -753,8 +795,7 @@ function changeBound(input) {
   const seq = tab === 'sequence';
   const max = seq ? current.rows.length : STEPS;
   const old = key === 'length' ? max : current[key];
-  const bounds = key === 'loopstart' ? [0, current.loopend - 1]
-    : key === 'loopend' ? [current.loopstart + 1, max] : [1, STEPS];
+  const bounds = boundRange(key,current);
   if (!inRange(value, ...bounds)) {
     input.value = old;
     note('Enter a value from ' + bounds[0] + ' to ' + bounds[1] + '.');
@@ -776,6 +817,7 @@ function changeBound(input) {
   if ($('length')) $('length').value = current.rows.length;
   $('loopstart').value = current.loopstart;
   $('loopend').value = current.loopend;
+  syncBoundSteppers();
   renderGrid();
   renderEditorFooter();
 }
