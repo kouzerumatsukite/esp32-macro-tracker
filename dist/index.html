@@ -69,7 +69,7 @@
     </div>
     <div class="readout"><span class="readout-label">SEQ STEP</span><strong id="seq-step">---</strong></div>
     <div class="readout"><span class="readout-label">TICK</span><div class="tick-controls"><strong id="tick">0000</strong><button id="step" class="icon" type="button" aria-label="Advance one tick" title="Advance one tick"><svg><use href="#i-step"/></svg></button></div></div>
-    <div class="readout clock-rate"><span class="readout-label">CLOCK</span><strong>60 <small>Hz</small></strong></div>
+    <div class="readout clock-rate"><label class="readout-label" for="engine-hz">CLOCK</label><div class="clock-input"><input id="engine-hz" type="text" inputmode="numeric" maxlength="3" value="60" aria-label="Engine rate (Hz)" title="Engine ticks per second (12–480 Hz)"><small>Hz</small></div></div>
     <div class="readout audio-engine-readout">
       <span class="readout-label">AUDIO</span>
       <button id="audio-mode" class="button audio-mode" type="button" aria-pressed="true" aria-label="Buffered PCM audio" title="Switch audio engine">Buffer</button>

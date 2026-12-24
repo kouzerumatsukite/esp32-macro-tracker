@@ -1,6 +1,6 @@
 import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, muteVoice, soloVoice, scopeGestures} from './voice-visuals.mjs';
 import {
-  HZ, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, VOICES, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
+  HZ, MIN_ENGINE_HZ, MAX_ENGINE_HZ, MACRO_RATES, engineHz, macroRate, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, VOICES, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
   blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
   auditionPattern, projectFromJSON, cHeader, noteCell, releasePreset, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
 } from './engine.mjs';
@@ -65,7 +65,7 @@ function canvasSize(canvas){
   return size;
 }
 const visibleRows = () => Math.max(1, Math.ceil((canvasSize($('rainfall')).height - chartAxis) / stepHeight));
-const period = 1000 / HZ;
+const period = () => 1000 / engineHz(project);
 
 let project;
 let snapshots = [];
@@ -211,7 +211,8 @@ function parseInlineVolume(text) {
 }
 const songMode = () => tab === 'sequence' && project.playMode === 'song';
 const transportSongMode = () => project.playMode === 'song';
-const sequenceUsesBuffer = () => audioMode === 'buffer' || backgroundAudio;
+const previewUsesBuffer = () => audioMode === 'buffer' || engineHz(project)>60;
+const sequenceUsesBuffer = () => previewUsesBuffer() || backgroundAudio;
 // Transport is independent of which editor is visible. Macro keys audition
 // separately while the sequence continues on its own clock.
 const advancePlayback = state => transportSongMode()
@@ -365,6 +366,7 @@ function renderControls() {
     </div>
     <div class="bounds">
       ${seq ? `<label>Length<input id="length" type="text" inputmode="numeric" value="${current.rows.length}" title="Pattern length in rows" maxlength="3"></label>` : ''}
+      ${!seq ? `<label class="macro-rate-control">Rate <select id="macro-rate" aria-label="Macro rate" title="Engine ticks per macro step">${MACRO_RATES.map(r=>`<option value="${r}" ${macroRate(current)===r?'selected':''}>${r===1?'×1':'1/'+(1/r)}</option>`).join('')}</select></label>` : ''}
       <label>Loop start<input id="loopstart" type="text" inputmode="numeric" value="${current.loopstart}" title="First step of loop, inclusive" maxlength="3"></label>
       <label>Loop end<input id="loopend" type="text" inputmode="numeric" value="${current.loopend}" title="End of loop, exclusive" maxlength="3"></label>
       ${seq ? `<button id="loop" class="icon" aria-label="Loop sequence" title="Loop sequence" aria-pressed="${current.loop}">${icon('loop')}</button>` : ''}
@@ -379,6 +381,13 @@ function renderControls() {
       if (event.key === 'Enter') event.target.blur();
     });
   }
+  $('macro-rate')?.addEventListener('change', event=>{
+    const rate=Number(event.target.value);
+    if(!MACRO_RATES.includes(rate)||macroRate(current)===rate)return;
+    stopAuditions();
+    update(()=>{current.rate=rate;});
+    $('macro-rate')?.focus({preventScroll:true});
+  });
   $('loop')?.addEventListener('click', () => {
     const wasRunning = playing;
     if (!wasRunning) resetTransport(false);
@@ -733,7 +742,7 @@ function renderEditorFooter() {
   const current = bankItems()[itemIndex()];
   $('editor-footer').innerHTML = tab === 'sequence'
     ? `<span>${current.rows.length} rows <span class="footer-dot">·</span> Empty note continues · pitch-only changes base</span>`
-    : `<span>${current.loopend} / 256 steps <span class="footer-dot">·</span> Duty 0 mutes</span><button id="piano-audition" class="button" title="Focus polyphonic keyboard audition">Piano keys</button><div class="base-preview"><label>Preview base<input id="preview-base" type="text" value="${pitchLabel(base)}" aria-label="Preview base pitch"></label></div>`;
+    : `<span>${current.loopend} / 256 steps <span class="footer-dot">·</span> ${Number((engineHz(project)*macroRate(current)).toFixed(2))} steps/s <span class="footer-dot">·</span> Duty 0 mutes</span><button id="piano-audition" class="button" title="Focus polyphonic keyboard audition">Piano keys</button><div class="base-preview"><label>Preview base<input id="preview-base" type="text" value="${pitchLabel(base)}" aria-label="Preview base pitch"></label></div>`;
   if (tab === 'macro') {
     $('piano-audition').addEventListener('click', () => note('Hold several piano keys to audition the selected macro without interrupting the song. Shift changes octave.'));
     const baseInput = $('preview-base');
@@ -1338,6 +1347,7 @@ function render() {
   setVoiceHeads();
   updateButtons();
   updateTransport();
+  updateAudioModeButton();
   updateNoteEditButton();
   refreshPlot();
 }
@@ -1513,12 +1523,15 @@ function updateScopeControls() {
 function simulate(pattern, length) {
   const state = newClock();
   const speed = playbackSpeed(), tempo=playbackTempo();
+  // The macro editor is a compact step grid, not an engine-tick grid.
+  // Its live keyboard audition and Sequence Rainfall use the real divider.
+  const previewMacros=tab==='macro'?project.macros.map(m=>({...m,rate:1})):project.macros;
   const frames=[], starts=[];
   for(let row=0;row<length;row++) {
     starts.push(frames.length);
-    const first=advance(state,pattern,project.macros,speed,null,tempo);
+    const first=advance(state,pattern,previewMacros,speed,null,tempo);
     frames.push(first);
-    for(let j=1;j<first.rowFrames;j++) frames.push(advance(state,pattern,project.macros,speed,null,tempo));
+    for(let j=1;j<first.rowFrames;j++) frames.push(advance(state,pattern,previewMacros,speed,null,tempo));
   }
   starts.push(frames.length);
   return {frames,starts};
@@ -1556,7 +1569,7 @@ function requestPlot() {
 }
 
 // During follow-mode, move the mounted spreadsheet rows and the cached
-// Rainfall strip together using the real 60 Hz row phase. The physical
+// Rainfall strip together using the real engine row phase. The physical
 // scrollbar still advances only once per row; no CSS timer can drift from
 // the music clock. A fractional visual offset is never used as an edit index.
 function updateGridVisualOffset() {
@@ -1953,9 +1966,11 @@ function updatePlayingRow(follow = true) {
 function updateTransport() {
   $('play').innerHTML = icon(playing ? 'pause' : 'play') + '<span>' + (playing ? 'Pause' : currentFrame ? 'Resume' : 'Play') + '</span>';
   $('step').disabled = playing;
+  setValue($('engine-hz'),'value',String(engineHz(project)));
   if ($('speed-value')) {
   $('speed-value').textContent = project.framesPerRow;
-  $('speed-value').title = project.tempo === 150 ? 'Frames per row' : 'Average ' + (project.framesPerRow*150/project.tempo).toFixed(2) + ' frames per row at tempo '+project.tempo;
+  const average=Math.max(1,project.framesPerRow*150/project.tempo);
+  $('speed-value').title=average.toFixed(2)+' frames/row · '+(engineHz(project)/average).toFixed(2)+' rows/s at '+engineHz(project)+' Hz';
   $('speed-minus').disabled = project.framesPerRow <= 1;
   $('speed-plus').disabled = project.framesPerRow >= MAX_FRAMES_PER_ROW;
   }
@@ -2038,7 +2053,7 @@ function enableAudio() {
       voiceBuses.forEach((bus, voice) => sequenceDestination.connect(bus, voice));
       syncVoiceGains();
     }
-    if (audioMode === 'oscillator' && !audioVoices.length) {
+    if (!previewUsesBuffer() && !audioVoices.length) {
       const makeVoice = destination => {
         const oscillator = audioContext.createOscillator();
         const gain = audioContext.createGain();
@@ -2247,7 +2262,7 @@ function replaceAuditionBuffer(voice) {
   auditionAhead[voice] = auditionState[voice] && {...auditionState[voice]};
   if (auditionAhead[voice]) {
     auditionStreams[voice] = new BufferedStream(audioContext, auditionDestination(voice), 1,
-      {lookahead: .12, chunkFrames: 3, lead: .012});
+      {lookahead:.12,timingHz:engineHz(project),chunkFrames:Math.max(1,Math.round(engineHz(project)*.05)),lead:.012});
   }
 }
 
@@ -2269,7 +2284,7 @@ function pumpAuditionBuffer(voice) {
 }
 
 function runAuditions() {
-  if (audioMode === 'buffer') {
+  if (previewUsesBuffer()) {
     try {
       for (let voice = 0; voice < AUDITION_COUNT; voice++) pumpAuditionBuffer(voice);
     } catch {
@@ -2282,10 +2297,10 @@ function runAuditions() {
       let count = 0;
       while (auditionState[voice] && now >= auditionDue[voice] && count++ < 32) {
         stepAudition(voice);
-        auditionDue[voice] += period;
+        auditionDue[voice] += period();
       }
       // Avoid queuing an unbounded catch-up burst after a stalled background tab.
-      if (count >= 32 && auditionDue[voice] <= now) auditionDue[voice] = now + period;
+      if (count >= 32 && auditionDue[voice] <= now) auditionDue[voice] = now + period();
     }
   }
   updateAuditionStatus();
@@ -2306,12 +2321,12 @@ function beginAudition(key, voice, pitch) {
   if (audioMuted || !audioContext) return;
   if (!auditionPress(auditionState, key, voice, pitch, macroIndex, project.macros)) return;
   auditionTrails[voice].length = 0;
-  if (audioMode === 'buffer') {
+  if (previewUsesBuffer()) {
     replaceAuditionBuffer(voice);
     runAuditions();
   } else {
     stepAudition(voice);
-    auditionDue[voice] = performance.now() + period;
+    auditionDue[voice] = performance.now() + period();
   }
   if (!auditionTimer && auditionState.some(Boolean)) auditionTimer = setInterval(runAuditions, 6);
   updateAuditionStatus();
@@ -2319,13 +2334,13 @@ function beginAudition(key, voice, pitch) {
 
 function endAudition(key) {
   for (const voice of auditionRelease(auditionState, key, project.macros)) {
-    if (audioMode === 'buffer') replaceAuditionBuffer(voice);
+    if (previewUsesBuffer()) replaceAuditionBuffer(voice);
     else {
       stepAudition(voice);
-      auditionDue[voice] = performance.now() + period;
+      auditionDue[voice] = performance.now() + period();
     }
   }
-  if (audioMode === 'buffer' && auditionTimer) runAuditions();
+  if (previewUsesBuffer() && auditionTimer) runAuditions();
   updateAuditionStatus();
 }
 
@@ -2352,10 +2367,10 @@ function stopAuditions() {
 function recordFrame(frame, compared) {
   currentFrame = frame;
   frames.push(frame);
-  if (frames.length > 64 * MAX_FRAMES_PER_ROW) frames.shift();
+  if (frames.length > 64 * Math.ceil(MAX_FRAMES_PER_ROW*DEFAULT_TEMPO/MIN_TEMPO)) frames.shift();
   if (compared) {
     compareFrames.push(compared);
-    if (compareFrames.length > 64 * MAX_FRAMES_PER_ROW) compareFrames.shift();
+    if (compareFrames.length > 64 * Math.ceil(MAX_FRAMES_PER_ROW*DEFAULT_TEMPO/MIN_TEMPO)) compareFrames.shift();
   }
 }
 
@@ -2379,7 +2394,7 @@ function acceptSequenceFrame(entry) {
 
 function pumpSequenceBuffer() {
   if (!sequenceStream) {
-    sequenceStream = new BufferedStream(audioContext, sequenceDestination, 4, {lookahead: backgroundAudio ? 3 : .25});
+    sequenceStream = new BufferedStream(audioContext, sequenceDestination, 4, {lookahead: backgroundAudio ? 3 : .25,timingHz:engineHz(project)});
     renderClock = copyClock(clock);
     renderCompareClock = copyClock(compareClock);
   }
@@ -2412,7 +2427,7 @@ function runClock() {
       return;
     }
   } else {
-    const target = playOriginTick + Math.floor((performance.now() - playOrigin) / period);
+    const target = playOriginTick + Math.floor((performance.now() - playOrigin) / period());
     if (target < clock.tick) return;
     while (clock.tick <= target) tickOnce();
     if (!sequenceUsesBuffer() && audioMode === 'oscillator') soundFrame(currentFrame);
@@ -2432,7 +2447,7 @@ function seekTimeline() {
 }
 
 const formatSongTime = tick => {
-  const secs = Math.floor(tick / HZ);
+  const secs = Math.floor(tick / engineHz(project));
   return Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2,'0');
 };
 function updateSeekReadout() {
@@ -2547,15 +2562,18 @@ function resetTransport(draw = true) {
 }
 
 function updateAudioModeButton() {
-  $('audio-mode').textContent = audioMode === 'buffer' ? 'Buffer' : 'Oscillator';
-  $('audio-mode').setAttribute('aria-pressed', audioMode === 'buffer');
+  const forced=engineHz(project)>60, buffered=previewUsesBuffer();
+  $('audio-mode').textContent = buffered ? 'Buffer' : 'Oscillator';
+  $('audio-mode').setAttribute('aria-pressed', buffered);
+  $('audio-mode').disabled=forced;
   $('audio-mode').setAttribute('aria-label', 'Buffered PCM audio');
-  $('audio-mode').title = audioMode === 'buffer'
+  $('audio-mode').title = forced ? 'Buffered PCM required above 60 Hz for sample-accurate macro timing.' : buffered
     ? 'Buffered PCM · 250 ms lookahead. Click to use oscillators.'
     : 'Oscillator audio. Click to use buffered PCM.';
 }
 
 function switchAudioMode() {
+  if(engineHz(project)>60)return;
   if (playing) runClock();
   silence(true);
   stopAuditions();
@@ -2694,7 +2712,7 @@ function exportDialog() {
   openDialog('Export project', `<div class="options-list">
     <button class="button" id="export-json"><span>Project JSON</span><span class="option-note">Editable project and backup</span></button>
     <button class="button" id="export-h"><span>ESP32 C header</span><span class="option-note">Macro arrays and sequence bytes</span></button>
-  </div><p>The C header contains the data, the 60 Hz clock and frames-per-row settings, and the loop and trigger conventions.</p>`);
+  </div><p>The C header contains the data, the engine clock, per-macro rate divisors and frames-per-row settings, and the loop and trigger conventions.</p>`);
   $('export-json').addEventListener('click', () => {
     download(JSON.stringify(project, null, 2) + '\n', '.json', 'application/json');
     $('dialog').close();
@@ -2707,15 +2725,15 @@ function exportDialog() {
 
 function showGuide() {
   openDialog('Tracker guide', `
-    <p><strong>Sequence.</strong> Each row lasts Speed frames (6 by default). A frame is one 60 Hz tick. A note with a macro index triggers that voice; a pitch-only note changes the base without restarting the running macro. An empty cell continues the current macro. Retriggers start at macro step 0, including when they select the same macro.</p>
+    <p><strong>Sequence.</strong> Each row lasts Speed frames (6 by default). A frame is one tick of the adjustable 12–480 Hz engine clock (60 Hz default). A note with a macro index triggers that voice; a pitch-only note changes the base without restarting the running macro. An empty cell continues the current macro. Retriggers start at macro step 0, including when they select the same macro.</p>
     <p><strong>Song order.</strong> Song plays the full arrangement (P01, P02, … by default), continuously carrying active macros into the next pattern. Edit Order to rearrange or repeat patterns; Loop song wraps the order. Each entry plays once, from row 0 to loop end when the pattern loop is enabled, otherwise its full length. Pattern mode auditions only the selected pattern and respects its individual loop start/end. Comparing patterns switches to Pattern mode. Shift+Space starts at the selected order occurrence in Song mode. Drag the transport seek bar to jump to another position. First/Last jump to row 000 of the first or last sequence occurrence; Previous/Next jump to row 000 of adjacent occurrences. In Pattern mode these buttons use the pattern bank. Speed and Tempo live together in Song order.</p>
     <p><strong>Volume.</strong> The inline sequence V column accepts hexadecimal 0–F in Edit mode. Blank leaves the volume unchanged, and volume-only edits never retrigger a macro. Macro Volume is 0–255 per frame. Output amplitude = macro volume × inline volume / 15; PWM duty remains independent. Hardware needs separate amplitude control to reproduce this.</p>
-    <p><strong>Tempo.</strong> At tempo 150, Speed is frames/row. Other tempos distribute Speed × 150 / tempo across whole 60 Hz frames; macro timing is unchanged.</p>
+    <p><strong>Tempo.</strong> At tempo 150, Speed is frames/row. Other tempos distribute Speed × 150 / tempo across whole engine frames; macro timing is unchanged.</p>
     <p><strong>Macros.</strong> Edit <code>pitches[256]</code> and <code>duties[256]</code> with ABS or REL on each step. A byte spans 64 semitones in four fine steps each. ABS is an unsigned byte (0–255). REL is a signed byte (−128 to +127) added to the unsigned base, yielding effective pitch −128 to 382 without wrapping. Existing files keep their two’s-complement byte encoding. Sequence pitch also accepts notes such as C4+1.</p>
-    <p><strong>Timing.</strong> Macros advance every 60 Hz frame; the sequence advances once per Speed frames (6 = 10 rows/second). Changing Speed during playback takes effect at the next row. Loop end is exclusive. In a macro it also sets the active length. Duty 0 mutes that step while its macro clock advances. When a finite sequence ends, the macros keep looping. Stop resets all voices to muted.</p>
+    <p><strong>Timing.</strong> Set the engine clock in the transport to 12–480 Hz. A macro uses its own Rate (×1, 1/2, 1/4, 1/8), holding every step for 1, 2, 4 or 8 engine ticks. The sequence advances once per Speed frames (6 = 10 rows/second at 60 Hz, tempo 150). Buffered PCM is required above 60 Hz for exact audio timing. Changing Speed during playback takes effect at the next row. Loop end is exclusive. In a macro it also sets the active length. Duty 0 mutes that step while its macro clock advances. When a finite sequence ends, the macros keep looping. Stop resets all voices to muted.</p>
     <p><strong>Follow-mode.</strong> In Sequence, keep the audible row and the selection centered, with Rainfall aligned beside it. Turn Follow-mode off to browse and edit without moving the cursor automatically.</p>
     <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Voice color mode uses voice hue, duty saturation (white at extremes) and volume opacity; Duty hue mode maps duty directly to hue, with volume opacity. Four individual scopes appear above the editor; the summed mix and live registers are always visible above Rainfall. Click a voice scope or its register to mute/unmute it; double-click to solo/unsolo it, restoring prior mutes. Unified overlays the four voices on one pitch axis. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
-    <p><strong>Piano entry.</strong> In Macros, press piano keys to audition the selected macro on the preview voice. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the bottom row to octave 2 or raise the top row to octave 5. Hold a key to audition the selected Macro at 60 Hz, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row. The Play button starts from the cursor when stopped, and the seek bar jumps to a row even while playing.</p>
+    <p><strong>Piano entry.</strong> In Macros, press piano keys to audition the selected macro on the preview voice. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the bottom row to octave 2 or raise the top row to octave 5. Hold a key to audition the selected Macro at its configured rate, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row. The Play button starts from the cursor when stopped, and the seek bar jumps to a row even while playing.</p>
     <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead (3 seconds while hidden). Playback continues in a background tab or the Macros editor; the browser may still suspend audio when the device sleeps. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison. Stop cancels all scheduled audio, including live audition and release.</p>
     <p><strong>Examples.</strong> Open an original song or a macro experiment from Examples. Each has editable patterns and macros for comparison, playback, and export.</p>
     <p><strong>Editing.</strong> Use Up, Down, or Enter to move through cells. Paste tab-separated sequence pitch, macro and volume columns or macro pitch, duty and volume columns. Save stores a version in this browser. Export JSON for a portable copy.</p>`);
@@ -2890,6 +2908,19 @@ $('seek-position').addEventListener('change', () => {
 $('seek-position').addEventListener('blur', () => {seekDragging=false;updateSeekReadout();});
 
 $('stop').addEventListener('click', () => resetTransport());
+$('engine-hz').addEventListener('keydown',e=>{if(e.key==='Enter')e.target.blur();});
+$('engine-hz').addEventListener('change',e=>{
+  const rate=integer(e.target.value.trim());
+  if(!inRange(rate,MIN_ENGINE_HZ,MAX_ENGINE_HZ)){
+    e.target.value=engineHz(project);return note('Engine rate must be 12–480 Hz.');
+  }
+  if(rate===engineHz(project))return;
+  if(playing)runClock(); // accept actual old-rate audio before rebuilding
+  silence(true);stopAuditions();
+  update(()=>{project.timingHz=rate;});
+  rebaseWallClock();
+  if(playing){enableAudio();runClock();}
+});
 function adjustSpeed(delta) {
   const speed = Math.max(1, Math.min(MAX_FRAMES_PER_ROW, project.framesPerRow + delta));
   if (speed === project.framesPerRow) return;

@@ -52,9 +52,9 @@ export class PwmRenderer {
   }
 }
 
-// One 60 Hz tracker frame can contain a fractional number of samples. Using
+// One engine frame can contain a fractional number of samples. Using
 // cumulative integer boundaries prevents long-running drift at any sample rate.
-const sampleBoundary = (index, rate) => Math.floor(index * rate / HZ);
+export const sampleBoundary = (index, rate, timingHz=HZ) => Math.floor(index * rate / timingHz);
 
 // One pool per AudioContext, shared by sequence and preview voices. Never
 // lease a buffer until its previous one-shot source has actually ended.
@@ -103,11 +103,12 @@ export function audioBufferPool(context) {
 }
 
 export class BufferedStream {
-  constructor(context, destination, voices, {lookahead = .25, chunkFrames = 6, lead = .02} = {}) {
+  constructor(context, destination, voices, {lookahead = .25, timingHz = HZ, chunkFrames = Math.max(1,Math.round(timingHz*.1)), lead = .02} = {}) {
     this.context = context;
     this.destination = destination;
     this.voices = voices;
     this.lookahead = lookahead;
+    this.timingHz=timingHz;
     this.chunkFrames = chunkFrames;
     this.lead = lead;
     this.renderer = new PwmRenderer(context.sampleRate, voices);
@@ -162,24 +163,24 @@ export class BufferedStream {
   recycleFrame(frame) {
     if(!frame)return;
     frame.entry=null;
-    // Three seconds of 60 Hz lookahead plus one chunk. Larger uncommon
+    // Three seconds of engine-rate lookahead plus one chunk. Larger uncommon
     // queues don't keep unbounded retired metadata after playback.
-    if(this.freeFrames.length<192)this.freeFrames.push(frame);
+    if(this.freeFrames.length<Math.ceil(this.timingHz*3.2))this.freeFrames.push(frame);
   }
 
   schedule(entries) {
     const rate = this.context.sampleRate;
-    const first = sampleBoundary(this.frameCount, rate);
-    const length = sampleBoundary(this.frameCount + entries.length, rate) - first;
+    const first = sampleBoundary(this.frameCount, rate,this.timingHz);
+    const length = sampleBoundary(this.frameCount + entries.length, rate,this.timingHz) - first;
     const lease=this.pool.acquire(this.voices,length),buffer=lease.buffer;
     const channels=this.pool.scratchFor(this.voices,length);
     const start = this.nextTime;
     let source=null,node=null;
     try {
       for (const entry of entries) {
-        const offset = sampleBoundary(this.frameCount, rate) - first;
+        const offset = sampleBoundary(this.frameCount, rate,this.timingHz) - first;
         this.frameCount++;
-        const endOffset = sampleBoundary(this.frameCount, rate) - first;
+        const endOffset = sampleBoundary(this.frameCount, rate,this.timingHz) - first;
         this.renderer.render(channels, offset, endOffset - offset, entry.samples);
         const record=this.freeFrames.pop()??{phases:new Float64Array(this.voices)};
         record.entry=entry;record.start=start+offset/rate;record.end=start+endOffset/rate;

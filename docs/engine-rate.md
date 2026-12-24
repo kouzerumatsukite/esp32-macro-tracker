@@ -1,0 +1,30 @@
+# Engine clock and macro rate
+The saved project field `timingHz` accepts integer 12–480 Hz (default 60).
+Each sequence frame means one engine tick. At tempo 150, Speed is exactly
+frames per row; at other tempos the existing fractional row accumulator gives
+`row_frames = max(1, speed * 150 / tempo)` on average. Thus the rate of rows
+per second is engine Hz divided by the actual average row length. Changing
+engine Hz changes the wall-clock duration, not the stored notes or frame counts.
+
+Each macro has an optional `rate` (1, 0.5, 0.25, or 0.125); old files without
+it load as 1. Divide the engine tick by 1, 2, 4 or 8 respectively. At 480 Hz
+this gives 480/240/120/60 macro steps/s. At 60 Hz it gives 60/30/15/7.5.
+No macro requests an extra interrupt. On trigger, emit step zero immediately
+then hold for its divisor. Base pitch/inline volume updates are immediate
+and do not reset divider state. The release macro has its own divider and
+runs once. Song-order and seek pre-roll carry the divider phase.
+
+The Macro editor remains one row per stored macro step, independent of the
+divider; sequence Rainfall and keyboard audition reflect the real tick clock.
+Buffered PCM schedules cumulative sample boundaries
+`floor(tick * sample_rate / timingHz)`, with ~100 ms chunks and bounded
+lookahead. Above 60 Hz the interface uses buffered PCM even if the user's
+previous oscillator-mode preference was selected: the JS oscillator update
+timer cannot guarantee every >60 Hz event. Oscillator mode remains available
+at the lower rates; existing songs and examples are unchanged.
+
+C exports contain `TRACKER_HZ`, `TRACKER_TEMPO`, `TRACKER_FRAMES_PER_ROW`,
+a per-macro `rate_divisor`, and a clock helper. Firmware can use a single
+engine interrupt at TRACKER_HZ and decrement/advance the divider independently
+of the row clock. See tests/engine-rate.mjs for legacy import, exact held
+steps, release, retrigger, seek parity, and sample-boundary tests.

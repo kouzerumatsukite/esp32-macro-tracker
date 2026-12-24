@@ -1,11 +1,29 @@
-export const HZ = 60;
+export const HZ = 60; // legacy/default rate
+export const MIN_ENGINE_HZ = 12;
+export const MAX_ENGINE_HZ = 480;
+export const MACRO_RATES = [1, .5, .25, .125];
+export const engineHz = project => project?.timingHz ?? HZ;
+export const macroRate = macro => macro?.rate ?? 1;
+export const macroDivisor = macro => 1/macroRate(macro);
+// A step is emitted immediately, then held for divisor engine ticks.
+// Arithmetic advancement also makes long seek pre-roll exact and inexpensive.
+export function advanceMacroPhase(voice, macro, ticks=1, release=false) {
+  const divisor=macroDivisor(macro);
+  const total=Math.min(voice.hold??0,divisor-1)+ticks;
+  const steps=Math.floor(total/divisor);
+  voice.hold=total%divisor;
+  if(release){voice.step+=steps;return;}
+  const remaining=macro.loopend-voice.step;
+  voice.step=steps<remaining?voice.step+steps:macro.loopstart+((steps-remaining)%(macro.loopend-macro.loopstart));
+}
+
 export const DEFAULT_FRAMES_PER_ROW = 6;
 export const MAX_FRAMES_PER_ROW = 60;
 export const DEFAULT_TEMPO = 150;
 export const MIN_TEMPO = 32;
 export const MAX_TEMPO = 255;
 // Tempo 150 gives the original integer speed. Other tempos distribute
-// fractional row lengths over whole 60 Hz frames without cumulative drift.
+// fractional row lengths over whole engine frames without cumulative drift.
 export function nextRowFrames(clock, speed, tempo = DEFAULT_TEMPO) {
   if (clock.tempo !== tempo) { clock.tempo = tempo; clock.tempoDebt = 0; }
   const ideal = speed * DEFAULT_TEMPO;
@@ -80,7 +98,7 @@ export function parsePitch(text) {
 
 export function blankMacro(name, loopend = 16) {
   return {
-    name, loopstart: 0, loopend, releaseMacro: null,
+    name, loopstart: 0, loopend, releaseMacro: null, rate:1,
     pitches: Array(STEPS).fill(0),
     duties: Array(STEPS).fill(0),
     volumes: Array(STEPS).fill(255),
@@ -193,7 +211,7 @@ export function advance(clock, pattern, macros, framesPerRow = DEFAULT_FRAMES_PE
     if (trigger?.volume != null) clock.volumes[index] = trigger.volume;
     const retrigger = trigger != null && trigger.macro != null;
     if (retrigger) {
-      voice = {base: trigger.base, macro: trigger.macro, step: 0};
+      voice = {base: trigger.base, macro: trigger.macro, step: 0, hold:0};
       clock.voices[index] = voice;
     } else if (trigger?.base != null && voice) {
       voice.base = trigger.base; // Pitch-only event: preserve macro and its current step.
@@ -204,7 +222,7 @@ export function advance(clock, pattern, macros, framesPerRow = DEFAULT_FRAMES_PE
     const step = voice.step < macro.loopend ? voice.step : macro.loopstart;
     const pitch = effectivePitch(voice.base, macro.pitches[step], macro.relative[step]);
     const duty = macro.duties[step];
-    voice.step = step + 1 < macro.loopend ? step + 1 : macro.loopstart;
+    voice.step=step;advanceMacroPhase(voice,macro);
     const macroVolume = macro.volumes?.[step] ?? 255;
     const inlineVolume = clock.volumes[index];
     return {pitch, duty, volume: effectiveVolume(macroVolume,inlineVolume), macroVolume, inlineVolume, step, base: voice.base, macro: voice.macro, trigger: retrigger};
@@ -232,9 +250,7 @@ export function clockAtSongRow(project, speed, orderIndex, row) {
       const skip = first.rowFrames - 1;
       for (const voice of clock.voices) if (voice) {
         const macro = project.macros[voice.macro];
-        const remaining = macro.loopend - voice.step;
-        voice.step = skip < remaining ? voice.step + skip :
-          macro.loopstart + ((skip - remaining) % (macro.loopend - macro.loopstart));
+        advanceMacroPhase(voice,macro,skip);
       }
       clock.tick += skip;
       clock.frameInRow += skip;
@@ -318,7 +334,7 @@ export function auditionSlot(state, key, first = 0, last = state.length) {
 }
 export function auditionPress(state, key, voice, base, macro, macros) {
   if (!macros[macro] || !Number.isInteger(voice) || voice < 0 || voice >= state.length) return false;
-  state[voice] = {key, base, macro, release: macros[macro].releaseMacro ?? null, step: 0, phase:'held'};
+  state[voice] = {key, base, macro, release: macros[macro].releaseMacro ?? null, step: 0, hold:0, phase:'held'};
   return true;
 }
 export function auditionRelease(state, key, macros) {
@@ -326,7 +342,7 @@ export function auditionRelease(state, key, macros) {
   state.forEach((v,i) => {
     if (!v || v.key !== key || v.phase !== 'held') return;
     if (v.release === null || !macros[v.release]) state[i] = null;
-    else state[i] = {...v, macro:v.release, step:0, phase:'release'};
+    else state[i] = {...v, macro:v.release, step:0, hold:0, phase:'release'};
     changed.push(i);
   });
   return changed;
@@ -341,7 +357,7 @@ export function auditionSample(state, voice, macros) {
   }
   const step = v.step < m.loopend ? v.step : m.loopstart;
   const sample = {pitch:effectivePitch(v.base, m.pitches[step], m.relative[step]), duty:m.duties[step], volume:m.volumes?.[step] ?? 255, step, macro:v.macro, phase:v.phase};
-  v.step = v.phase === 'release' ? step + 1 : step + 1 < m.loopend ? step + 1 : m.loopstart;
+  v.step=step;advanceMacroPhase(v,m,1,v.phase==='release');
   return sample;
 }
 export function auditionStop(state) { state.fill(null); }
@@ -352,9 +368,11 @@ export function projectFromJSON(raw) {
   const bank = list => Array.isArray(list) && list.length >= 1 && list.length <= MAX_BANK;
   const vector = (list, check) => Array.isArray(list) && list.length === STEPS && list.every(check);
   const bounds = (entry, length) => int(entry.loopend, 1, length) && int(entry.loopstart, 0, entry.loopend - 1);
-  if (!raw || raw.schema !== 1 || raw.timingHz !== HZ || !name(raw.name) || !bank(raw.macros) || !bank(raw.patterns)) {
-    throw new Error('Choose a valid 60 Hz Macro Tracker project.');
+  if (!raw || raw.schema !== 1 || !name(raw.name) || !bank(raw.macros) || !bank(raw.patterns)) {
+    throw new Error('Choose a valid Macro Tracker project.');
   }
+  const timingHz=raw.timingHz===undefined?HZ:raw.timingHz;
+  if(!int(timingHz,MIN_ENGINE_HZ,MAX_ENGINE_HZ)) throw new Error('Engine rate must be an integer from 12–480 Hz.');
   const framesPerRow = raw.framesPerRow === undefined ? DEFAULT_FRAMES_PER_ROW : raw.framesPerRow;
   if (!int(framesPerRow, 1, MAX_FRAMES_PER_ROW)) throw new Error('Speed must be 1–60 frames per sequence row.');
   const tempo = raw.tempo ?? DEFAULT_TEMPO;
@@ -369,7 +387,7 @@ export function projectFromJSON(raw) {
   if (!Array.isArray(macroKeys) || macroKeys.length !== 10 || !macroKeys.every(key => key === null || int(key,0,MAX_BANK-1))) throw new Error('Macro shortcuts need ten valid macro slots.');
   if (typeof autoMacro !== 'boolean') throw new Error('Auto Macro must be on or off.');
   for (const [index, macro] of raw.macros.entries()) {
-    if (!macro || !name(macro.name) || !bounds(macro, STEPS)
+    if (!macro || !name(macro.name) || !bounds(macro, STEPS) || (macro.rate!==undefined&&!MACRO_RATES.includes(macro.rate))
       || !vector(macro.pitches, (n) => int(n, -128, 255)) || !vector(macro.duties, n => int(n, 0, 255))
       || (macro.volumes !== undefined && !vector(macro.volumes, n => int(n, 0, 255)))
       || !vector(macro.relative, value => typeof value === 'boolean')
@@ -399,9 +417,9 @@ export function projectFromJSON(raw) {
     || !songOrder.every(i => int(i, 0, raw.patterns.length - 1))) throw new Error('Song order needs 1–256 valid pattern entries.');
   if (typeof songLoop !== 'boolean' || !['song','pattern'].includes(playMode)) throw new Error('Invalid song playback settings.');
   const result = {
-    schema: 1, timingHz: HZ, framesPerRow, tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), songOrder: [...songOrder], songLoop, playMode, macroKeys: [...macroKeys], name: raw.name,
-    macros: raw.macros.map(({name, loopstart, loopend, pitches, duties, volumes, relative, releaseMacro}) => (
-      {name, loopstart, loopend, pitches:pitches.map(n=>n<0?wrap(n):n), duties, volumes: volumes ?? Array(STEPS).fill(255), relative, releaseMacro: releaseMacro ?? null}
+    schema: 1, timingHz, framesPerRow, tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), songOrder: [...songOrder], songLoop, playMode, macroKeys: [...macroKeys], name: raw.name,
+    macros: raw.macros.map(({name, loopstart, loopend, pitches, duties, volumes, relative, releaseMacro, rate}) => (
+      {name, loopstart, loopend, pitches:pitches.map(n=>n<0?wrap(n):n), duties, volumes: volumes ?? Array(STEPS).fill(255), relative, releaseMacro: releaseMacro ?? null, rate:rate??1}
     )),
     patterns: raw.patterns.map(({name, loop, loopstart, loopend, rows}) => (
       {name, loop, loopstart, loopend, rows: rows.map(row => row.map(cell => cell && {base: cell.base, macro: cell.macro, ...(cell.volume != null ? {volume:cell.volume} : {})}))}
@@ -421,7 +439,7 @@ export function cHeader(project) {
     '    ' + array(macro.duties, '      ') + ',',
     '    ' + array(macro.volumes ?? Array(STEPS).fill(255), '      ') + ',',
     '    ' + array(macro.relative.map(Number), '      ') + ',',
-    '    ' + macro.loopstart + ', ' + macro.loopend + ', ' + (macro.releaseMacro ?? 65535), '  }'
+    '    ' + macro.loopstart + ', ' + macro.loopend + ', ' + (macro.releaseMacro ?? 65535) + ', ' + macroDivisor(macro), '  }'
   ].join('\n')).join(',\n');
   const patternData = project.patterns.map((pattern, index) => {
     const bytes = pattern.rows.flatMap(row => row.flatMap(cell => cell ? [cell.base ?? 0, cell.macro ?? 0] : [0, 0]));
@@ -441,7 +459,7 @@ export function cHeader(project) {
 #define ESP32_MACRO_TRACKER_DATA_H
 #include <stdint.h>
 
-#define TRACKER_HZ 60
+#define TRACKER_HZ ${engineHz(project)}
 #define TRACKER_PITCH_MIN (-128)
 #define TRACKER_PITCH_MAX 382
 #define TRACKER_TEMPO ${project.tempo ?? DEFAULT_TEMPO}
@@ -455,7 +473,11 @@ export function cHeader(project) {
 #define TRACKER_SONG_LOOP ${Number(project.songLoop ?? true)}
 #define TRACKER_SONG_MODE ${Number((project.playMode ?? 'song') === 'song')}
 
-/* All loopend values are exclusive. One macro step runs per 60 Hz tick.
+/* All loopend values are exclusive. Engine ticks run at TRACKER_HZ.
+ * Each macro step is held for rate_divisor ticks (1, 2, 4 or 8).
+ * Trigger/release starts step 0 and resets the divider phase immediately.
+ * On each tick emit current step; advance only after rate_divisor ticks.
+ * Base/volume-only events change output immediately without resetting phase.
  * A sequence row lasts TRACKER_FRAMES_PER_ROW ticks at tempo 150.
  * For other tempos, distribute speed*150/tempo over integer frames.
  * Inline volume defaults to 15, 255 means unchanged. Effective amplitude
@@ -486,7 +508,21 @@ typedef struct {
   uint16_t loopstart;
   uint16_t loopend;
   uint16_t release_macro; /* TRACKER_NO_RELEASE or macro index */
+  uint8_t rate_divisor; /* engine ticks per macro step: 1, 2, 4, 8 */
 } TrackerMacro;
+
+/* Counter state starts at {0, 0}. Emit index before advancing.
+ * For a one-shot release, stop when step == loopend. */
+typedef struct { uint16_t step; uint8_t hold; } TrackerMacroClock;
+static inline void tracker_macro_tick(TrackerMacroClock *clock, const TrackerMacro *macro, uint8_t release) {
+  if (release && clock->step >= macro->loopend) return;
+  if (clock->step >= macro->loopend) clock->step = macro->loopstart;
+  if (++clock->hold >= macro->rate_divisor) {
+    clock->hold = 0;
+    ++clock->step;
+    if (!release && clock->step >= macro->loopend) clock->step = macro->loopstart;
+  }
+}
 
 /* Portable signed decode without relying on an out-of-range int8_t cast. */
 static inline int16_t tracker_effective_pitch(uint8_t base, uint8_t pitch, uint8_t relative) {
