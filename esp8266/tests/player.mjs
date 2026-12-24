@@ -7,11 +7,22 @@ import {tmpdir} from 'node:os';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {songsToC, builtInSongs, SAMPLE_RATE} from '../tools/songs-to-c.mjs';
-import {newClock, advanceSong, engineHz, voiceCount} from '../../dist/engine.mjs';
+import {newClock, advanceSong, engineHz, voiceCount, blankMacro, blankPattern, starterProject, resizeProjectVoices} from '../../dist/engine.mjs';
 import {PwmRenderer, sampleBoundary} from '../../dist/audio-buffer.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), dir = mkdtempSync(join(tmpdir(), 'player-'));
-const {out, packed} = songsToC(await builtInSongs());
+// An isolated register fixture verifies byte indexing across words, 0 (PWM),
+// independent noise rates, full duty noise, held steps, and the gate.
+const fixture=resizeProjectVoices(starterProject(false),1), m=blankMacro('Noise gate fixture',5);
+m.noiseFreq=Array(256).fill(0);
+[255,128,1,0,254].forEach((v,i)=>m.noiseFreq[i]=v);
+[255,128,0,128,192].forEach((v,i)=>m.duties[i]=v);
+m.rate=1/8;
+fixture.name='Noise register fixture';fixture.macros=[m];fixture.patterns=[blankPattern('Register fixture',16,1)];
+fixture.patterns[0].rows[0][0]={base:144,macro:0};
+fixture.songOrder=[0];fixture.songLoop=false;
+const builtins=await builtInSongs();
+const {out, packed} = songsToC([...builtins,fixture]);
 writeFileSync(dir + '/songs.c', out);
 execFileSync(process.env.CC ?? 'gcc', ['-O2', '-I' + here + '/../src', here + '/host.c', here + '/../src/player.c', dir + '/songs.c', '-o', dir + '/host']);
 const SECONDS = 12;
@@ -24,10 +35,10 @@ packed.forEach(({song, level}, index) => {
   for (;; ticks++) {
     const frame = advanceSong(clock, once);
     if (frame.row === null) break;
-    for (let v = 0; v < count; v++, at += 3) {
+    for (let v = 0; v < count; v++, at += 4) {
       const s = frame.voices[v];
-      if ((s ? s.pitch : -999) !== got[at] || (s ? s.duty : 0) !== got[at + 1] || (s ? s.volume : 0) !== got[at + 2])
-        assert.fail(song.name + ' tick ' + frame.tick + ' voice ' + (v + 1) + ': tracker ' + JSON.stringify(s && [s.pitch, s.duty, s.volume]) + ', C ' + got.slice(at, at + 3));
+      if ((s ? s.pitch : -999) !== got[at] || (s ? s.duty : 0) !== got[at + 1] || (s ? s.volume : 0) !== got[at + 2] || (s?.noiseFreq ?? 0) !== got[at + 3])
+        assert.fail(song.name + ' tick ' + frame.tick + ' voice ' + (v + 1) + ': tracker ' + JSON.stringify(s && [s.pitch, s.duty, s.volume]) + ', C ' + got.slice(at, at + 4));
     }
   }
   assert.equal(at, got.length, song.name + ': same length');
@@ -51,7 +62,7 @@ packed.forEach(({song, level}, index) => {
   if (process.env.VERBOSE) console.log(db.toFixed(1).padStart(7) + ' dB  ' + song.name);
   assert.ok(!power || db < -20, song.name + ': audio differs from the web renderer, ' + db.toFixed(1) + ' dB');
 });
-console.log(packed.length + ' songs, ' + ticks + ' engine ticks identical; audio difference at most ' + worst.toFixed(1) + ' dB');
+console.log(builtins.length + ' songs + noise register fixture, ' + ticks + ' engine ticks identical; audio difference at most ' + worst.toFixed(1) + ' dB');
 
 execFileSync(process.env.CC ?? 'gcc', ['-O1', '-I' + here + '/../src', here + '/oled.c', here + '/../src/font.c', '-o', dir + '/oled']);
 process.stdout.write('OLED: ' + execFileSync(dir + '/oled'));

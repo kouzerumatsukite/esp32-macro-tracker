@@ -18,7 +18,7 @@
 
 // Song data, written by tools/songs-to-c.mjs. All fields are 32 bits: flash allows nothing smaller.
 typedef struct { uint32_t inc, recip_shift; } PitchStep;           // recip (Q15 of 1/inc) | shift << 16
-typedef struct { const uint32_t *data; uint32_t span, divisor; } PackedMacro;   // span: loopstart | loopend << 16
+typedef struct { const uint32_t *data; uint32_t span, divisor; const uint32_t *noise; } PackedMacro;   // span: loopstart | loopend << 16
 typedef struct { const uint32_t *data; uint32_t rows; } PackedPattern;
 typedef struct {
   const char *name;
@@ -29,6 +29,7 @@ typedef struct {
   uint32_t unit;              // amplitude of volume 1, levelled so all songs are equally loud
 } Song;
 extern const PitchStep pitch_steps[];
+extern const uint32_t noise_steps[];
 extern const Song songs[];
 extern const uint32_t song_count;
 extern const uint32_t title_font[][2];
@@ -36,17 +37,21 @@ extern const uint32_t title_font[][2];
 typedef struct {
   // tracker state
   const uint32_t *macro;      // current macro data, 0 = never triggered
+  const uint32_t *noise_data; // optional packed four noise bytes per flash word
   uint16_t loopstart, loopend, step;
   uint8_t hold, divisor, base, inline_volume;
   // what the engine emits this tick
   int16_t pitch;
-  uint8_t duty, volume;
+  uint8_t duty, volume, noise_freq;
   uint8_t struck;             // a macro was triggered since the last tick
   // oscillator
   int16_t osc_pitch;
   uint8_t osc_shift;
   uint16_t osc_recip;
   uint32_t phase, inc;
+  uint32_t noise_phase, noise_inc;
+  uint16_t lfsr;
+  uint8_t osc_noise;
 } Voice;
 
 typedef struct {

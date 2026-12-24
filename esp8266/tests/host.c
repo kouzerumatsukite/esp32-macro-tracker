@@ -13,8 +13,8 @@ int main(int argc, char **argv) {
     if (p.ended) break;
     for (uint32_t i = 0; i < p.voices; ++i) {
       const Voice *v = &p.v[i];
-      const int16_t out[3] = {v->macro ? v->pitch : -999, v->macro ? v->duty : 0, v->macro ? v->volume : 0};
-      fwrite(out, 2, 3, f);
+      const int16_t out[4] = {v->macro ? v->pitch : -999, v->macro ? v->duty : 0, v->macro ? v->volume : 0, v->macro ? v->noise_freq : 0};
+      fwrite(out, 2, 4, f);
     }
   }
   fclose(f);

@@ -1,6 +1,6 @@
 import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, muteVoice, soloVoice, scopeGestures} from './voice-visuals.mjs';
 import {
-  HZ, normalizeEngineHz, formatTickTime, MACRO_RATES, engineHz, macroRate, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
+  HZ, normalizeEngineHz, formatTickTime, noiseFrequency, MACRO_RATES, engineHz, macroRate, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
   blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
   auditionPattern, projectFromJSON, cHeader, noteCell, releasePreset, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
 } from './engine.mjs';
@@ -210,7 +210,7 @@ const chartCursor = frame => tab === 'sequence' ? frame?.row : frame?.voices[sel
 const playbackSpeed = () => tab === 'sequence' ? project.framesPerRow : 1;
 const playbackTempo = () => tab === 'sequence' ? project.tempo : DEFAULT_TEMPO;
 const seqFields = ['base','macro','volume'];
-const macroFields = ['pitch','duty','volume'];
+const macroFields = ['pitch','duty','volume','noise'];
 const hexVolume = v => v == null ? '' : v.toString(16).toUpperCase();
 function editSequenceCell(existing, field, value) {
   const next = existing ? {...existing} : {base:null,macro:null};
@@ -231,7 +231,16 @@ function parseInlineVolume(text) {
 }
 const songMode = () => tab === 'sequence' && project.playMode === 'song';
 const transportSongMode = () => project.playMode === 'song';
-const previewUsesBuffer = () => audioMode === 'buffer' || engineHz(project)>60;
+let noiseModeActive=project.macros.some(m=>m.noiseFreq?.some(Boolean));
+const previewUsesBuffer = () => audioMode === 'buffer' || engineHz(project)>60 || noiseModeActive;
+function refreshNoiseMode(){
+  const before=previewUsesBuffer();
+  noiseModeActive=project.macros.some(m=>m.noiseFreq?.some(Boolean));
+  if(before!==previewUsesBuffer()){
+    silence(true);stopAuditions();disposeOscillators();rebaseWallClock();
+    if(playing)enableAudio();
+  }
+}
 const sequenceUsesBuffer = () => previewUsesBuffer() || backgroundAudio;
 // Transport is independent of which editor is visible. Macro keys audition
 // separately while the sequence continues on its own clock.
@@ -295,6 +304,7 @@ function update(change, full = true) {
   if (past.length > 60) past.shift();
   future = [];
   change();
+  refreshNoiseMode();updateAudioModeButton();
   timelineCache = null;
   clampSelection();
   writeDraft();
@@ -997,9 +1007,10 @@ function inputCell(row, field, value, voice = 0) {
   const seq = tab === 'sequence';
   const label = (seq ? 'Voice ' + (voice + 1) + ', ' : '') + field + ', step ' + row;
   const pitch = field === 'base' || field === 'pitch';
+  const help = field === "noise" ? 'title="0 = PWM, 1–255 = independent LFSR frequency"' : "";
   const placeholder = field === 'base' ? '···' : seq && field === 'volume' ? '·' : '··';
   return `<input class="cell-input" data-row="${row}" data-field="${field}" data-voice="${voice}" ${seq ? 'readonly inputmode="none"' : ''} ${seq || pitch ? '' : 'inputmode="numeric"'}
-    aria-label="${label}" autocomplete="off" spellcheck="false" maxlength="8" placeholder="${placeholder}" value="${value}">`;
+    aria-label="${label}" ${help} autocomplete="off" spellcheck="false" maxlength="8" placeholder="${placeholder}" value="${value}">`;
 }
 
 function makeGridRow() {
@@ -1015,7 +1026,8 @@ function makeGridRow() {
     body += '<td><button class="mode" data-row="0" data-field="mode">ABS</button></td>'
       + '<td>'+inputCell(0,'pitch',0)+'</td>'
       + '<td><div class="macro-duty">'+inputCell(0,'duty',0)+'<span class="duty-meter"><i></i></span></div></td>'
-      + '<td>'+inputCell(0,'volume',0)+'</td>';
+      + '<td>'+inputCell(0,'volume',0)+'</td>'
+      + '<td>'+inputCell(0,'noise',0)+'</td>';
   }
   node.innerHTML=body;
   if(seq)for(const cell of node.querySelectorAll('.cell-input')){
@@ -1101,6 +1113,8 @@ function bindGridRow(node,key,force=false) {
     assign(inputs[0],relative?signed(entry.pitches[row]):entry.pitches[row]);
     assign(inputs[1],entry.duties[row]);
     assign(inputs[2],entry.volumes[row]);
+    assign(inputs[3],entry.noiseFreq?.[row]??0);
+    setAttr(inputs[3], "title", entry.noiseFreq?.[row] ? noiseFrequency(entry.noiseFreq[row]).toFixed(1)+" Hz LFSR clock" : "0 = PWM only; 1–255 = 16 Hz–16 kHz");
     setStyle(duty,'--duty',entry.duties[row]/2.55+'%');
   }
 }
@@ -1179,12 +1193,12 @@ function renderGrid(force=true) {
     ? '<tr><th rowspan="2" scope="col">Step</th>' + VOICES.map((_, voice) =>
         '<th colspan="3" scope="colgroup" class="voice-head" style="' + voiceStyle(voice) + '"><button class="voice-toggle" data-header-voice="' + voice + '" aria-pressed="false">Voice ' + (voice + 1) + '</button></th>').join('')
       + '</tr><tr>' + VOICES.map(() => '<th scope="col" class="sub-head" title="Base pitch">Note</th><th scope="col" class="sub-head" title="Macro / sound effect">SFX</th><th scope="col" class="sub-head voice-end" title="Inline volume 0–F">V</th>').join('') + '</tr>'
-    : '<tr><th scope="col" class="voice-head">Step</th><th scope="col">Mode</th><th scope="col">Pitch byte</th><th scope="col">Duty</th><th scope="col">Volume</th></tr>'
-      + '<tr><th scope="col" class="sub-head">Index</th><th scope="col" class="sub-head">ABS / REL</th><th scope="col" class="sub-head">¼ semitone</th><th scope="col" class="sub-head">0–255</th><th scope="col" class="sub-head">0–255</th></tr>';
-  const columns = '<col style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(VOICES.length).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col><col><col><col>');
+    : '<tr><th scope="col" class="voice-head">Step</th><th scope="col">Mode</th><th scope="col">Pitch byte</th><th scope="col">Duty</th><th scope="col">Volume</th><th scope="col" title="LFSR clock; zero disables the noise gate">Noise</th></tr>'
+      + '<tr><th scope="col" class="sub-head">Index</th><th scope="col" class="sub-head">ABS / REL</th><th scope="col" class="sub-head">¼ semitone</th><th scope="col" class="sub-head">0–255</th><th scope="col" class="sub-head">0–255</th><th scope="col" class="sub-head">0–255</th></tr>';
+  const columns = '<col style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(VOICES.length).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col><col><col><col><col>');
   const spacer = seq ? '<tbody class="follow-spacer" aria-hidden="true"><tr><td colspan="'+(1+3*VOICES.length)+'"></td></tr></tbody>' : '';
 
-    const virtual=(id)=>'<tbody class="virtual-spacer" id="'+id+'" aria-hidden="true" hidden><tr><td colspan="'+(seq?1+3*VOICES.length:5)+'"></td></tr></tbody>';
+    const virtual=(id)=>'<tbody class="virtual-spacer" id="'+id+'" aria-hidden="true" hidden><tr><td colspan="'+(seq?1+3*VOICES.length:6)+'"></td></tr></tbody>';
     // Macro and sequence rows use different structures; only switch the header and
     // pool when switching tabs, not when changing the pattern within a tab.
     table.innerHTML='<colgroup>'+columns+'</colgroup><thead>'+head+'</thead>'+spacer+virtual('grid-before')
@@ -1311,10 +1325,10 @@ function specifyCell(row, field, voice, text) {
   }
   const relative = currentMacro().relative[row];
   const value = integer(text.replace(/^\+/, ''));
-  if (field !== 'pitch' && !inRange(value, 0, 255)) throw new Error('Duty and volume must be integers from 0 to 255.');
+  if (field !== 'pitch' && !inRange(value, 0, 255)) throw new Error('Duty, volume and noise must be integers from 0 to 255.');
   const stored = field === 'pitch' ? macroPitchByte(value,relative) : value;
   if (stored === null) throw new Error('Enter a pitch byte from 0 to 255 or a signed REL offset from −128 to +127.');
-  return {existing: field === 'volume' ? currentMacro().volumes[row] : field === 'duty' ? currentMacro().duties[row] : currentMacro().pitches[row], next: stored};
+  return {existing: field === 'noise' ? (currentMacro().noiseFreq?.[row]??0) : field === 'volume' ? currentMacro().volumes[row] : field === 'duty' ? currentMacro().duties[row] : currentMacro().pitches[row], next: stored};
 }
 
 function syncRow(row, voice) {
@@ -1333,6 +1347,8 @@ function syncRow(row, voice) {
     node.querySelector('[data-field=pitch]').value = macro.relative[row] ? signed(macro.pitches[row]) : macro.pitches[row];
     node.querySelector('[data-field=duty]').value = macro.duties[row];
     node.querySelector('[data-field=volume]').value = macro.volumes[row];
+    const noise=node.querySelector('[data-field=noise]');
+    noise.value=macro.noiseFreq?.[row]??0;noise.title=Number(noise.value)?noiseFrequency(Number(noise.value)).toFixed(1)+' Hz LFSR clock':'0 = PWM only; 1–255 = 16 Hz–16 kHz';
     node.querySelector('.duty-meter i').style.setProperty('--duty', macro.duties[row] / 2.55 + '%');
   }
 }
@@ -1352,6 +1368,7 @@ function commitCell(input) {
         if (tab === 'sequence') currentPattern().rows[row][voice] = next;
         else if (field === 'pitch') currentMacro().pitches[row] = next;
         else if(field === 'duty') currentMacro().duties[row] = next;
+        else if(field === 'noise') (currentMacro().noiseFreq??=Array(STEPS).fill(0))[row]=next;
         else currentMacro().volumes[row] = next;
       }, false);
     }
@@ -1378,7 +1395,7 @@ function pasteGrid(input, text) {
   try {
     for (let y = 0; y < lines.length; y++) {
       const row = start + y;
-      if (row >= rowCount() || offset + lines[y].length > (seq ? VOICES.length*3 : 3)) throw new Error('The pasted cells do not fit in this sheet.');
+      if (row >= rowCount() || offset + lines[y].length > (seq ? VOICES.length*3 : 4)) throw new Error('The pasted cells do not fit in this sheet.');
       for (let x = 0; x < lines[y].length; x++) {
         const column = offset + x;
         const value = lines[y][x].trim();
@@ -1396,7 +1413,8 @@ function pasteGrid(input, text) {
         } else {
           const field = macroFields[column];
           const {next} = specifyCell(row, field, 0, value);
-          staged[field === 'pitch' ? 'pitches' : field === 'duty' ? 'duties' : 'volumes'][row] = next;
+          if(field==='noise') (staged.noiseFreq??=Array(STEPS).fill(0))[row]=next;
+          else staged[field === 'pitch' ? 'pitches' : field === 'duty' ? 'duties' : 'volumes'][row] = next;
         }
       }
     }
@@ -1462,6 +1480,7 @@ function updateRainWidth(){
   $('rain-scroll').classList.toggle('wide-rain',wide);
 }
 function render() {
+  refreshNoiseMode();
   syncVoiceLayout();
   $('project-name').textContent = project.name;
   $('project-name').title = project.name;
@@ -2339,12 +2358,12 @@ function updateScopeRegisters() {
     value('pitch', sample?.pitch == null ? '---' : pitchLabel(sample.pitch));
     value('macro', sample?.macro == null ? '---' : macroId(sample.macro));
     value('step', sample?.step == null ? 'S–' : 'S' + sample.step);
-    value('duty', sample?.duty == null ? 'D–' : 'D' + sample.duty);
+    value('duty', sample?.duty == null ? 'D–' : (sample.noiseFreq ? 'N'+sample.noiseFreq+' ' : '')+'D' + sample.duty);
     value('volume', sample?.volume == null ? 'V–' : 'V' + sample.volume);
     setAttr(card,'data-muted',muted);
     setValue(card,'title','Click to mute/unmute · Double-click to solo/unsolo · Voice ' + (voice+1) + (muted ? ' (muted)' : '') + (sample
       ? ' · pitch ' + pitchLabel(sample.pitch) + ' (effective ' + sample.pitch + ') · macro ' + macroId(sample.macro) +
-        ' · step ' + sample.step + ' · duty ' + sample.duty + '/255 · volume ' + (sample.volume ?? 255) + '/255' : ' · idle'));
+        ' · step ' + sample.step + ' · duty ' + sample.duty + '/255 · volume ' + (sample.volume ?? 255) + '/255' + (sample.noiseFreq ? ' · LFSR '+noiseFrequency(sample.noiseFreq).toFixed(1)+' Hz' : '') : ' · idle'));
   });
 }
 
@@ -2746,18 +2765,18 @@ function resetTransport(draw = true) {
 }
 
 function updateAudioModeButton() {
-  const forced=engineHz(project)>60, buffered=previewUsesBuffer();
+  const forced=engineHz(project)>60 || noiseModeActive, buffered=previewUsesBuffer();
   $('audio-mode').textContent = buffered ? 'Buffer' : 'Oscillator';
   $('audio-mode').setAttribute('aria-pressed', buffered);
   $('audio-mode').disabled=forced;
   $('audio-mode').setAttribute('aria-label', 'Buffered PCM audio');
-  $('audio-mode').title = forced ? 'Buffered PCM required above 60 Hz for sample-accurate macro timing.' : buffered
+  $('audio-mode').title = forced ? (noiseModeActive ? 'Buffered PCM required for LFSR noise gating.' : 'Buffered PCM required above 60 Hz for sample-accurate macro timing.') : buffered
     ? 'Buffered PCM · 250 ms lookahead. Click to use oscillators.'
     : 'Oscillator audio. Click to use buffered PCM.';
 }
 
 function switchAudioMode() {
-  if(engineHz(project)>60)return;
+  if(engineHz(project)>60||noiseModeActive)return;
   if (playing) runClock();
   silence(true);
   stopAuditions();
@@ -2919,7 +2938,7 @@ function showGuide() {
     <p><strong>Follow-mode.</strong> In Sequence, keep the audible row and the selection centered, with Rainfall aligned beside it. Turn Follow-mode off to browse and edit without moving the cursor automatically.</p>
     <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Choose 1–16 voices in Song order; older projects default to four. More than four independent hardware PWM pitches may require a software mixer / I²S. Voice color mode uses voice hue, duty saturation (white at extremes) and volume opacity; Duty hue mode maps duty directly to hue, with volume opacity. Macro hue colors by the active macro index consistently across voices, with volume opacity and the same shaded notes. Individual voice scopes appear above the editor; the summed mix and live registers are always visible above Rainfall. Click a voice scope or its register to mute/unmute it; double-click to solo/unsolo it, restoring prior mutes. Unified overlays the four voices on one pitch axis. Pitch view lets you choose Smooth (animated pan/zoom), Snap (one redraw per changed range), or Full range (Unified fixed −128…382, no horizontal zoom). Switching back to Separate selects Snap. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
     <p><strong>Piano entry.</strong> In Macros, press piano keys to audition the selected macro on the preview voice. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the bottom row to octave 2 or raise the top row to octave 5. Hold a key to audition the selected Macro at its configured rate, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row. The Play button starts from the cursor when stopped, and the seek bar jumps to a row even while playing.</p>
-    <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead (3 seconds while hidden). Playback continues in a background tab or the Macros editor; the browser may still suspend audio when the device sleeps. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison. Stop cancels all scheduled audio, including live audition and release.</p>
+    <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead (3 seconds while hidden). Playback continues in a background tab or the Macros editor; the browser may still suspend audio when the device sleeps. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison (noise projects require Buffer). Macro Noise 0 disables the gate; 1–255 clocks a separate 15-bit LFSR logarithmically from 16 Hz to 16 kHz whose bit is ANDed with PWM. Stop cancels all scheduled audio, including live audition and release.</p>
     <p><strong>Examples.</strong> Open an original song or a macro experiment from Examples. Each has editable patterns and macros for comparison, playback, and export.</p>
     <p><strong>Editing.</strong> Use Up, Down, or Enter to move through cells. Paste tab-separated sequence pitch, macro and volume columns or macro pitch, duty and volume columns. Save stores a version in this browser. Export JSON for a portable copy.</p>`);
 }

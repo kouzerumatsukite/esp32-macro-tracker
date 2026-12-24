@@ -1,8 +1,13 @@
-import {HZ,ENGINE_HZ_SCALE,engineHzMilli} from './engine.mjs';
+import {HZ,ENGINE_HZ_SCALE,engineHzMilli,noiseFrequency} from './engine.mjs';
 
 const gain = 0.12;
 const pitchFrequency = pitch => 32.7032 * 2 ** (pitch / 48);
 const fraction = phase => phase - Math.floor(phase);
+const Q32 = 4294967296;
+export const noiseSeed = voice => (0x7fff ^ (voice & 0x7fff)) || 1;
+// Maximal-length 15-bit register: x^15 + x^14 + 1, never seed zero.
+export const lfsrStep = state => (state >>> 1) | (((state ^ (state >>> 1)) & 1) << 14);
+
 
 // Smooth the two PWM edges over one sample to reduce high-frequency aliasing.
 function polyBlep(phase, increment) {
@@ -21,6 +26,8 @@ export class PwmRenderer {
   constructor(sampleRate, voices) {
     this.sampleRate = sampleRate;
     this.phases = new Float64Array(voices);
+    this.noisePhases = new Uint32Array(voices);
+    this.noiseStates = Uint16Array.from({length:voices},(_,v)=>noiseSeed(v));
   }
 
   render(channels, offset, length, voices) {
@@ -33,6 +40,22 @@ export class PwmRenderer {
       }
       const increment = pitchFrequency(sample.pitch) / this.sampleRate;
       let phase = this.phases[v];
+      if(sample.noiseFreq){
+        // A second phase accumulator clocks a per-voice LFSR. The digital
+        // gate is literally PWM & bit; remove its mean for signed PCM.
+        const noiseInc=Math.round(noiseFrequency(sample.noiseFreq)/this.sampleRate*Q32);
+        let np=this.noisePhases[v], state=this.noiseStates[v];
+        const duty=sample.duty/255, amplitude=gain*(sample.volume??255)/255;
+        for(let i=offset;i<offset+length;i++){
+          output[i]=amplitude*((phase<duty&&(state&1)?1:0)-duty*.5);
+          phase=fraction(phase+increment);
+          const next=np+noiseInc;
+          for(let wraps=Math.floor(next/Q32);wraps>0;wraps--)state=lfsrStep(state);
+          np=next>>>0;
+        }
+        this.phases[v]=phase;this.noisePhases[v]=np;this.noiseStates[v]=state;
+        continue;
+      }
       if (sample.duty === 0 || sample.duty === 255 || sample.volume === 0) {
         // A constant logic level makes no audible AC signal.
         output.fill(0, offset, offset + length);
@@ -188,9 +211,10 @@ export class BufferedStream {
         this.frameCount++;
         const endOffset = sampleBoundary(this.frameCount, rate,this.timingHz) - first;
         this.renderer.render(channels, offset, endOffset - offset, entry.samples);
-        const record=this.freeFrames.pop()??{phases:new Float64Array(this.voices)};
+        const record=this.freeFrames.pop()??{phases:new Float64Array(this.voices),noisePhases:new Uint32Array(this.voices),noiseStates:new Uint16Array(this.voices)};
         record.entry=entry;record.start=start+offset/rate;record.end=start+endOffset/rate;
         record.frameCount=this.frameCount;record.phases.set(this.renderer.phases);
+        record.noisePhases.set(this.renderer.noisePhases);record.noiseStates.set(this.renderer.noiseStates);
         this.queue.push(record);
       }
       for(let voice=0;voice<this.voices;voice++){
@@ -242,7 +266,11 @@ export class BufferedStream {
     for(let i=keepCount;i<this.queue.length;i++)this.recycleFrame(this.queue[i]);
     this.queue.length=keepCount;
     this.frameCount = tail?.frameCount ?? 0;
-    if(tail)this.renderer.phases.set(tail.phases);else this.renderer.phases.fill(0);
+    if(tail){
+      this.renderer.phases.set(tail.phases);
+      this.renderer.noisePhases.set(tail.noisePhases);
+      this.renderer.noiseStates.set(tail.noiseStates);
+    }else this.resetOscillatorState();
     this.nextTime = tail?.end ?? null;
     return tail?.entry ?? null;
   }
@@ -262,6 +290,11 @@ export class BufferedStream {
     this.entries.length=0;
     this.nextTime = null;
     this.frameCount = 0;
+    this.resetOscillatorState();
+  }
+  resetOscillatorState(){
     this.renderer.phases.fill(0);
+    this.renderer.noisePhases.fill(0);
+    this.renderer.noiseStates.forEach((_,v)=>{this.renderer.noiseStates[v]=noiseSeed(v);});
   }
 }

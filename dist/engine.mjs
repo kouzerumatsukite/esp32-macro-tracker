@@ -16,6 +16,8 @@ export function formatTickTime(ticks,timingHz,precision=0){
 }
 export const MACRO_RATES = [1, .5, .25, .125, .0625, .03125];
 export const engineHz = project => project?.timingHz ?? HZ;
+// Independent logarithmic noise clock, disabled at byte 0.
+export const noiseFrequency = byte => byte ? 16 * 1000 ** ((byte-1)/254) : 0;
 export const macroRate = macro => macro?.rate ?? 1;
 export const macroDivisor = macro => 1/macroRate(macro);
 // A step is emitted immediately, then held for divisor engine ticks.
@@ -250,11 +252,12 @@ export function advance(clock, pattern, macros, framesPerRow = DEFAULT_FRAMES_PE
     const step = voice.step < macro.loopend ? voice.step : macro.loopstart;
     const pitch = effectivePitch(voice.base, macro.pitches[step], macro.relative[step]);
     const duty = macro.duties[step];
+    const noiseFreq = macro.noiseFreq?.[step] ?? 0;
     const macroHold=voice.hold??0;
     voice.step=step;advanceMacroPhase(voice,macro);
     const macroVolume = macro.volumes?.[step] ?? 255;
     const inlineVolume = clock.volumes[index];
-    return {pitch, duty, volume: effectiveVolume(macroVolume,inlineVolume), macroVolume, inlineVolume, step, macroHold, base: voice.base, macro: voice.macro, trigger: retrigger};
+    return {pitch, duty, volume: effectiveVolume(macroVolume,inlineVolume), macroVolume, inlineVolume, step, macroHold, base: voice.base, macro: voice.macro, trigger: retrigger, ...(noiseFreq ? {noiseFreq} : {})};
   });
   return {tick: clock.tick++, row, patternIndex: clock.patternIndex, orderIndex: clock.orderIndex, sequenceIndex: clock.sequenceIndex, frameInRow: clock.frameInRow++, rowFrames: clock.rowFrames, voices};
 }
@@ -385,7 +388,7 @@ export function auditionSample(state, voice, macros) {
     return null;
   }
   const step = v.step < m.loopend ? v.step : m.loopstart;
-  const sample = {pitch:effectivePitch(v.base, m.pitches[step], m.relative[step]), duty:m.duties[step], volume:m.volumes?.[step] ?? 255, step, macro:v.macro, phase:v.phase};
+  const sample = {pitch:effectivePitch(v.base, m.pitches[step], m.relative[step]), duty:m.duties[step], volume:m.volumes?.[step] ?? 255, step, macro:v.macro, phase:v.phase, ...(m.noiseFreq?.[step] ? {noiseFreq:m.noiseFreq[step]} : {})};
   v.step=step;advanceMacroPhase(v,m,1,v.phase==='release');
   return sample;
 }
@@ -421,6 +424,7 @@ export function projectFromJSON(raw) {
     if (!macro || !name(macro.name) || !bounds(macro, STEPS) || (macro.rate!==undefined&&!MACRO_RATES.includes(macro.rate))
       || !vector(macro.pitches, (n) => int(n, -128, 255)) || !vector(macro.duties, n => int(n, 0, 255))
       || (macro.volumes !== undefined && !vector(macro.volumes, n => int(n, 0, 255)))
+      || (macro.noiseFreq !== undefined && !vector(macro.noiseFreq, n => int(n, 0, 255)))
       || !vector(macro.relative, value => typeof value === 'boolean')
       || !macro.pitches.every((n,step)=>n>=0||macro.relative[step])
       || (macro.releaseMacro != null && (!int(macro.releaseMacro, 0, raw.macros.length - 1) || macro.releaseMacro === index))) {
@@ -449,8 +453,8 @@ export function projectFromJSON(raw) {
   if (typeof songLoop !== 'boolean' || !['song','pattern'].includes(playMode)) throw new Error('Invalid song playback settings.');
   const result = {
     schema: 1, ...(raw.voiceCount!==undefined||count!==DEFAULT_VOICES?{voiceCount:count}:{}), timingHz, framesPerRow, tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), songOrder: [...songOrder], songLoop, playMode, macroKeys: [...macroKeys], name: raw.name,
-    macros: raw.macros.map(({name, loopstart, loopend, pitches, duties, volumes, relative, releaseMacro, rate}) => (
-      {name, loopstart, loopend, pitches:pitches.map(n=>n<0?wrap(n):n), duties, volumes: volumes ?? Array(STEPS).fill(255), relative, releaseMacro: releaseMacro ?? null, rate:rate??1}
+    macros: raw.macros.map(({name, loopstart, loopend, pitches, duties, volumes, relative, releaseMacro, rate, noiseFreq}) => (
+      {name, loopstart, loopend, pitches:pitches.map(n=>n<0?wrap(n):n), duties, volumes: volumes ?? Array(STEPS).fill(255), relative, releaseMacro: releaseMacro ?? null, rate:rate??1, ...(noiseFreq?.some(Boolean) ? {noiseFreq:[...noiseFreq]} : {})}
     )),
     patterns: raw.patterns.map(({name, loop, loopstart, loopend, rows}) => (
       {name, loop, loopstart, loopend, rows: rows.map(row => row.map(cell => cell && {base: cell.base, macro: cell.macro, ...(cell.volume != null ? {volume:cell.volume} : {})}))}
@@ -466,12 +470,14 @@ export function cHeader(project) {
     {length: Math.ceil(values.length / 16)},
     (_, i) => indent + values.slice(i * 16, i * 16 + 16).join(', ')
   ).join(',\n') + '\n' + indent.slice(2) + '}';
-  const macros = project.macros.map(macro => [
+  const hasNoise = project.macros.some(m => m.noiseFreq?.some(Boolean));
+  const noiseData = hasNoise ? project.macros.map((m,i)=>m.noiseFreq?.some(Boolean) ? "static const uint8_t tracker_noise_"+i+"[] = "+array(m.noiseFreq.slice(0,m.loopend))+";\n" : "").join("") : "";
+  const macros = project.macros.map((macro,index) => [
     '  {', '    ' + array(macro.pitches, '      ') + ',',
     '    ' + array(macro.duties, '      ') + ',',
     '    ' + array(macro.volumes ?? Array(STEPS).fill(255), '      ') + ',',
     '    ' + array(macro.relative.map(Number), '      ') + ',',
-    '    ' + macro.loopstart + ', ' + macro.loopend + ', ' + (macro.releaseMacro ?? 65535) + ', ' + macroDivisor(macro), '  }'
+    '    ' + macro.loopstart + ', ' + macro.loopend + ', ' + (macro.releaseMacro ?? 65535) + ', ' + macroDivisor(macro) + (hasNoise ? ', ' + (macro.noiseFreq?.some(Boolean) ? 'tracker_noise_'+index : '0') : ''), '  }'
   ].join('\n')).join(',\n');
   const patternData = project.patterns.map((pattern, index) => {
     const bytes = pattern.rows.flatMap(row => row.flatMap(cell => cell ? [cell.base ?? 0, cell.macro ?? 0] : [0, 0]));
@@ -537,6 +543,10 @@ export function cHeader(project) {
  * Compute the effective pitch in int16_t (-128..382), never wrap or clamp.
  * Use tracker_effective_pitch(base, pitches[step], relative[step]).
  * Duty 0 mutes the output for that step. The macro clock keeps advancing.
+ * Noise frequency 0 = PWM only; 1..255 clocks a 15-bit LFSR independently
+ * at 16 * 1000^((noise_freq-1)/254) Hz; AND its output bit with PWM.
+ * A noise-enabled step with duty 255 emits pure LFSR noise.
+ * Retain the nonzero LFSR and noise phase when the noise clock is disabled.
  */
 typedef struct {
   uint8_t pitches[256];
@@ -546,7 +556,7 @@ typedef struct {
   uint16_t loopstart;
   uint16_t loopend;
   uint16_t release_macro; /* TRACKER_NO_RELEASE or macro index */
-  uint8_t rate_divisor; /* engine ticks per macro step: 1, 2, 4, 8, 16, 32 */
+  uint8_t rate_divisor; /* engine ticks per macro step: 1, 2, 4, 8, 16, 32 */${hasNoise ? "\n  const uint8_t *noise_freq; /* optional loopend bytes; 0 = PWM */" : ""}
 } TrackerMacro;
 
 /* Counter state starts at {0, 0}. Emit index before advancing.
@@ -581,7 +591,7 @@ typedef struct {
   const uint8_t *volume; /* [row][voice]; 0..15 or TRACKER_VOLUME_CONTINUE */
 } TrackerPattern;
 
-static const TrackerMacro tracker_macros[TRACKER_MACRO_COUNT] = {
+${noiseData}static const TrackerMacro tracker_macros[TRACKER_MACRO_COUNT] = {
 ${macros}
 };
 

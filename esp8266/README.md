@@ -47,7 +47,7 @@ esptool --chip esp8266 --port /dev/ttyUSB0 --baud 460800 write-flash 0x0 build/t
 
 ## How it works
 
-- `tools/songs-to-c.mjs` packs songs into flash as 32-bit words: only real events are stored, and equal macros and patterns once. All 26 examples take about 590 KB of the 960 KB available. It also levels the songs so they are equally loud.
+- `tools/songs-to-c.mjs` packs songs into flash as 32-bit words: only real events are stored, and equal macros and patterns once. Noise frequency bytes (0 = disabled, 1–255 = independent logarithmic 16 Hz–16 kHz LFSR clock) are packed four per flash word, only for macros using noise. A 15-bit LFSR per voice gates PWM; duty 255 becomes noise-only. All 26 examples take about 590 KB of the 960 KB available. It also levels the songs so they are equally loud.
 - `src/player.c` is the engine: the same song clock as `dist/engine.mjs` and the same band-limited PWM as `dist/audio-buffer.mjs`, in integer math.
 - `src/audio.c` turns each sample into 64 bits (second-order delta-sigma, 3.08 MHz) and lets the DMA feed them to the I2S pin. There are no interrupts; about 70 ms is buffered.
 - `src/oled.c` draws one new line every 20 ms. The panel's start-line command moves the whole picture down, so only the changed pixels of that line are sent. On D7/D6 the bytes go out through the SPI transmitter in dual-line mode, MOSI as SDA and MISO as SCL (the trick from Minespclone's grey OLED modes). Each line waits until its sound is heard, not until it is rendered.

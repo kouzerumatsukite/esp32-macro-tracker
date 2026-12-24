@@ -27,6 +27,7 @@ void player_start(Player *p, const Song *song, uint32_t rate_num, uint32_t rate_
   if (p->unit > (1 << 27) / 256) p->unit = (1 << 27) / 256;      // what render_voice() can hold
   for (uint32_t i = 0; i < MAX_VOICES; ++i) {
     p->v[i].inline_volume = 15;
+    p->v[i].lfsr = (uint16_t)(0x7fffu ^ i);
     p->v[i].osc_pitch = PITCH_MIN - 1;
   }
   open_order_entry(p);
@@ -63,6 +64,7 @@ static HOT void next_row(Player *p) {
       const PackedMacro *m = &p->song->macros[(e >> 8) & 255u];
       const uint32_t span = m->span;
       v->macro = m->data;
+      v->noise_data = m->noise;
       v->loopstart = (uint16_t)span;
       v->loopend = (uint16_t)(span >> 16);
       v->divisor = (uint8_t)m->divisor;
@@ -87,10 +89,11 @@ HOT void player_tick(Player *p) {
     if (s >> 24) pitch = (int32_t)v->base + (int8_t)pitch;
     v->pitch = (int16_t)pitch;
     v->duty = (uint8_t)(s >> 8);
+    v->noise_freq = v->noise_data ? (uint8_t)(v->noise_data[v->step >> 2] >> ((v->step & 3u)*8u)) : 0;
     // round(volume * inline / 15)
     const uint32_t vi = ((s >> 16) & 255u) * v->inline_volume;
     v->volume = v->inline_volume == 15u ? (uint8_t)(s >> 16) : (uint8_t)((vi * 2u + 15u) * 34953u >> 20);
-    if (v->duty && v->duty != 255u && v->volume) {
+    if (v->duty && (v->duty != 255u || v->noise_freq) && v->volume) {
       // One line of falling notes: louder is wider, and a new note has a wide head.
       const int32_t width = 1 + ((v->volume + 24) >> 6) + (v->struck ? 2 : 0);
       int32_t x = (pitch < 0 ? 0 : pitch > 255 ? 255 : pitch) / 2 - width / 2;
@@ -120,6 +123,24 @@ static HOT void render_voice(Voice *v, int32_t *mix, uint32_t count, int32_t uni
   const uint32_t inc = v->inc;
   uint32_t phase = v->phase;
   const uint32_t d = v->duty;
+  if (v->noise_freq) {
+    if (v->osc_noise != v->noise_freq) {
+      v->osc_noise = v->noise_freq;
+      v->noise_inc = noise_steps[v->noise_freq];
+    }
+    uint32_t np = v->noise_phase, ni = v->noise_inc, state = v->lfsr;
+    const uint32_t threshold = d * 0x01010101u;
+    const uint32_t amp = (uint32_t)unit * v->volume;
+    const int32_t dc = (int32_t)(((amp >> 11) * d * 257u) >> 6);
+    for (int32_t *end = mix + count; mix < end; ++mix, phase += inc) {
+      *mix += ((d == 255u || phase < threshold) && (state & 1u) ? (int32_t)amp : 0) - dc;
+      const uint32_t next = np + ni;
+      if (next < np) state = (state >> 1) | (((state ^ (state >> 1)) & 1u) << 14);
+      np = next;
+    }
+    v->phase = phase; v->noise_phase = np; v->lfsr = (uint16_t)state;
+    return;
+  }
   if (d == 0 || d == 255u || !v->volume) { v->phase = phase + inc * count; return; }
 
   const uint32_t threshold = d * 0x01010101u;            // duty / 255 of a cycle

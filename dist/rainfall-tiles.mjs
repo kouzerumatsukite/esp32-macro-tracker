@@ -17,7 +17,7 @@ export function rainFrameEqual(a,b) {
   return a.voices.every((v,i)=>{
     const other=b.voices[i];
     if(!v||!other)return v===other;
-    return ['pitch','duty','volume','trigger','macro','step','macroHold'].every(field=>v[field]===other[field]);
+    return ['pitch','duty','volume','trigger','macro','step','macroHold','noiseFreq'].every(field=>v[field]===other[field]);
   });
 }
 // Collapse consecutive engine ticks of one held macro step, before doing
@@ -39,7 +39,7 @@ export function* rainNoteRuns(source,voice,tileStart,stepHeight,sequence,byteOnl
     if(run&&!sample.trigger&&hold>0&&hold===lastHold+1&&frame.tick===lastTick+1&&
        Math.abs(y-(run.y+run.height))<1e-6&&
        sample.macro===previous.macro&&sample.step===previous.step&&
-       sample.pitch===previous.pitch&&sample.duty===previous.duty&&sample.volume===previous.volume){
+       sample.pitch===previous.pitch&&sample.duty===previous.duty&&sample.volume===previous.volume&&sample.noiseFreq===previous.noiseFreq){
       run.height=y+height-run.y;
     }else{
       if(run)yield run;
