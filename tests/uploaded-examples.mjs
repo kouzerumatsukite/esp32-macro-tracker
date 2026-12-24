@@ -11,7 +11,7 @@ const expected=[
  ['kouzy-theme',"Peek! (Kouzy's Theme)",'kouzyTheme','d32f0a249b853704b73d664fad8c0c601d9712d54a88272d75deb99edd1ae277'],
  ['no-bar-twice','No Bar Twice','noBarTwice','bb774cfbb88b7e47c47c4647c031cae7f2a48c8769910a1ee93643882532bdc6']
 ];
-assert.equal(uploadedExamples.length,expected.length+2);
+assert.equal(uploadedExamples.length,expected.length+3);
 assert.equal(new Set([...examples,...uploadedExamples].map(e=>e.id)).size,examples.length+uploadedExamples.length);
 for(const [id,title,fn,digest] of expected){
  const item=uploadedExamples.find(e=>e.id===id);
@@ -37,12 +37,23 @@ const valid=projectFromJSON({...parsed,name:hat.title});
 assert.equal(valid.name,'Hat Lab v1');assert.equal(valid.timingHz,60);assert.equal(valid.framesPerRow,6);
 assert.equal(valid.patterns.length,10);assert.equal(valid.macros.length,20);
 assert(valid.macros.every(m=>m.rate===1));
+const hat2=uploadedExamples.find(e=>e.id==='hat-lab-v2');
+assert.equal(hat2.title,'Hat Lab v2');assert.equal(hat2.kind,'Experiment');
+assert.match(hat2.description,/By Claude/);
+const v2bytes=readFileSync(new URL('../dist/hat-lab-v2.json',import.meta.url));
+assert.equal(createHash('sha256').update(v2bytes).digest('hex'),'2595228950cb40edeb30ad0c60bba990c0a2be51dd3bce78f0b8de83c720b541');
+const v2=JSON.parse(v2bytes.toString('utf8'));
+const valid2=projectFromJSON(v2);
+assert.equal(valid2.name,'Hat Lab v2');assert.equal(valid2.artist,'Claude');
+assert.equal(valid2.timingHz,960);assert.equal(valid2.framesPerRow,32);
+assert.equal(valid2.patterns.length,14);assert.equal(valid2.macros.length,44);
+assert.deepEqual(valid2.macros.map(m=>m.rate),v2.macros.map(m=>m.rate??1));
 const rain=uploadedExamples.find(e=>e.id==='rain-cafe');
-assert.equal(rain.title,'Rainy Café (Hat Lab v2)');assert.equal(rain.kind,'Experiment');
+assert.equal(rain.title,'Rainy Café');assert.equal(rain.kind,'Music');
 assert.match(rain.description,/By Claude/);
 const cafe=readFileSync(new URL('../dist/rain-cafe.mjs',import.meta.url));
 assert.equal(createHash('sha256').update(cafe).digest('hex'),'e7666daf3b214b50c5e234bb1246f0bec3bad9cb83a00b581fc0c083aee79ed4');
 assert.match(cafe.toString('utf8'),/export function rainyCafe\(/);
 assert.match(cafe.toString('utf8'),/timingHz:960,framesPerRow:31,tempo:151/);
 assert.equal(initialProject().name,'The Long Way Home');
-console.log('PASS: 5 byte-identical uploaded example sources, unique credited lazy catalog entries, unchanged default project');
+console.log('PASS: 6 byte-identical uploaded example sources, unique credited lazy catalog entries, unchanged default project');
