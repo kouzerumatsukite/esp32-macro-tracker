@@ -321,6 +321,7 @@ export const uploadedExamples=Object.freeze([
   {id:'marble-run', title:'Marble Run', kind:'Music', description:'By Claude · one row per frame, rolling tempo curves, glides and a bouncing hook.', meta:['1 frame/row','Tempo map','Editable project'], load:async()=> (await import('./marble-run.mjs')).marbleRun()},
   {id:'kouzy-theme', title:"Peek! (Kouzy's Theme)", kind:'Music', description:'By Claude · for a shy-smug golden fox whose glasses keep slipping.', meta:['7 patterns','5 frames/row','Editable project'], load:async()=> (await import('./kouzy-theme.mjs')).kouzyTheme()},
   {id:'no-bar-twice', title:'No Bar Twice', kind:'Music', description:'By Claude · 48 bars, with a four-note cell constantly transformed rather than repeated.', meta:['12 patterns','7 frames/row','Editable project'], load:async()=> (await import('./no-bar-twice.mjs')).noBarTwice()},
+  {id:'neon-tail',title:'Neon Tail',kind:'Music',description:'By Claude · 174 BPM drum and bass, with Reese-style bass and 960 Hz percussion.',meta:['960 Hz','18 patterns','Variable macro rates'],load:async()=> (await import('./neon-tail.mjs')).neonTail()},
   {id:'hat-lab-v1',title:'Hat Lab v1',kind:'Experiment',description:'By Claude · original 60 Hz PWM hat comparisons, isolated and in beats.',meta:['60 Hz','10 patterns','20 macros'],load:async()=>{
     const response=await fetch(new URL('./hat-lab-v1.json',import.meta.url));
     if(!response.ok)throw new Error('Hat Lab v1 data could not be loaded.');
