@@ -610,3 +610,24 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .rain-options select {min-width:0;}
 #pitch-view {max-width:114px;}
 @media(max-width:580px){.rain-options {flex-wrap:wrap;justify-content:flex-end;gap:3px;} #pitch-view{max-width:100px;}}
+
+/* Variable voice count: four-column layout keeps its previous proportions;
+   larger arrangements scroll horizontally instead of squeezing note cells. */
+.voice-count-control{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font:.75rem var(--mono);color:var(--muted)}
+.voice-count-control select{width:60px;padding-right:19px;background-position:right 3px center;}
+.rain-scroll{min-width:0;overflow:hidden;}
+.rain-scroll.wide-rain{overflow-x:auto;scrollbar-width:thin;scrollbar-color:#414c5d var(--inset);}
+.rain-content{width:100%;}
+.rain-voices:not(.unified-meters){grid-template-columns:repeat(var(--voice-count,4),minmax(0,1fr));}
+.scope-registers,.scope-traces{grid-template-columns:repeat(var(--voice-count,4),minmax(0,1fr));}
+.tracker:not(.macro) .sfx-col{width:calc(29.6% / var(--voice-count,4));}
+.tracker:not(.macro) .vol-col{width:calc(20.8% / var(--voice-count,4));}
+.wide-voices .tracker:not(.macro){min-width:calc(38px + var(--voice-count)*110px);}
+.wide-voices .scope-registers{grid-template-columns:repeat(var(--voice-count),minmax(100px,1fr));overflow-x:auto;scrollbar-width:thin;}
+.wide-voices .unified-meters{max-height:150px;overflow-x:hidden;overflow-y:auto;scrollbar-width:thin;}
+.wide-voices .rain-voice .pitch-meter{margin-inline:5px;}
+.wide-voices .rain-voice > span{padding-inline:5px;font-size:.7rem;}
+.wide-voices .unified-meters .rain-voice > span{font-size:0;padding-inline:2px;}
+@media(max-width:580px){.tracker:not(.macro) .sfx-col{width:calc(28% / var(--voice-count,4));}.tracker:not(.macro) .vol-col{width:calc(18.8% / var(--voice-count,4));}.wide-voices .tracker:not(.macro){min-width:calc(28px + var(--voice-count)*96px);}}
+
+.wide-voices[data-tab=macro] .voice-scope-viewport{overflow-x:auto;scrollbar-width:thin;}

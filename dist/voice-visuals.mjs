@@ -1,5 +1,5 @@
 // Rainfall supports classic duty brightness and independent color mappings.
-export const VOICE_COLORS = ['#b8f497','#c9afff','#78d9ef','#ffc681'];
+export const VOICE_COLORS = ['#b8f497','#c9afff','#78d9ef','#ffc681','#ff8e9b','#7be5be','#e3db78','#c59cf0','#8bb8ff','#ffaeca','#b3d66c','#ffae78','#9be4ff','#e0ae64','#d0a7bf','#9fc2a8'];
 const byte = n => Math.max(0,Math.min(255,Number.isFinite(n)?n:0));
 const hex = values => '#' + values.map(v=>Math.round(v).toString(16).padStart(2,'0')).join('');
 // A golden-angle stride spreads adjacent macro IDs across the hue circle.

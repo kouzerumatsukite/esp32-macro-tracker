@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#12151c">
-  <meta name="description" content="A four-voice ESP32 macro tracker with a spreadsheet editor and synchronized rainfall playback.">
+  <meta name="description" content="A 1–16-voice ESP32 macro tracker with a spreadsheet editor and synchronized rainfall playback.">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./style.css">
   <title>ESP32 Macro Tracker</title>
@@ -41,7 +41,7 @@
 
 <header class="topbar">
   <div class="top-inner">
-    <div class="brand"><span class="brand-icon"><svg><use href="#i-wave"/></svg></span><div class="header-titles"><span>Macro Tracker</span><span class="subtitle">4-voice PWM sequencer</span></div><button id="help" class="icon subtle guide-button" aria-label="Tracker guide" title="Tracker guide"><svg><use href="#i-info"/></svg></button><span class="board">ESP32</span><div class="project-name"><div id="song-heading" class="header-titles"><h1 id="project-name">Signal Garden</h1><span id="project-subtitle" class="subtitle"></span></div><button id="rename-project" class="icon subtle" aria-label="Rename project" title="Rename project"><svg><use href="#i-edit"/></svg></button>
+    <div class="brand"><span class="brand-icon"><svg><use href="#i-wave"/></svg></span><div class="header-titles"><span>Macro Tracker</span><span id="tracker-brand-subtitle" class="subtitle">4-voice PWM sequencer</span></div><button id="help" class="icon subtle guide-button" aria-label="Tracker guide" title="Tracker guide"><svg><use href="#i-info"/></svg></button><span class="board">ESP32</span><div class="project-name"><div id="song-heading" class="header-titles"><h1 id="project-name">Signal Garden</h1><span id="project-subtitle" class="subtitle"></span></div><button id="rename-project" class="icon subtle" aria-label="Rename project" title="Rename project"><svg><use href="#i-edit"/></svg></button>
       <form id="song-heading-edit" hidden>
         <label>Title<input id="song-title-input" maxlength="80" required></label>
         <label>Subtitle<input id="song-subtitle-input" maxlength="120"></label>
@@ -110,7 +110,7 @@
       <div id="editor-pane" class="editor-pane">
         <div class="editor-controls" id="editor-controls"></div>
         <div class="note-options" id="note-options" aria-label="Macro audition settings"></div>
-        <div class="voice-scope-panel" id="voice-scope-panel" aria-label="Four individual voice oscilloscopes">
+        <div class="voice-scope-panel" id="voice-scope-panel" aria-label="Individual voice oscilloscopes">
           <div class="voice-scope-viewport" id="voice-scope-viewport"><div class="scope-traces" id="scope-traces"></div></div>
         </div>
         <div class="grid-scroll" id="grid-scroll"><table class="tracker" id="tracker"></table></div>
@@ -128,12 +128,14 @@
         <div class="scope-mix" id="scope-mix"><canvas id="audio-scope" role="img" aria-label="Summed audio waveform" title="Actual summed audio signal · automatic vertical scale · 20 ms"></canvas></div>
         <div class="scope-registers" id="scope-registers" aria-label="Voice registers"></div>
       </div>
+      <div id="rain-scroll" class="rain-scroll"><div id="rain-content" class="rain-content">
       <div class="rain-voices" id="rain-voices"></div>
       <div class="chart-shell" id="chart-shell">
         <div id="rain-tile-viewport" aria-hidden="true"><div id="rain-tile-track"></div><div id="rain-pitch-lanes"></div><div id="rain-dim-before" class="rain-context-dim" hidden></div><div id="rain-dim-after" class="rain-context-dim" hidden></div><div id="rain-marker" hidden><span></span></div></div>
         <canvas id="rainfall" tabindex="0" aria-label="Rainfall pitch and duty by voice. Use the up and down arrow keys to inspect steps."></canvas>
         <div id="chart-empty" hidden>No active steps in this view</div>
       </div>
+      </div></div>
       <div class="rain-footer"><div class="rain-key"><span id="legend-key" class="duty-key"></span><span id="legend-text">Brightness = duty</span></div><span id="rain-position"></span></div>
     </section>
       </div>

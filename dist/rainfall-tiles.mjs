@@ -12,7 +12,7 @@ export function rainTileStarts(start, end, tileRows=RAIN_TILE_ROWS) {
 }
 export function rainFrameEqual(a,b) {
   if(!a||!b) return a===b;
-  if(a.tick!==b.tick||a.sequenceIndex!==b.sequenceIndex||a.row!==b.row||a.rowFrames!==b.rowFrames||
+  if(a.voices.length!==b.voices.length||a.tick!==b.tick||a.sequenceIndex!==b.sequenceIndex||a.row!==b.row||a.rowFrames!==b.rowFrames||
      a.frameInRow!==b.frameInRow||a.patternIndex!==b.patternIndex||a.orderIndex!==b.orderIndex)return false;
   return a.voices.every((v,i)=>{
     const other=b.voices[i];

@@ -47,7 +47,20 @@ export function nextRowFrames(clock, speed, tempo = DEFAULT_TEMPO) {
 }
 export const effectiveVolume = (macroVolume = 255, inlineVolume = 15) => Math.round(macroVolume * inlineVolume / 15);
 export const STEPS = 256;
-export const VOICES = ['Lead', 'Arp', 'Bass', 'Pulse'];
+export const VOICES = ['Lead', 'Arp', 'Bass', 'Pulse']; // legacy labels
+export const DEFAULT_VOICES=4, MAX_VOICES=16;
+export const voiceCount=project=>project?.voiceCount??project?.patterns?.[0]?.rows?.[0]?.length??DEFAULT_VOICES;
+export const voiceLabels=count=>Array.from({length:count},(_,i)=>VOICES[i]??'Voice '+(i+1));
+export function resizeProjectVoices(project,count){
+  if(!Number.isInteger(count)||count<1||count>MAX_VOICES)throw new Error('Choose 1–16 voices.');
+  for(const p of project.patterns)for(const row of p.rows){
+    while(row.length<count)row.push(null);
+    row.length=count;
+  }
+  project.voiceCount=count;
+  return project;
+}
+
 export const MAX_BANK = 256;
 export const MAX_SONG_ORDER = 256;
 export const defaultSongOrder = patterns => patterns.map((_, i) => i);
@@ -133,9 +146,9 @@ export function addDefaultRelease(macros) {
   for (let i = 0; i < index; i++) macros[i].releaseMacro = index;
 }
 
-export function blankPattern(name, length = 32) {
+export function blankPattern(name, length = 32, count=DEFAULT_VOICES) {
   return {name, loop: true, loopstart: 0, loopend: length,
-    rows: Array.from({length}, () => Array(4).fill(null))};
+    rows: Array.from({length}, () => Array(count).fill(null))};
 }
 
 export function starterProject(withExample = true) {
@@ -180,8 +193,8 @@ export function starterProject(withExample = true) {
   return {schema: 1, timingHz: HZ, framesPerRow: DEFAULT_FRAMES_PER_ROW, tempo: DEFAULT_TEMPO, autoMacro: true, macroKeys: defaultMacroKeys(), name: 'Signal Garden', playMode: 'song', songLoop: true, songOrder: [0,1], patterns: [pattern, variation], macros};
 }
 
-export function newClock() {
-  return {tick: 0, nextRow: 0, activeRow: null, nextOrder: 0, orderIndex: null, patternIndex: null, sequenceIndex: -1, frameInRow: 0, rowFrames: 0, tempo: DEFAULT_TEMPO, tempoDebt: 0, volumes: Array(4).fill(15), voices: Array(4).fill(null)};
+export function newClock(count=DEFAULT_VOICES) {
+  return {tick: 0, nextRow: 0, activeRow: null, nextOrder: 0, orderIndex: null, patternIndex: null, sequenceIndex: -1, frameInRow: 0, rowFrames: 0, tempo: DEFAULT_TEMPO, tempoDebt: 0, volumes: Array(count).fill(15), voices: Array(count).fill(null)};
 }
 
 export function copyClock(clock) {
@@ -191,6 +204,8 @@ export function copyClock(clock) {
 export function advance(clock, pattern, macros, framesPerRow = DEFAULT_FRAMES_PER_ROW, song = null, tempo = DEFAULT_TEMPO) {
   // The macro clock always advances every tick. Latch the speed at the
   // beginning of each sequence row, so changing speed never retriggers it.
+  const count=song?voiceCount(song):pattern?.rows?.[0]?.length??clock.voices.length;
+  if(clock.voices.length!==count){while(clock.voices.length<count){clock.voices.push(null);clock.volumes.push(15);}clock.voices.length=count;clock.volumes.length=count;}
   const boundary = clock.rowFrames === 0 || clock.frameInRow >= clock.rowFrames;
   if (boundary) {
     clock.activeRow = clock.nextRow;
@@ -253,7 +268,7 @@ export function clockAtSongRow(project, speed, orderIndex, row) {
   const target = Math.max(0, Math.min(orderIndex, project.songOrder.length - 1));
   const pattern = project.patterns[project.songOrder[target]];
   const targetRow = Math.max(0, Math.min(row, songPatternEnd(pattern) - 1));
-  const clock = newClock();
+  const clock = newClock(voiceCount(project));
   for (let index = 0; index <= target; index++) {
     const count = index === target ? targetRow : songPatternEnd(project.patterns[project.songOrder[index]]);
     for (let y = 0; y < count; y++) {
@@ -291,7 +306,7 @@ export function transportTimeline(project, patternIndex = 0) {
 // Pre-roll without looping, so a cursor start retains the preceding macro
 // state (including pitch-only events) without emitting any earlier sound.
 export function clockAtRow(pattern, macros, speed, row, tempo = DEFAULT_TEMPO) {
-  const clock = newClock();
+  const clock = newClock(pattern.rows[0].length);
   const linear = {...pattern, loop:false};
   for (let i = 0; i < row; i++) {
     const first = advance(clock, linear, macros, speed, null, tempo);
@@ -301,8 +316,8 @@ export function clockAtRow(pattern, macros, speed, row, tempo = DEFAULT_TEMPO) {
 }
 // Empty lanes use a truly empty interval; 0 and 255 are now valid interior
 // positions, not range sentinels. This also handles high-only/low-only lanes.
-export function pitchRanges(sources, initial = []) {
-  return VOICES.map((_, voice)=>{
+export function pitchRanges(sources, initial = [],count=initial.length||sources.find(s=>s.length)?.[0]?.voices?.length||DEFAULT_VOICES) {
+  return Array.from({length:count},(_, voice)=>{
     let [low,high] = initial[voice] ?? [Infinity,-Infinity];
     for(const source of sources)for(const frame of source){
       const sample=frame.voices[voice];
@@ -316,8 +331,8 @@ export function unifiedPitchRange(ranges) {
   const valid = ranges.filter(([low,high]) => low <= high);
   return valid.length ? [Math.min(...valid.map(r=>r[0])), Math.max(...valid.map(r=>r[1]))] : [0,255];
 }
-export function auditionPattern(base, macro, voice) {
-  const pattern = blankPattern('', 1);
+export function auditionPattern(base, macro, voice, count=Math.max(DEFAULT_VOICES,voice+1)) {
+  const pattern = blankPattern('', 1,count);
   pattern.loop = false;
   pattern.rows[0][voice] = {base, macro};
   return pattern;
@@ -384,6 +399,8 @@ export function projectFromJSON(raw) {
   if (!raw || raw.schema !== 1 || !name(raw.name) || !bank(raw.macros) || !bank(raw.patterns)) {
     throw new Error('Choose a valid Macro Tracker project.');
   }
+  const count=raw.voiceCount===undefined?voiceCount(raw):raw.voiceCount;
+  if(!int(count,1,MAX_VOICES))throw new Error('Voice count must be 1–16.');
   const timingHz=normalizeEngineHz(raw.timingHz===undefined?HZ:raw.timingHz);
   if(timingHz===null) throw new Error('Engine rate must be '+MIN_ENGINE_HZ+'–'+MAX_ENGINE_HZ+' Hz.');
   const framesPerRow = raw.framesPerRow === undefined ? DEFAULT_FRAMES_PER_ROW : raw.framesPerRow;
@@ -414,12 +431,12 @@ export function projectFromJSON(raw) {
       throw new Error('A sequence pattern has invalid loop bounds or length.');
     }
     for (const row of pattern.rows) {
-      if (!Array.isArray(row) || row.length !== 4 || !row.every(cell => cell === null
+      if (!Array.isArray(row) || row.length !== count || !row.every(cell => cell === null
         || (cell && (cell.base === null || int(cell.base, 0, 255))
           && (cell.macro === null || (cell.base !== null && int(cell.macro, 0, raw.macros.length - 1)))
           && (cell.volume == null || int(cell.volume,0,15))
           && (cell.base !== null || cell.volume != null)))) {
-        throw new Error('Each sequence row needs four valid triggers or Continue cells.');
+        throw new Error('Each sequence row needs '+count+' valid triggers or Continue cells.');
       }
     }
   }
@@ -430,7 +447,7 @@ export function projectFromJSON(raw) {
     || !songOrder.every(i => int(i, 0, raw.patterns.length - 1))) throw new Error('Song order needs 1–256 valid pattern entries.');
   if (typeof songLoop !== 'boolean' || !['song','pattern'].includes(playMode)) throw new Error('Invalid song playback settings.');
   const result = {
-    schema: 1, timingHz, framesPerRow, tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), songOrder: [...songOrder], songLoop, playMode, macroKeys: [...macroKeys], name: raw.name,
+    schema: 1, ...(raw.voiceCount!==undefined||count!==DEFAULT_VOICES?{voiceCount:count}:{}), timingHz, framesPerRow, tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), songOrder: [...songOrder], songLoop, playMode, macroKeys: [...macroKeys], name: raw.name,
     macros: raw.macros.map(({name, loopstart, loopend, pitches, duties, volumes, relative, releaseMacro, rate}) => (
       {name, loopstart, loopend, pitches:pitches.map(n=>n<0?wrap(n):n), duties, volumes: volumes ?? Array(STEPS).fill(255), relative, releaseMacro: releaseMacro ?? null, rate:rate??1}
     )),
@@ -443,6 +460,7 @@ export function projectFromJSON(raw) {
 }
 
 export function cHeader(project) {
+  const count=voiceCount(project),maskType=count>8?'uint16_t':'uint8_t';
   const array = (values, indent = '  ') => '{\n' + Array.from(
     {length: Math.ceil(values.length / 16)},
     (_, i) => indent + values.slice(i * 16, i * 16 + 16).join(', ')
@@ -460,8 +478,8 @@ export function cHeader(project) {
     const pitchMasks = pattern.rows.map(row => row.reduce((mask, cell, v) => mask | (cell?.base != null ? 1 << v : 0), 0));
     const volumes = pattern.rows.flatMap(row => row.map(cell=>cell?.volume ?? 255));
     return 'static const uint8_t tracker_sequence_' + index + '[] = ' + array(bytes) + ';\n'
-      + 'static const uint8_t tracker_trigger_mask_' + index + '[] = ' + array(masks) + ';\n'
-      + 'static const uint8_t tracker_pitch_mask_' + index + '[] = ' + array(pitchMasks) + ';\n'
+      + 'static const '+maskType+' tracker_trigger_mask_' + index + '[] = ' + array(masks) + ';\n'
+      + 'static const '+maskType+' tracker_pitch_mask_' + index + '[] = ' + array(pitchMasks) + ';\n'
       + 'static const uint8_t tracker_volume_' + index + '[] = ' + array(volumes) + ';';
   }).join('\n\n');
   const patterns = project.patterns.map((pattern, index) =>
@@ -480,7 +498,7 @@ export function cHeader(project) {
 #define TRACKER_TEMPO ${project.tempo ?? DEFAULT_TEMPO}
 #define TRACKER_VOLUME_CONTINUE 255U
 #define TRACKER_FRAMES_PER_ROW ${project.framesPerRow ?? DEFAULT_FRAMES_PER_ROW}
-#define TRACKER_VOICES 4
+#define TRACKER_VOICES ${count}
 #define TRACKER_NO_RELEASE 65535U
 #define TRACKER_MACRO_COUNT ${project.macros.length}
 #define TRACKER_PATTERN_COUNT ${project.patterns.length}
@@ -553,12 +571,12 @@ static inline int16_t tracker_effective_pitch(uint8_t base, uint8_t pitch, uint8
 
 typedef struct {
   const uint8_t *sequence;     /* [row][voice][base pitch, macro index] */
-  const uint8_t *trigger_mask; /* One bit per voice per row, bit 0 = Voice 1 */
+  const ${maskType} *trigger_mask; /* One bit per voice per row, bit 0 = Voice 1 */
   uint16_t length;
   uint16_t loopstart;
   uint16_t loopend;
   uint8_t loop;
-  const uint8_t *pitch_mask; /* One base-pitch bit per voice per row */
+  const ${maskType} *pitch_mask; /* One base-pitch bit per voice per row */
   const uint8_t *volume; /* [row][voice]; 0..15 or TRACKER_VOLUME_CONTINUE */
 } TrackerPattern;
 

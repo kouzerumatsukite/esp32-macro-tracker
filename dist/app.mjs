@@ -1,6 +1,6 @@
 import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, muteVoice, soloVoice, scopeGestures} from './voice-visuals.mjs';
 import {
-  HZ, normalizeEngineHz, formatTickTime, MACRO_RATES, engineHz, macroRate, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, VOICES, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
+  HZ, normalizeEngineHz, formatTickTime, MACRO_RATES, engineHz, macroRate, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
   blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
   auditionPattern, projectFromJSON, cHeader, noteCell, releasePreset, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
 } from './engine.mjs';
@@ -85,7 +85,8 @@ let compareIndex = null;
 let rainfallMode = 'default';
 let rainPitchView='smooth';
 let unifiedRain = false;
-const mutedVoices = [false,false,false,false];
+let VOICES=voiceLabels(DEFAULT_VOICES);
+const mutedVoices = Array(MAX_VOICES).fill(false);
 let soloedVoice = null;
 const voiceMuted = voice => isMuted(mutedVoices,soloedVoice,voice);
 let chartStart = 0;
@@ -148,7 +149,7 @@ let auditionVoices = [];
 let previewBus;
 let previewAnalyser;
 let previewGainLevel = 0;
-const SEQUENCE_AUDITIONS = 4;
+const SEQUENCE_AUDITIONS = MAX_VOICES;
 const PREVIEW_POLYPHONY = 16;
 const AUDITION_COUNT = SEQUENCE_AUDITIONS + PREVIEW_POLYPHONY;
 let sequenceStream;
@@ -184,6 +185,8 @@ try {
   storageOK = false;
 }
 project ??= initialProject();
+VOICES=voiceLabels(voiceCount(project));
+clock=newClock(VOICES.length);compareClock=newClock(VOICES.length);
 
 const currentPattern = () => project.patterns[patternIndex];
 const currentMacro = () => project.macros[macroIndex];
@@ -229,7 +232,7 @@ const plotFraction = frame => tab === 'sequence' ? frame.frameInRow / frame.rowF
 const plotHeight = frame => tab === 'sequence' ? stepHeight / frame.rowFrames : stepHeight;
 const playbackPattern = (index = itemIndex()) => tab === 'sequence'
   ? project.patterns[index]
-  : auditionPattern(base, index, selectedVoice);
+  : auditionPattern(base, index, selectedVoice,VOICES.length);
 
 function note(message) {
   clearTimeout(statusTimer);
@@ -268,6 +271,7 @@ function clampSelection() {
   patternIndex = Math.min(patternIndex, project.patterns.length - 1);
   macroIndex = Math.min(macroIndex, project.macros.length - 1);
   selected = Math.min(selected, rowCount() - 1);
+  selectedVoice=Math.min(selectedVoice,voiceCount(project)-1);
   chartStart = Math.min(chartStart, maxChartStart());
   if (compareIndex === itemIndex() || compareIndex >= bankItems().length) compareIndex = null;
 }
@@ -338,7 +342,7 @@ function changeBank(copy) {
   const source = items[itemIndex()];
   const entry = copy
     ? {...clone(source), name: source.name.slice(0, 74) + ' copy'}
-    : tab === 'sequence' ? blankPattern(label, source.rows.length) : blankMacro(label, source.loopend);
+    : tab === 'sequence' ? blankPattern(label, source.rows.length,VOICES.length) : blankMacro(label, source.loopend);
   const previous = itemIndex();
   if (tab === 'sequence') resetTransport(false); else stopAuditions();
   update(() => {
@@ -476,12 +480,14 @@ function renderSongControls() {
       <button id="speed-plus" class="icon" type="button" aria-label="Increase frames per row" title="More frames per row (slower)">+</button>
     </div>
   </div>
+  <label class="voice-count-control">Voices <select id="voice-count" class="field-control" aria-label="Voice count">${Array.from({length:MAX_VOICES},(_,i)=>'<option value="'+(i+1)+'" '+(i+1===VOICES.length?'selected':'')+'>'+(i+1)+'</option>').join('')}</select></label>
   <span id="song-position" class="song-position"></span>
   <div id="song-order-editor" class="song-order-editor">${orderEditorMarkup()}</div>`;
   $('play-song').addEventListener('click', () => setPlayMode('song'));
   $('play-pattern').addEventListener('click', () => setPlayMode('pattern'));
   $('song-order').addEventListener('click', () => revealOrderCell(selectedSongOrderIndex(), true));
   bindOrderEditor();
+  $('voice-count').addEventListener('change',e=>changeVoiceCount(Number(e.target.value)));
   $('speed-minus').addEventListener('click', () => adjustSpeed(-1));
   $('speed-plus').addEventListener('click', () => adjustSpeed(1));
   $('speed-value').addEventListener('keydown',e=>{if(e.key==='Enter')e.target.blur();});
@@ -738,7 +744,7 @@ function changeBound(input) {
       return;
     }
     const followedEnd = current.loopend === max;
-    while (current.rows.length < value) current.rows.push(Array(4).fill(null));
+    while (current.rows.length < value) current.rows.push(Array(VOICES.length).fill(null));
     current.rows.length = value;
     current.loopend = followedEnd ? value : Math.min(current.loopend, value);
     current.loopstart = Math.min(current.loopstart, current.loopend - 1);
@@ -883,7 +889,13 @@ function macroKeysDialog() {
 function focusSequenceCell(row, voice, field='base') {
   if(!inRange(row,0,activeGridCount()-1))return;
   selectRow(row,voice,true);
-  playingRow(row)?.querySelector('[data-field="'+field+'"][data-voice="'+voice+'"]')?.focus({preventScroll:true});
+  const input=playingRow(row)?.querySelector('[data-field="'+field+'"][data-voice="'+voice+'"]');
+  if(input){
+    input.focus({preventScroll:true});
+    const grid=$('grid-scroll'),cell=input.getBoundingClientRect(),r=grid.getBoundingClientRect();
+    if(cell.left<r.left)grid.scrollLeft-=r.left-cell.left;
+    else if(cell.right>r.right)grid.scrollLeft+=cell.right-r.right;
+  }
 }
 function selectMacroByKey(slot, target, write) {
   const index=project.macroKeys[slot];
@@ -933,7 +945,7 @@ function updateInspect() {
 }
 
 function voiceStyle(voice) {
-  return '--voice:var(--v' + voice + ')';
+  return '--voice:'+colors[voice];
 }
 
 function inputCell(row, field, value, voice = 0) {
@@ -1097,22 +1109,23 @@ function renderGrid(force=true) {
   table.className = 'tracker' + (seq ? (noteEdit ? ' note-editing' : '') : ' macro');
   table.setAttribute('aria-label', seq ? 'Sequence trigger spreadsheet' : 'Macro step spreadsheet');
 
-  if(gridMode!==tab){
+  const modeKey=tab+(seq?':'+VOICES.length:'');
+  if(gridMode!==modeKey){
   const head = seq
     ? '<tr><th rowspan="2" scope="col">Step</th>' + VOICES.map((_, voice) =>
         '<th colspan="3" scope="colgroup" class="voice-head" style="' + voiceStyle(voice) + '"><button class="voice-toggle" data-header-voice="' + voice + '" aria-pressed="false">Voice ' + (voice + 1) + '</button></th>').join('')
       + '</tr><tr>' + VOICES.map(() => '<th scope="col" class="sub-head" title="Base pitch">Note</th><th scope="col" class="sub-head" title="Macro / sound effect">SFX</th><th scope="col" class="sub-head voice-end" title="Inline volume 0–F">V</th>').join('') + '</tr>'
     : '<tr><th scope="col" class="voice-head">Step</th><th scope="col">Mode</th><th scope="col">Pitch byte</th><th scope="col">Duty</th><th scope="col">Volume</th></tr>'
       + '<tr><th scope="col" class="sub-head">Index</th><th scope="col" class="sub-head">ABS / REL</th><th scope="col" class="sub-head">¼ semitone</th><th scope="col" class="sub-head">0–255</th><th scope="col" class="sub-head">0–255</th></tr>';
-  const columns = '<col style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(4).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col><col><col><col>');
-  const spacer = seq ? '<tbody class="follow-spacer" aria-hidden="true"><tr><td colspan="13"></td></tr></tbody>' : '';
+  const columns = '<col style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(VOICES.length).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col><col><col><col>');
+  const spacer = seq ? '<tbody class="follow-spacer" aria-hidden="true"><tr><td colspan="'+(1+3*VOICES.length)+'"></td></tr></tbody>' : '';
 
-    const virtual=(id)=>'<tbody class="virtual-spacer" id="'+id+'" aria-hidden="true" hidden><tr><td colspan="'+(seq?13:5)+'"></td></tr></tbody>';
+    const virtual=(id)=>'<tbody class="virtual-spacer" id="'+id+'" aria-hidden="true" hidden><tr><td colspan="'+(seq?1+3*VOICES.length:5)+'"></td></tr></tbody>';
     // Macro and sequence rows use different structures; only switch the header and
     // pool when switching tabs, not when changing the pattern within a tab.
     table.innerHTML='<colgroup>'+columns+'</colgroup><thead>'+head+'</thead>'+spacer+virtual('grid-before')
       +'<tbody id="tracker-rows"></tbody>'+virtual('grid-after')+spacer;
-    gridMode=tab;gridRows.clear();gridPool=[];gridRange=null;
+    gridMode=modeKey;gridRows.clear();gridPool=[];gridRange=null;
   }
   if(gridEntry!==entry){
     const focused=document.activeElement;
@@ -1300,7 +1313,7 @@ function pasteGrid(input, text) {
   try {
     for (let y = 0; y < lines.length; y++) {
       const row = start + y;
-      if (row >= rowCount() || offset + lines[y].length > (seq ? 12 : 3)) throw new Error('The pasted cells do not fit in this sheet.');
+      if (row >= rowCount() || offset + lines[y].length > (seq ? VOICES.length*3 : 3)) throw new Error('The pasted cells do not fit in this sheet.');
       for (let x = 0; x < lines[y].length; x++) {
         const column = offset + x;
         const value = lines[y][x].trim();
@@ -1340,7 +1353,50 @@ function updateButtons() {
   updateInspect();
 }
 
+function changeVoiceCount(count){
+  if(!Number.isInteger(count)||count<1||count>MAX_VOICES||count===VOICES.length)return;
+  const apply=()=>{resetTransport(false);update(()=>resizeProjectVoices(project,count));note('Voice count: '+count);};
+  if(count<VOICES.length&&project.patterns.some(p=>p.rows.some(r=>r.slice(count).some(c=>c!=null)))){
+    $('voice-count').value=String(VOICES.length);
+    openDialog('Remove voices?', '<p>Voices '+(count+1)+'–'+VOICES.length+' contain sequence data. Reducing the count removes those cells from all patterns. Undo restores them.</p><div class="dialog-actions"><button id="confirm-voices" class="button">Remove voices</button><button id="cancel-voices" class="button">Cancel</button></div>');
+    $('confirm-voices').addEventListener('click',()=>{$('dialog').close();apply();});
+    $('cancel-voices').addEventListener('click',()=>$('dialog').close());
+  }else apply();
+}
+function syncVoiceLayout(){
+  const count=voiceCount(project);
+  if(count!==VOICES.length){
+    scopeClicks.clear();
+    silence(true);stopAuditions();disposeOscillators();
+    sequenceDestination?.disconnect();
+    for(const bus of voiceBuses)bus.disconnect();
+    for(const analyser of voiceAnalysers)analyser.disconnect();
+    previewBus?.disconnect();previewAnalyser?.disconnect();
+    sequenceDestination=undefined;voiceBuses=[];voiceAnalysers=[];previewBus=undefined;previewAnalyser=undefined;
+    VOICES=voiceLabels(count);
+    for(let i=count;i<MAX_VOICES;i++)mutedVoices[i]=false;
+    if(soloedVoice>=count)soloedVoice=null;
+    selectedVoice=Math.min(selectedVoice,count-1);
+    clock=newClock(count);compareClock=newClock(count);currentFrame=null;meterFrame=null;
+    frames=[];compareFrames=[];invalidateRainTiles();prepareScopes();
+    if(count>4){unifiedRain=true;try{localStorage.setItem('esp32-macro-tracker-unified','true');}catch{}} // first expanded view
+  }
+  const workspace=$('workspace-pane');
+  workspace.style.setProperty('--voice-count',String(count));
+  workspace.classList.toggle('wide-voices',count>4);
+  workspace.dataset.tab=tab;
+  $('tracker').style.setProperty('--voice-count',String(count));
+  $('tracker-brand-subtitle').textContent=count+'-voice PWM sequencer';
+  $('voice-scope-panel').setAttribute('aria-label',count+' individual voice oscilloscopes');
+  updateRainWidth();
+}
+function updateRainWidth(){
+  const wide=VOICES.length>4&&!unifiedRain;
+  $('rain-content').style.minWidth=wide?(chartGutter+VOICES.length*86)+'px':'';
+  $('rain-scroll').classList.toggle('wide-rain',wide);
+}
 function render() {
+  syncVoiceLayout();
   $('project-name').textContent = project.name;
   $('project-name').title = project.name;
   const subtitle = project.subtitle ?? (project.artist ? 'By ' + project.artist : '');
@@ -1366,6 +1422,7 @@ function render() {
 
 function renderRainControls() {
   const items = bankItems();
+  updateRainWidth();
   $('rain-options').innerHTML = `
     <button id="unify-rain" class="button" aria-pressed="${unifiedRain}" title="Overlay all voices on one pitch axis">${unifiedRain?'Unified':'Separate'}</button>
     <select id="pitch-view" class="field-control" aria-label="Rainfall pitch view" title="Smooth: fixed note widths · Smooth-fast: scale cached tiles (widths vary) · Snap: one redraw · 0–255 or Full range: fixed shared pitch axis">
@@ -1393,7 +1450,7 @@ function renderRainControls() {
     }
     $('unify-rain').setAttribute('aria-pressed',String(unifiedRain));$('unify-rain').textContent=unifiedRain?'Unified':'Separate';
     try{localStorage.setItem('esp32-macro-tracker-unified',String(unifiedRain));}catch{}
-    rainVisibleCache=null;
+    rainVisibleCache=null;updateRainWidth();
     requestPlot();
   });
   $('pitch-view').addEventListener('change',event=>{
@@ -1408,7 +1465,7 @@ function renderRainControls() {
     try{localStorage.setItem('esp32-macro-tracker-pitch-view',rainPitchView);}catch{}
     // Only the range cache is invalidated. Existing forecast frames, canvas
     // backing memory, and vertical track positions stay intact.
-    rainVisibleCache=null;
+    rainVisibleCache=null;updateRainWidth();
     requestPlot();
   });
   $('compare').disabled = items.length < 2;
@@ -1431,7 +1488,7 @@ let meterScales = [[0,255]];
 const auditionMeters = Array(AUDITION_COUNT).fill(null);
 const METER_TRAIL = 12;
 const auditionTrails = Array.from({length:AUDITION_COUNT}, () => []);
-// While a song is running, its registers and four voice meters remain song
+// While a song is running, its registers and voice meters remain song
 // meters. When stopped, show one of the keyboard notes in the selected lane.
 function visualAuditionSlot(voice) {
   if (auditionState[voice]) return voice;
@@ -1511,7 +1568,7 @@ function updateVoiceMeters(shown=meterFrame) {
 function setVoiceHeads() {
   const target = $('rain-voices');
   setClass(target,'unified-meters',unifiedRain);
-  if (!target.children.length) {
+  if (target.children.length!==VOICES.length) {
     target.innerHTML = VOICES.map((role,v)=>`<button class="rain-voice" data-voice="${v}" style="${voiceStyle(v)}"><span data-short="V${v+1}">Voice ${v+1}</span><i class="pitch-meter" aria-hidden="true"><canvas class="meter-trail" aria-hidden="true"></canvas><b></b></i></button>`).join('');
   }
   [...target.children].forEach((button,v)=>{
@@ -1538,7 +1595,7 @@ function refreshMixer() {
 }
 function toggleVoiceMute(voice) {
   const state = muteVoice(mutedVoices,soloedVoice,voice);
-  mutedVoices.splice(0,4,...state.mutes);
+  mutedVoices.splice(0,mutedVoices.length,...state.mutes);
   soloedVoice=state.solo;
   refreshMixer();
 }
@@ -1561,7 +1618,7 @@ function updateScopeControls() {
 }
 
 function simulate(pattern, length) {
-  const state = newClock();
+  const state = newClock(VOICES.length);
   const speed = playbackSpeed(), tempo=playbackTempo();
   // The macro editor is a compact step grid, not an engine-tick grid.
   // Its live keyboard audition and Sequence Rainfall use the real divider.
@@ -1589,7 +1646,7 @@ function refreshPlot() {
   const p=simulate(editPass(pattern),length), c=comparing ? simulate(editPass(comparing),length) : {frames:[],starts:[]};
   preview=p.frames;previewRowStarts=p.starts;
   comparePreview=c.frames;compareRowStarts=c.starts;
-  previewRanges = pitchRanges([preview, comparePreview]);
+  previewRanges = pitchRanges([preview, comparePreview],[],VOICES.length);
   requestPlot();
 }
 
@@ -1699,7 +1756,7 @@ function acquireRainWindow(live,start,end,localBase,localEnd){
 }
 
 function pitchScales(view, compareView,initial=previewRanges) {
-  const ranges=pitchRanges([view,compareView],initial);
+  const ranges=pitchRanges([view,compareView],initial,VOICES.length);
   return (unifiedRain?[unifiedPitchRange(ranges)]:ranges).map(([low, high]) => {
     if (high < low) return [0, 255];
     const padding = Math.max(7, (32 - (high - low)) / 2);
@@ -1764,7 +1821,7 @@ function paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection,styleK
   if(!cached||cached.styleKey!==styleKey||cached.context!==context){
     const items=[];
     const collect=(source,isComparison)=>{
-      for(let voice=0;voice<4;voice++){
+      for(let voice=0;voice<VOICES.length;voice++){
         if(laneCount!==1&&voice!==laneIndex)continue;
         const laneOpacity=voiceMuted(voice)?.18:1;
         for(const frame of source){
@@ -1885,7 +1942,7 @@ function displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey,ca
       // Include overscan pitches in every new tile's source coordinate
       // space; otherwise a later pan could reveal clipped note pixels.
       const basis=tile=>{
-        const ranges=tile.pitchRanges??=pitchRanges([tile.view,tile.compareView]);
+        const ranges=tile.pitchRanges??=pitchRanges([tile.view,tile.compareView],[],VOICES.length);
         const [low,high]=laneCount===1?(ranges.some(([lo,hi])=>hi>=lo)?unifiedPitchRange(ranges):[Infinity,-Infinity]):ranges[laneIndex];
         return pitchProjection(high>=low?[Math.min(scale[0],low-7),Math.max(scale[1],high+7)]:scale,lane);
       };
@@ -1914,7 +1971,7 @@ function drawChart(){
     start:chartStart,offset:chartOffset,localBase:null,localEnd:null,end:chartStart+staticRows+1
   };
   const {tiles,view,compareView}=acquireRainWindow(live,start,end,localBase,localEnd);
-  const laneCount=unifiedRain?1:4,lane=(width-chartGutter)/laneCount;
+  const laneCount=unifiedRain?1:VOICES.length,lane=(width-chartGutter)/laneCount;
   // A fixed lane reference isolates each tile from pitch fit changes.
   // Only the camera transform moves horizontally during playback.
   const scales=fixedPitchScales(rainPitchView,unifiedRain)??(rainVisibleCache.unified===unifiedRain&&rainVisibleCache.scales?rainVisibleCache.scales:live&&songMode()?pitchScales(tiles.flatMap(t=>t.view),tiles.flatMap(t=>t.compareView),[]):pitchScales(view,compareView));
@@ -2055,7 +2112,7 @@ function syncVoiceGains() {
   const now = audioContext.currentTime;
   voiceBuses.forEach((bus, voice) => {
     bus.gain.cancelScheduledValues(now);
-    bus.gain.setValueAtTime(voiceMuted(voice) ? 0 : 1, now);
+    bus.gain.setValueAtTime(voiceMuted(voice) ? 0 : Math.min(1,4/VOICES.length), now);
   });
 }
 
@@ -2090,6 +2147,8 @@ function enableAudio() {
       mixAnalyser = audioContext.createAnalyser();
       mixAnalyser.fftSize = SCOPE_FFT;
       mixAnalyser.connect(audioContext.destination);
+    }
+    if(!sequenceDestination){
       voiceAnalysers = VOICES.map(() => {
         const analyser = audioContext.createAnalyser();
         analyser.fftSize = SCOPE_FFT;
@@ -2102,14 +2161,14 @@ function enableAudio() {
         return bus;
       });
       // Preview notes join only the final mix: they never replace or mute
-      // any song voice nor change the song's four analyser/register lanes.
+      // any song voice nor change the song's analyser/register lanes.
       previewBus = audioContext.createGain();
       previewBus.gain.value = 0;
       previewGainLevel = 0;
       previewAnalyser = audioContext.createAnalyser();
       previewAnalyser.fftSize = SCOPE_FFT;
       previewBus.connect(previewAnalyser).connect(mixAnalyser);
-      sequenceDestination = audioContext.createChannelSplitter(4);
+      sequenceDestination = audioContext.createChannelSplitter(VOICES.length);
       voiceBuses.forEach((bus, voice) => sequenceDestination.connect(bus, voice));
       syncVoiceGains();
     }
@@ -2123,7 +2182,7 @@ function enableAudio() {
         return {oscillator, gain};
       };
       audioVoices = voiceBuses.map(makeVoice);
-      auditionVoices = Array.from({length:AUDITION_COUNT}, (_, voice) => makeVoice(auditionDestination(voice)));
+      auditionVoices = Array.from({length:AUDITION_COUNT}, (_, voice) => voice<SEQUENCE_AUDITIONS&&voice>=VOICES.length?null:makeVoice(auditionDestination(voice)));
     }
     audioContext.resume().catch(audioFailed);
   } catch {
@@ -2132,7 +2191,7 @@ function enableAudio() {
 }
 
 function disposeOscillators() {
-  for (const {oscillator, gain} of [...audioVoices, ...auditionVoices]) {
+  for (const {oscillator, gain} of [...audioVoices, ...auditionVoices].filter(Boolean)) {
     oscillator.stop();
     oscillator.disconnect();
     gain.disconnect();
@@ -2168,12 +2227,13 @@ function soundVoice(sample, output) {
 }
 function soundFrame(frame) {
   if (!audioContext || audioMuted) return;
-  for (let voice = 0; voice < 4; voice++) soundVoice(frame.voices[voice], audioVoices[voice]);
+  for (let voice = 0; voice < VOICES.length; voice++) soundVoice(frame.voices[voice], audioVoices[voice]);
 }
 function requestScope() {
   if (!scopeRequest) scopeRequest = requestAnimationFrame(drawScope);
 }
 
+let scopeHandlersReady=false;
 function prepareScopes() {
   $('scope-registers').innerHTML = VOICES.map((_, v) =>
     '<div class="scope-register scope-control" role="button" tabindex="0" data-scope-voice="' + v + '" data-voice="' + v + '" style="' + voiceStyle(v) + '">' +
@@ -2181,7 +2241,7 @@ function prepareScopes() {
     '<div class="register-line"><span data-register="step">S–</span><span data-register="duty">D–</span><span data-register="volume">V–</span></div></div>').join('');
   $('scope-traces').innerHTML = VOICES.map((_, v) =>
     '<div class="scope-trace scope-control" role="button" tabindex="0" data-scope-voice="' + v + '" style="' + voiceStyle(v) + '"><span class="scope-voice-label">V' + (v+1) + '</span><canvas id="voice-scope-' + v + '" role="img" aria-label="Voice ' + (v+1) + ' waveform" title="Actual voice audio · centered rising edge · 20 ms"></canvas></div>').join('');
-  for (const target of [$('scope-registers'),$('scope-traces')]) {
+  if(!scopeHandlersReady)for (const target of [$('scope-registers'),$('scope-traces')]) {
     target.addEventListener('click',e=>{
       const el=e.target.closest('[data-scope-voice]');if(el)scopeClicks.click(Number(el.dataset.scopeVoice),e.detail);
     });
@@ -2196,6 +2256,7 @@ function prepareScopes() {
       else scopeClicks.click(Number(el.dataset.scopeVoice),0);
     });
   }
+  scopeHandlersReady=true;
   updateScopeControls();
 }
 
@@ -2274,7 +2335,7 @@ function drawScope() {
   const live = !audioMuted && audioContext?.state === 'running'
     && (playing || auditionState.some(Boolean));
   plotScope($('audio-scope'), mixAnalyser, '#d2e2ed', true, live, 'Summed audio waveform');
-  for (let voice = 0; voice < 4; voice++) {
+  for (let voice = 0; voice < VOICES.length; voice++) {
     const preview = visualAuditionSlot(voice) >= SEQUENCE_AUDITIONS;
     plotScope($('voice-scope-' + voice), preview ? previewAnalyser : voiceAnalysers[voice], colors[voice], preview, live,
       preview ? 'Preview chord waveform' : 'Voice ' + (voice+1) + ' waveform');
@@ -2289,7 +2350,7 @@ function auditionDestination(voice) {
 function updatePreviewGain() {
   if (!previewBus || !audioContext) return;
   const notes = auditionState.slice(SEQUENCE_AUDITIONS).filter(Boolean).length;
-  // Reserve headroom for the four independent song voices; only the
+  // Reserve headroom for the independent song voices; only the
   // audition mix changes level when a larger keyboard chord is played.
   const level = notes ? Math.min(.85, 3 / notes) : 0;
   if (level !== previewGainLevel) {
@@ -2416,7 +2477,7 @@ function stopAuditions() {
   });
   if (audioContext) {
     const now = audioContext.currentTime;
-    for (const v of auditionVoices) {
+    for (const v of auditionVoices.filter(Boolean)) {
       v.gain.gain.cancelScheduledValues(now);
       v.gain.gain.setValueAtTime(0, now);
     }
@@ -2450,7 +2511,7 @@ function acceptSequenceFrame(entry) {
 
 function pumpSequenceBuffer() {
   if (!sequenceStream) {
-    sequenceStream = new BufferedStream(audioContext, sequenceDestination, 4, {lookahead: backgroundAudio ? 3 : .25,timingHz:engineHz(project)});
+    sequenceStream = new BufferedStream(audioContext, sequenceDestination, VOICES.length, {lookahead: backgroundAudio ? 3 : .25,timingHz:engineHz(project)});
     renderClock = copyClock(clock);
     renderCompareClock = copyClock(compareClock);
   }
@@ -2602,8 +2663,8 @@ function resetTransport(draw = true) {
   playing = false;
   stopAuditions();
   silence(true);
-  clock = newClock();
-  compareClock = newClock();
+  clock = newClock(VOICES.length);
+  compareClock = newClock(VOICES.length);
   frames = [];
   compareFrames = [];
   currentFrame = null;
@@ -2786,7 +2847,7 @@ function showGuide() {
     <p><strong>Macros.</strong> Edit <code>pitches[256]</code> and <code>duties[256]</code> with ABS or REL on each step. A byte spans 64 semitones in four fine steps each. ABS is an unsigned byte (0–255). REL is a signed byte (−128 to +127) added to the unsigned base, yielding effective pitch −128 to 382 without wrapping. Existing files keep their two’s-complement byte encoding. Sequence pitch also accepts notes such as C4+1.</p>
     <p><strong>Timing.</strong> Set the engine clock in the transport to 12–1920 Hz. A macro uses its own Rate (×1, 1/2, 1/4, 1/8, 1/16, 1/32), holding every step for 1, 2, 4, 8, 16 or 32 engine ticks. Fractional Hz is supported to 0.001 Hz. The sequence advances once per Speed frames (6 = 10 rows/second at 60 Hz, tempo 150). Buffered PCM is required above 60 Hz for exact audio timing. Changing Speed during playback takes effect at the next row. Loop end is exclusive. In a macro it also sets the active length. Duty 0 mutes that step while its macro clock advances. When a finite sequence ends, the macros keep looping. Stop resets all voices to muted.</p>
     <p><strong>Follow-mode.</strong> In Sequence, keep the audible row and the selection centered, with Rainfall aligned beside it. Turn Follow-mode off to browse and edit without moving the cursor automatically.</p>
-    <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Voice color mode uses voice hue, duty saturation (white at extremes) and volume opacity; Duty hue mode maps duty directly to hue, with volume opacity. Macro hue colors by the active macro index consistently across voices, with volume opacity and the same shaded notes. Four individual scopes appear above the editor; the summed mix and live registers are always visible above Rainfall. Click a voice scope or its register to mute/unmute it; double-click to solo/unsolo it, restoring prior mutes. Unified overlays the four voices on one pitch axis. Pitch view lets you choose Smooth (animated pan/zoom), Snap (one redraw per changed range), or Full range (Unified fixed −128…382, no horizontal zoom). Switching back to Separate selects Snap. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
+    <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Choose 1–16 voices in Song order; older projects default to four. More than four independent hardware PWM pitches may require a software mixer / I²S. Voice color mode uses voice hue, duty saturation (white at extremes) and volume opacity; Duty hue mode maps duty directly to hue, with volume opacity. Macro hue colors by the active macro index consistently across voices, with volume opacity and the same shaded notes. Individual voice scopes appear above the editor; the summed mix and live registers are always visible above Rainfall. Click a voice scope or its register to mute/unmute it; double-click to solo/unsolo it, restoring prior mutes. Unified overlays the four voices on one pitch axis. Pitch view lets you choose Smooth (animated pan/zoom), Snap (one redraw per changed range), or Full range (Unified fixed −128…382, no horizontal zoom). Switching back to Separate selects Snap. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
     <p><strong>Piano entry.</strong> In Macros, press piano keys to audition the selected macro on the preview voice. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the bottom row to octave 2 or raise the top row to octave 5. Hold a key to audition the selected Macro at its configured rate, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row. The Play button starts from the cursor when stopped, and the seek bar jumps to a row even while playing.</p>
     <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead (3 seconds while hidden). Playback continues in a background tab or the Macros editor; the browser may still suspend audio when the device sleeps. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison. Stop cancels all scheduled audio, including live audition and release.</p>
     <p><strong>Examples.</strong> Open an original song or a macro experiment from Examples. Each has editable patterns and macros for comparison, playback, and export.</p>
@@ -2876,7 +2937,7 @@ $('tracker').addEventListener('keydown', event => {
     if (target.matches('.cell-input') && ['ArrowLeft','ArrowRight'].includes(event.key)) {
       event.preventDefault();
       const column=Number(target.dataset.voice)*3+seqFields.indexOf(target.dataset.field);
-      const next=Math.max(0,Math.min(11,column+(event.key==='ArrowLeft'?-1:1)));
+      const next=Math.max(0,Math.min(VOICES.length*3-1,column+(event.key==='ArrowLeft'?-1:1)));
       focusSequenceCell(Number(target.dataset.row),Math.floor(next/3),seqFields[next%3]);return;
     }
   }
@@ -2918,7 +2979,7 @@ $('rainfall').addEventListener('click', event => {
   if (!chartGeometry) return;
   const {start, live, offset, lane, view, unified} = chartGeometry;
   const x = event.offsetX;
-  const voice = unified || x < chartGutter ? undefined : Math.max(0, Math.min(3, Math.floor((x - chartGutter) / lane)));
+  const voice = unified || x < chartGutter ? undefined : Math.max(0, Math.min(VOICES.length-1, Math.floor((x - chartGutter) / lane)));
   if (event.offsetY < chartAxis) return;
   const index = Math.floor((event.offsetY - chartAxis + offset) / stepHeight);
   const targetFrame = live ? view.find(frame => plotRow(frame) === start + index) : null;
@@ -3107,7 +3168,7 @@ document.addEventListener('visibilitychange', () => {
   if (playing && wasBuffered !== isBuffered) {
     silence(true);
     rebaseWallClock();
-    if (!isBuffered) soundFrame(currentFrame ?? {voices:[null,null,null,null]});
+    if (!isBuffered) soundFrame(currentFrame ?? {voices:Array(VOICES.length).fill(null)});
   }
   if (playing && wasBuffered && isBuffered && !document.hidden) trimSequenceBuffer();
   if (playing) runClock();
@@ -3138,16 +3199,17 @@ function alignVoiceScopes() {
   const set = (key, value) => {
     if (traces.style.getPropertyValue(key) !== value) traces.style.setProperty(key, value);
   };
-  if (headings.length !== 4) {
+  if (headings.length !== VOICES.length) {
     viewport.style.width = '';
     for (const key of ['--scope-span','--scope-columns','--scope-offset']) traces.style.removeProperty(key);
+    if(VOICES.length>4){set('--scope-span',VOICES.length*100+'px');set('--scope-columns','repeat('+VOICES.length+',100px)');}
     return;
   }
   const rects = headings.map(heading => heading.getBoundingClientRect());
   const left = viewport.getBoundingClientRect().left;
   const width = scroller.clientWidth;
   if (viewport.style.width !== width + 'px') viewport.style.width = width + 'px';
-  set('--scope-span', (rects[3].right - rects[0].left) + 'px');
+  set('--scope-span', (rects.at(-1).right - rects[0].left) + 'px');
   set('--scope-columns', rects.map(r => r.width + 'px').join(' '));
   set('--scope-offset', (rects[0].left - left) + 'px');
 }
