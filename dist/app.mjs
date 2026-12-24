@@ -10,7 +10,7 @@ import {occurrenceForPattern, editOrder, orderHue, transportJump} from './song-o
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
 import {songWindow,songWindowRow,seekHistory} from './song-window.mjs';
 import {RainFrameTiles,RainCanvasTiles,RAIN_TILE_ROWS,rainTileStarts} from './rainfall-tiles.mjs';
-import {RainPitchMotion,projectionRange,rainGlyphExtent,rainGlyphCenter,RAIN_PITCH_VIEWS,fixedPitchScales,pitchMotionEnabled} from './rainfall-pitch.mjs';
+import {RainPitchMotion,pitchProjection,projectionRange,rainGlyphExtent,rainGlyphCenter,RAIN_PITCH_VIEWS,fixedPitchView,fixedPitchScales,pitchMotionEnabled} from './rainfall-pitch.mjs';
 
 const $ = id => document.getElementById(id);
 // Hot-path DOM updates must not invalidate style/layout for unchanged values.
@@ -172,7 +172,7 @@ try {
   if (['default','voice','duty'].includes(savedRainfallMode)) rainfallMode = savedRainfallMode;
   const savedPitchView=localStorage.getItem('esp32-macro-tracker-pitch-view');
   if(RAIN_PITCH_VIEWS.includes(savedPitchView))rainPitchView=savedPitchView;
-  if(rainPitchView==='full')unifiedRain=true;
+  if(fixedPitchView(rainPitchView))unifiedRain=true;
   const saved = localStorage.getItem(snapshotsKey);
   if (saved) {
     snapshots = JSON.parse(saved).flatMap(snapshot => {
@@ -1360,9 +1360,11 @@ function renderRainControls() {
   const items = bankItems();
   $('rain-options').innerHTML = `
     <button id="unify-rain" class="button" aria-pressed="${unifiedRain}" title="Overlay all voices on one pitch axis">${unifiedRain?'Unified':'Separate'}</button>
-    <select id="pitch-view" class="field-control" aria-label="Rainfall pitch view" title="Smooth: pan/zoom animation · Snap: redraw once per target · Full range: lock shared pitch axis">
+    <select id="pitch-view" class="field-control" aria-label="Rainfall pitch view" title="Smooth: fixed note widths · Smooth-fast: scale cached tiles (widths vary) · Snap: one redraw · 0–255 or Full range: fixed shared pitch axis">
       <option value="smooth" ${rainPitchView==='smooth'?'selected':''}>Smooth</option>
+      <option value="smooth-fast" ${rainPitchView==='smooth-fast'?'selected':''}>Smooth-fast</option>
       <option value="snap" ${rainPitchView==='snap'?'selected':''}>Snap</option>
+      <option value="byte" ${rainPitchView==='byte'?'selected':''}>0–255</option>
       <option value="full" ${rainPitchView==='full'?'selected':''}>Full range</option>
     </select>
     <select id="compare" class="field-control" aria-label="Compare ${tab === 'sequence' ? 'pattern' : 'macro'}" title="Overlay another ${tab === 'sequence' ? 'pattern' : 'macro'}">
@@ -1376,7 +1378,7 @@ function renderRainControls() {
     </select>`;
   $('unify-rain').addEventListener('click',()=>{
     unifiedRain=!unifiedRain;
-    if(!unifiedRain&&rainPitchView==='full'){
+    if(!unifiedRain&&fixedPitchView(rainPitchView)){
       rainPitchView='snap';$('pitch-view').value='snap';
       try{localStorage.setItem('esp32-macro-tracker-pitch-view','snap');}catch{}
     }
@@ -1389,7 +1391,7 @@ function renderRainControls() {
     const next=event.target.value;
     if(!RAIN_PITCH_VIEWS.includes(next))return;
     rainPitchView=next;
-    if(next==='full'){
+    if(fixedPitchView(next)){
       unifiedRain=true;
       $('unify-rain').setAttribute('aria-pressed','true');$('unify-rain').textContent='Unified';
       try{localStorage.setItem('esp32-macro-tracker-unified','true');}catch{}
@@ -1759,6 +1761,7 @@ function paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection,styleK
         for(const frame of source){
           const sample=frame.voices[voice];
           if(!sample?.duty||sample.volume===0)continue;
+          if(rainPitchView==='byte'&&(sample.pitch<0||sample.pitch>255))continue;
           const y=(plotRow(frame)+plotFraction(frame)-tile.start)*stepHeight;
           const h=Math.max(1,plotHeight(frame));
           const alpha=laneOpacity*rainfallOpacity(sample.volume,sample.duty,rainfallMode);
@@ -1849,23 +1852,42 @@ function displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey,ca
       // The empty strip supplies the existing eased WAAPI timeline. The visible
       // tile track is its sibling, so glyph widths never inherit scaleX.
       clip.append(strip,track);root.append(clip);
-      return {clip,motion:new RainPitchMotion(strip),pool:new RainCanvasTiles(track),laneWidth:null};
+      return {clip,strip,track,motion:new RainPitchMotion(strip),pool:new RainCanvasTiles(track),laneWidth:null,fast:false};
     });
     rainPitchLayout=laneCount;
   }
   let animating=false;
   const visualScales=rainPitchLanes.map((entry,laneIndex)=>{
-    const {clip,motion,pool}=entry,scale=scales[laneIndex];
+    const {clip,strip,track,motion,pool}=entry,scale=scales[laneIndex];
     if(entry.laneWidth!==lane){clip.style.left=(chartGutter+laneIndex*lane)+'px';clip.style.width=lane+'px';entry.laneWidth=lane;}
+    const fast=rainPitchView==='smooth-fast';
+    // Fast mode explicitly accepts stretched glyphs. Reparent existing
+    // backing stores beneath the compositor camera, without reallocating.
+    if(entry.fast!==fast){
+      (fast?strip:clip).append(track);entry.fast=fast;
+    }
     motion.update(scale,lane,!pitchMotionEnabled(rainPitchView,reducePitchMotion.matches));
     const moving=motion.active();animating||=moving;
-    // Each frame shares exactly one camera projection for all visible
-    // tiles, meters and axis labels. Paint at screen-space scale, not
-    // by stretching a cached bitmap. Static frames retain their pixels.
     const current=motion.sample()??motion.to;
-    pool.display(tiles,{width:lane,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey,capacity,rasterProjection:current},
-      (context,tile,projection)=>paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection,styleKey}));
-    return projectionRange(current);
+    const tileStyle=styleKey+(fast?':fast':rainPitchView==='byte'?':byte':':raster');
+    const paint=(context,tile,projection)=>paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection,styleKey:tileStyle});
+    const options={width:lane,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey:tileStyle,capacity};
+    if(fast){
+      // Include overscan pitches in every new tile's source coordinate
+      // space; otherwise a later pan could reveal clipped note pixels.
+      const basis=tile=>{
+        const ranges=tile.pitchRanges??=pitchRanges([tile.view,tile.compareView]);
+        const [low,high]=laneCount===1?(ranges.some(([lo,hi])=>hi>=lo)?unifiedPitchRange(ranges):[Infinity,-Infinity]):ranges[laneIndex];
+        return pitchProjection(high>=low?[Math.min(scale[0],low-7),Math.max(scale[1],high+7)]:scale,lane);
+      };
+      // The wrapper animates one affine transform per lane. Existing
+      // tile pixels and child transforms stay unchanged even after settle.
+      pool.display(tiles,{...options,projection:{target:motion.reference,basis,settled:false}},paint);
+    }else{
+      // Accurate mode paints fixed-width glyphs at the actual camera.
+      pool.display(tiles,{...options,rasterProjection:current},paint);
+    }
+    return fixedPitchView(rainPitchView)?scale:projectionRange(current);
   });
   if(animating)requestPlot();
   return visualScales;

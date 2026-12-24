@@ -1,10 +1,12 @@
 import {MIN_EFFECTIVE_PITCH,MAX_EFFECTIVE_PITCH} from './engine.mjs';
 
-export const RAIN_PITCH_VIEWS = ['smooth','snap','full'];
+export const RAIN_PITCH_VIEWS = ['smooth','smooth-fast','snap','byte','full'];
 const FULL_RANGE=Object.freeze([MIN_EFFECTIVE_PITCH,MAX_EFFECTIVE_PITCH]);
 const FULL_ONE=Object.freeze([FULL_RANGE]);
-export const fixedPitchScales=(mode,unified)=>mode==='full'&&unified?FULL_ONE:null;
-export const pitchMotionEnabled=(mode,reduced=false)=>mode==='smooth'&&!reduced;
+const BYTE_ONE=Object.freeze([Object.freeze([0,255])]);
+export const fixedPitchView=mode=>mode==='full'||mode==='byte';
+export const fixedPitchScales=(mode,unified)=>unified?(mode==='full'?FULL_ONE:mode==='byte'?BYTE_ONE:null):null;
+export const pitchMotionEnabled=(mode,reduced=false)=>(mode==='smooth'||mode==='smooth-fast')&&!reduced;
 // Pitch is an affine coordinate. Animate only the horizontal foreground
 // strips: the row/grid canvas and the time-axis translation never scale.
 export const RAIN_PITCH_DURATION = 220;

@@ -607,5 +607,5 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
    Rainfall pane. Selects may shrink but never overlap the transport. */
 .rain-options {min-width:0;flex-shrink:1;gap:4px;}
 .rain-options select {min-width:0;}
-#pitch-view {max-width:100px;}
-@media(max-width:580px){.rain-options {flex-wrap:wrap;justify-content:flex-end;gap:3px;} #pitch-view{max-width:88px;}}
+#pitch-view {max-width:114px;}
+@media(max-width:580px){.rain-options {flex-wrap:wrap;justify-content:flex-end;gap:3px;} #pitch-view{max-width:100px;}}

@@ -136,3 +136,28 @@ for(const interval of [[0,500],[20,50],[0,500],[40,42],[40,42]]){
 }
 assert.equal(draws,8);assert.equal(raster.allocations,2);assert.equal(raster.resizes,2);
 console.log('screen-space raster: note widths 12/18px through huge zoom changes; no backing-store churn or static repaint');
+
+
+// Smooth-fast keeps the same backing pixels across arbitrarily large
+// retargets, including after animation settles. Only new tiles repaint.
+const ft={style:{},children:[],append(c){this.children.push(c);c.remove=()=>{this.children=this.children.filter(item=>item!==c)}}};
+const fast=new RainCanvasTiles(ft,()=>({style:{},dataset:{},getContext:()=>({setTransform(){},clearRect(){}})}));
+const fastRef=pitchProjection([20,100],160);
+const ft1=range.acquire([0,16],produce,rowOf);
+let fastPaint=0;
+const fastDraw=(tiles,target)=>fast.display(tiles,{...allOptions,width:160,top:0,styleKey:'fast',projection:{target:fastRef,basis:()=>target,settled:false}},()=>fastPaint++);
+fastDraw(ft1,fastRef);
+const retained=fast.slots.get(16),childTransform=retained.canvas.style.transform;
+for(let i=0;i<120;i++)fastDraw(ft1,pitchProjection([i%60,101+i],160));
+assert.equal(fastPaint,2);
+assert.equal(retained.canvas.style.transform,childTransform);
+const ft2=range.acquire([16,32],produce,rowOf);
+fastDraw(ft2,pitchProjection([-128,382],160));
+assert.equal(fastPaint,3);assert.equal(fast.allocations,2);
+assert.equal(fast.slots.get(16),retained);
+const zoom=pitchTransform(pitchProjection([40,42],160),fastRef);
+assert(zoom.scale>1); // fast deliberately scales glyph widths with pitch
+fast.display(ft2,{...allOptions,width:160,top:0,styleKey:'accurate',rasterProjection:fastRef},()=>fastPaint++);
+assert.equal(fastPaint,5);assert.equal(fast.allocations,2);
+assert([...fast.slots.values()].every(x=>!x.canvas.style.transform.includes('scaleX')));
+console.log('Smooth-fast: 120 retargets, zero raster work; one paint for entering tile, switch back reuses stores');

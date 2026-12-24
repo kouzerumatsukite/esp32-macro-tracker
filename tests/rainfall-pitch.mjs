@@ -57,9 +57,16 @@ console.log('stable reference, pending animation continuity, interrupted camera 
 
 // User setting and OS reduced motion are independent; full range guarantees
 // one invariant projection for every lane until the physical viewport changes.
-const {RAIN_PITCH_VIEWS,fixedPitchScales,pitchMotionEnabled}=await import('../dist/rainfall-pitch.mjs');
-assert.deepEqual(RAIN_PITCH_VIEWS,['smooth','snap','full']);
+const {RAIN_PITCH_VIEWS,fixedPitchView,fixedPitchScales,pitchMotionEnabled}=await import('../dist/rainfall-pitch.mjs');
+assert.deepEqual(RAIN_PITCH_VIEWS,['smooth','smooth-fast','snap','byte','full']);
 assert.equal(pitchMotionEnabled('smooth'),true);assert.equal(pitchMotionEnabled('smooth',true),false);
+assert.equal(pitchMotionEnabled('smooth-fast'),true);
+assert.equal(pitchMotionEnabled('smooth-fast',true),false);
+assert.equal(pitchMotionEnabled('byte'),false);
+assert.equal(fixedPitchView('byte'),true);assert.equal(fixedPitchView('full'),true);
+assert.equal(fixedPitchView('smooth-fast'),false);
+assert.deepEqual(fixedPitchScales('byte',true),[[0,255]]);
+assert.equal(fixedPitchScales('byte',false),null);
 assert.equal(pitchMotionEnabled('snap'),false);assert.equal(pitchMotionEnabled('full'),false);
 assert.deepEqual(fixedPitchScales('full',true),[[-128,382]]);
 assert.equal(fixedPitchScales('full',false),null);
