@@ -424,8 +424,7 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .unified-meters .rain-voice > span { font-size: 0; text-align: center; padding-inline: 2px; }
 .unified-meters .rain-voice > span::after { content: attr(data-short); font-size: .72rem; }
 .unified-meters .rain-voice .pitch-meter { margin: 0 9px; height: 14px; }
-.pitch-meter .meter-ghosts { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
-.pitch-meter .meter-ghost { position: absolute; top: 2px; bottom: 2px; width: 10px; transform: translateX(-50%); border-radius: 3px; background: var(--voice); opacity: 0; }
+.pitch-meter .meter-trail { position:absolute; inset:0 -7px; width:calc(100% + 14px); height:100%; pointer-events:none; }
 
 /* Playback carousel: blank edge space is not a real pattern row. */
 .tracker .follow-spacer { display:none; }
@@ -460,7 +459,7 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .scope-trace[data-solo=true]::after {content:'SOLO';color:var(--voice);}
 .scope-register[data-solo=true] { color:var(--voice); }
 .rain-voice .pitch-meter b { background:linear-gradient(180deg,#ffffff50,transparent 45%,#00000022),var(--note-color,var(--voice)); box-shadow:0 0 6px color-mix(in srgb,var(--note-color,var(--voice)) 55%,transparent),inset 0 1px #ffffff70; }
-.pitch-meter .meter-ghost { background-image:linear-gradient(180deg,#ffffff30,transparent 45%,#00000022); }
+
 .duty-key.sat-key {background:linear-gradient(90deg,#fff,var(--mint),#fff);}
 .duty-key.hue-key {background:linear-gradient(90deg,#db3838,#dada38,#38db38,#38dbdb,#3838db,#db38db);}
 .rain-key {min-width:0;flex-wrap:wrap;}

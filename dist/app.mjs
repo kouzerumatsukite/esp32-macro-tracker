@@ -9,6 +9,12 @@ import {BufferedStream} from './audio-buffer.mjs';
 import {occurrenceForPattern, editOrder, orderHue, transportJump} from './song-order-controls.mjs';
 
 const $ = id => document.getElementById(id);
+// Hot-path DOM updates must not invalidate style/layout for unchanged values.
+const setText = (node,value) => { if (node.textContent !== String(value)) node.textContent = value; };
+const setAttr = (node,key,value) => { const next=String(value); if(node.getAttribute(key)!==next) node.setAttribute(key,next); };
+const setStyle = (node,key,value) => { const next=String(value); if(node.style.getPropertyValue(key)!==next) node.style.setProperty(key,next); };
+const setValue = (node,key,value) => { if(node[key]!==value) node[key]=value; };
+const setClass = (node,key,on) => { if(node.classList.contains(key)!==Boolean(on)) node.classList.toggle(key,Boolean(on)); };
 const icon = name => '<svg aria-hidden="true"><use href="#i-' + name + '"/></svg>';
 const escape = value => String(value).replace(/[&<>"']/g, char => (
   {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]
@@ -58,6 +64,7 @@ let compareRowStarts = [];
 let previewRanges = [];
 let chartGeometry;
 let chartRequest;
+let transportPaintPending=false;
 let statusTimer;
 let storageOK = true;
 let past = [];
@@ -444,14 +451,14 @@ function updateSongPosition() {
   const label = $('song-position');
   const frame = currentFrame;
   if (label) {
-    if (!transportSongMode()) label.textContent = 'Selected pattern only';
+    if (!transportSongMode()) setText(label,'Selected pattern only');
     else {
       const index = selectedSongOrderIndex();
-      label.textContent = frame?.orderIndex != null
+      setText(label,frame?.orderIndex != null
         ? patternId(frame.patternIndex) + ' · ' + (frame.orderIndex + 1) + '/' + project.songOrder.length
         : frame ? 'Macro tail' : index >= 0
           ? patternId(project.songOrder[index]) + ' · ' + (index + 1) + '/' + project.songOrder.length
-          : 'Pattern not in order';
+          : 'Pattern not in order');
     }
   }
   const active = transportSongMode() && frame?.orderIndex != null ? frame.orderIndex : -1;
@@ -942,7 +949,7 @@ function followingRow() {
 function setFollowPadding(active) {
   const box = $('grid-scroll');
   const wasActive = box.classList.contains('follow-active');
-  box.classList.toggle('follow-active', active);
+  setClass(box,'follow-active',active);
   if (active) {
     const header = $('tracker').tHead.offsetHeight;
     const pad = Math.max(0, (box.clientHeight - header - stepHeight) / 2);
@@ -1198,42 +1205,72 @@ function recordAuditionMeter(voice, sample) {
   trail.push(sample);
   if (trail.length > METER_TRAIL + 1) trail.shift();
 }
-function updateVoiceMeters() {
-  [...$('rain-voices').children].forEach((button, voice) => {
-    const slot = visualAuditionSlot(voice);
-    const sample = slot >= 0 ? auditionMeters[slot] : meterFrame?.voices[voice];
-    const audible = (slot >= SEQUENCE_AUDITIONS || !voiceMuted(voice)) && sample?.duty > 0 && (sample.volume ?? 255) > 0;
-    const pitch = sample?.pitch ?? 0;
-    const [low, high] = meterScales[unifiedRain ? 0 : voice] ?? [0,255];
-    const position = Math.max(0, Math.min(1, (pitch-low)/(high-low || 1)));
-    button.style.setProperty('--pitch-position', (position * 100) + '%');
-    const history = slot >= 0 ? auditionTrails[slot].slice(0,-1).map(s => s) :
-      currentFrame ? frames.slice(-METER_TRAIL-1,-1).map(f => f.voices[voice]) : [];
-    const ghosts = button.querySelectorAll('.meter-ghost');
-    ghosts.forEach((ghost, i) => {
-      const age = i + 1;
-      const old = history[history.length - age];
-      if (!old?.duty || old.volume === 0 || (slot < SEQUENCE_AUDITIONS && voiceMuted(voice))) { ghost.style.opacity = '0'; return; }
-      const x = Math.max(0, Math.min(1, (old.pitch-low)/(high-low || 1)));
-      ghost.style.left = (x*100) + '%';
-      ghost.style.backgroundColor = rainfallColor(voice,old.duty,rainfallMode);
-      ghost.style.opacity = String((1-age/(METER_TRAIL+1)) * .72 * rainfallOpacity(old.volume,old.duty,rainfallMode));
-    });
-
-    button.style.setProperty('--brightness', audible ? rainfallOpacity(sample.volume,sample.duty,rainfallMode) : 0);
-    button.style.setProperty('--note-color', rainfallColor(voice,sample?.duty??0,rainfallMode));
-    button.style.setProperty('--volume-level', (audible ? (sample.volume ?? 255) / 255 * 100 : 0) + '%');
-    button.classList.toggle('meter-idle', !audible);
-    const detail = audible ? pitchLabel(pitch) + ' · duty ' + sample.duty + '/255 · volume ' + (sample.volume ?? 255) + '/255' : voiceMuted(voice) ? 'Muted' : 'Idle';
-    button.title = (voiceMuted(voice) ? 'Unmute' : 'Mute') + ' Voice ' + (voice + 1) + ' · ' + detail + ' · Shift-click to select';
-    button.setAttribute('aria-label', button.title);
-  });
+// Render the twelve historical dots per voice into one small canvas instead
+// of writing up to 144 CSS properties on 48 individual ghost elements each tick.
+// The current marker remains CSS, preserving the existing glow and focus state.
+const meterTrailCache = new WeakMap();
+function drawMeterTrail({canvas,width,height},voice,history,liveHistory,low,high,muted) {
+  if(!width || !height)return;
+  const dpr=window.devicePixelRatio||1, w=Math.round(width*dpr), h=Math.round(height*dpr);
+  const dots=[];
+  for(let age=1;age<=METER_TRAIL;age++){
+    const item=history[history.length-1-age];
+    const old=liveHistory?item?.voices[voice]:item;
+    if(muted||!old?.duty||old.volume===0)continue;
+    dots.push([Math.max(0,Math.min(1,(old.pitch-low)/(high-low||1))),rainfallColor(voice,old.duty,rainfallMode),(1-age/(METER_TRAIL+1))*.72*rainfallOpacity(old.volume,old.duty,rainfallMode)]);
+  }
+  const signature=JSON.stringify([w,h,dots]);
+  if(meterTrailCache.get(canvas)===signature)return;
+  meterTrailCache.set(canvas,signature);
+  if(canvas.width!==w)canvas.width=w;
+  if(canvas.height!==h)canvas.height=h;
+  const ctx=canvas.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,width,height);
+  // CSS ghosts were 10px wide and inset 2px vertically. Canvas has
+  // seven extra pixels on each side to preserve the overhanging markers.
+  const y=2,bh=Math.max(1,height-4),shade=ctx.createLinearGradient(0,y,0,y+bh);
+  shade.addColorStop(0,'#ffffff30');shade.addColorStop(.45,'#ffffff00');shade.addColorStop(1,'#00000022');
+  for(const [pos,color,opacity] of dots){
+    ctx.globalAlpha=opacity;
+    const x=7+pos*(width-14)-5;
+    ctx.fillStyle=color;
+    ctx.beginPath();ctx.roundRect(x,y,10,bh,Math.min(3,bh/2));ctx.fill();
+    ctx.fillStyle=shade;ctx.fill();
+  }
+  ctx.globalAlpha=1;
+}
+function updateVoiceMeters(shown=meterFrame) {
+  const buttons=$('rain-voices').children;
+  // Batch geometry reads before any style writes to avoid forced layout per voice.
+  const geometry=Array.from(buttons,button=>{const canvas=button.querySelector('.meter-trail');return {canvas,width:canvas.clientWidth,height:canvas.clientHeight};});
+  for(let voice=0;voice<buttons.length;voice++){
+    const button=buttons[voice], slot=visualAuditionSlot(voice);
+    const sample=slot>=0?auditionMeters[slot]:meterFrame?.voices[voice];
+    const muted=slot<SEQUENCE_AUDITIONS&&voiceMuted(voice);
+    const audible=!muted&&sample?.duty>0&&(sample.volume??255)>0;
+    const pitch=sample?.pitch??0;
+    const [low,high]=meterScales[unifiedRain?0:voice]??[0,255];
+    const position=Math.max(0,Math.min(1,(pitch-low)/(high-low||1)));
+    const history=slot>=0?auditionTrails[slot]:currentFrame?frames:[];
+    drawMeterTrail(geometry[voice],voice,history,slot<0,low,high,muted);
+    setStyle(button,'--pitch-position',(position*100)+'%');
+    setStyle(button,'--brightness',audible?rainfallOpacity(sample.volume,sample.duty,rainfallMode):0);
+    setStyle(button,'--note-color',rainfallColor(voice,sample?.duty??0,rainfallMode));
+    setStyle(button,'--volume-level',(audible?(sample.volume??255)/255*100:0)+'%');
+    setClass(button,'meter-idle',!audible);
+    const detail=audible?pitchLabel(pitch)+' · duty '+sample.duty+'/255 · volume '+(sample.volume??255)+'/255':voiceMuted(voice)?'Muted':'Idle';
+    const label=(voiceMuted(voice)?'Unmute':'Mute')+' Voice '+(voice+1)+' · '+detail+' · Shift-click to select';
+    setAttr(button,'aria-label',label);
+    const visible=shown?.voices[voice];
+    setValue(button,'title',(voiceMuted(voice)?'Unmute':'Mute')+' voice · '+(visible?VOICES[voice]+' · '+macroId(visible.macro)+' · macro step '+digits(visible.step)+' · duty '+visible.duty+' · volume '+(visible.volume??255):VOICES[voice]));
+  }
 }
 function setVoiceHeads() {
   const target = $('rain-voices');
-  target.classList.toggle('unified-meters', unifiedRain);
+  setClass(target,'unified-meters',unifiedRain);
   if (!target.children.length) {
-    target.innerHTML = VOICES.map((role,v)=>`<button class="rain-voice" data-voice="${v}" style="${voiceStyle(v)}"><span data-short="V${v+1}">Voice ${v+1}</span><i class="pitch-meter" aria-hidden="true"><span class="meter-ghosts">${Array.from({length:METER_TRAIL},()=>'<i class="meter-ghost"></i>').join('')}</span><b></b></i></button>`).join('');
+    target.innerHTML = VOICES.map((role,v)=>`<button class="rain-voice" data-voice="${v}" style="${voiceStyle(v)}"><span data-short="V${v+1}">Voice ${v+1}</span><i class="pitch-meter" aria-hidden="true"><canvas class="meter-trail" aria-hidden="true"></canvas><b></b></i></button>`).join('');
   }
   [...target.children].forEach((button,v)=>{
     button.setAttribute('aria-pressed',String(voiceMuted(v)));
@@ -1317,6 +1354,10 @@ function maxChartStart() {
 function requestPlot() {
   if (!chartRequest) chartRequest = requestAnimationFrame(() => {
     chartRequest = 0;
+    if(transportPaintPending){
+      transportPaintPending=false;
+      followSongPattern(); updatePlayingRow(); updateTransportReadout();
+    }
     drawChart();
   });
 }
@@ -1540,23 +1581,18 @@ function drawChart() {
   context.fillStyle = '#354050';
   context.fillRect(0, 30, width, 1);
   context.fillRect(0, chartAxis - 1, width, 1);
-  $('chart-empty').hidden = visible || compared;
+  setValue($('chart-empty'),'hidden',visible||compared);
   const shown = live ? currentFrame : preview[previewRowStarts[selected]];
   meterFrame = currentFrame ?? shown;
   meterScales = scales;
-  $('rain-voices').classList.toggle('unified-meters', unifiedRain);
-  updateVoiceMeters();
-  [...$('rain-voices').children].forEach((button, voice) => {
-    const sample = shown?.voices[voice];
-
-    button.title = (voiceMuted(voice)?'Unmute':'Mute') + ' voice · ' + (sample ? VOICES[voice] + ' · ' + macroId(sample.macro) + ' · macro step ' + digits(sample.step) + ' · duty ' + sample.duty + ' · volume ' + (sample.volume ?? 255) : VOICES[voice]);
-  });
-  $('legend-key').className = 'duty-key ' + (rainfallMode === 'default' ? (compareIndex !== null ? 'compare' : '') : rainfallMode === 'voice' ? 'sat-key' : 'hue-key');
+  setClass($('rain-voices'),'unified-meters',unifiedRain);
+  updateVoiceMeters(shown);
+  setValue($('legend-key'),'className','duty-key '+(rainfallMode==='default'?(compareIndex!==null?'compare':''):rainfallMode==='voice'?'sat-key':'hue-key'));
   const mapping = rainfallMode === 'default' ? 'Brightness = duty' : (rainfallMode === 'voice' ? 'Voice = color · Duty = saturation' : 'Duty = hue') + ' · Volume = opacity';
-  $('legend-text').textContent = mapping + (compareIndex !== null ? ' · Outline = comparison' : '');
-  $('rain-position').textContent = live
+  setText($('legend-text'),mapping+(compareIndex!==null?' · Outline = comparison':''));
+  setText($('rain-position'),live
     ? tab === 'macro' ? 'Macro step ' + digits(chartCursor(shown) ?? 0) : (songMode() && shown.patternIndex != null ? patternId(shown.patternIndex) + ' · ' : '') + 'Tick ' + digits(shown.tick, 4)
-    : (tab === 'macro' ? 'Macro' : 'Sequence') + ' preview · ' + digits(start) + '–' + digits(start + Math.max(0, (view.length ? plotRow(view.at(-1)) - start : 0)));
+    : (tab === 'macro' ? 'Macro' : 'Sequence') + ' preview · ' + digits(start) + '–' + digits(start + Math.max(0, (view.length ? plotRow(view.at(-1)) - start : 0))));
 }
 
 function followSongPattern() {
@@ -1577,8 +1613,8 @@ function followSongPattern() {
 
 function updatePlayingRow(follow = true) {
   if (tab === 'macro') {
-    playingRow(lastPlayingRow)?.classList.remove('playing');
-    lastPlayingRow = null; setFollowPadding(false); return;
+    if(lastPlayingRow!==null)playingRow(lastPlayingRow)?.classList.remove('playing');
+    lastPlayingRow = null; if($('grid-scroll').classList.contains('follow-active'))setFollowPadding(false); return;
   }
   const row = songMode() && currentFrame?.patternIndex !== patternIndex ? null : chartCursor(currentFrame) ?? null;
   const changed = lastPlayingRow !== row;
@@ -1588,7 +1624,7 @@ function updatePlayingRow(follow = true) {
     lastPlayingRow = row;
   }
   const active = followingRow();
-  const paddingChanged = setFollowPadding(active);
+  const paddingChanged = $('grid-scroll').classList.contains('follow-active') !== Boolean(active) ? setFollowPadding(active) : false;
   if (follow && active && (changed || paddingChanged || selected !== row)) centerFollowRow(row);
 
 }
@@ -1608,14 +1644,14 @@ function updateTransport() {
 function updateTransportReadout() {
   requestScope();
   const row = currentFrame?.row;
-  $('seq-step').textContent = row == null ? '---' : digits(row);
-  $('tick').textContent = digits(currentFrame?.tick ?? 0, 4);
+  setText($('seq-step'),row == null ? '---' : digits(row));
+  setText($('tick'),digits(currentFrame?.tick ?? 0, 4));
   updateSongPosition();
   updateSeekReadout();
-  $('status-dot').classList.toggle('active', playing);
-  $('play-status').textContent = playing
+  setClass($('status-dot'),'active',playing);
+  setText($('play-status'),playing
     ? currentFrame?.row === null ? 'Macro tail' : 'Playing'
-    : currentFrame ? 'Paused' : 'Stopped';
+    : currentFrame ? 'Paused' : 'Stopped');
 }
 
 function syncVoiceGains() {
@@ -1781,10 +1817,10 @@ function updateScopeRegisters() {
     value('step', sample?.step == null ? 'S–' : 'S' + sample.step);
     value('duty', sample?.duty == null ? 'D–' : 'D' + sample.duty);
     value('volume', sample?.volume == null ? 'V–' : 'V' + sample.volume);
-    card.dataset.muted = String(muted);
-    card.title = 'Click to mute/unmute · Double-click to solo/unsolo · Voice ' + (voice+1) + (muted ? ' (muted)' : '') + (sample
+    setAttr(card,'data-muted',muted);
+    setValue(card,'title','Click to mute/unmute · Double-click to solo/unsolo · Voice ' + (voice+1) + (muted ? ' (muted)' : '') + (sample
       ? ' · pitch ' + pitchLabel(sample.pitch) + ' (byte ' + sample.pitch + ') · macro ' + macroId(sample.macro) +
-        ' · step ' + sample.step + ' · duty ' + sample.duty + '/255 · volume ' + (sample.volume ?? 255) + '/255' : ' · idle');
+        ' · step ' + sample.step + ' · duty ' + sample.duty + '/255 · volume ' + (sample.volume ?? 255) + '/255' : ' · idle'));
   });
 }
 
@@ -1838,7 +1874,6 @@ function drawScope() {
   const mix = $('scope-mix'), traces = $('scope-traces');
   if (!mix || !traces) return;
   updateScopeRegisters();
-  updateScopeControls();
   const live = !audioMuted && audioContext?.state === 'running'
     && (playing || auditionState.some(Boolean));
   plotScope($('audio-scope'), mixAnalyser, '#d2e2ed', true, live, 'Summed audio waveform');
@@ -2061,9 +2096,7 @@ function runClock() {
     if (!sequenceUsesBuffer() && audioMode === 'oscillator') soundFrame(currentFrame);
   }
   if (!document.hidden) {
-    followSongPattern();
-    updatePlayingRow();
-    updateTransportReadout();
+    transportPaintPending=true;
     requestPlot();
   }
 }
@@ -2084,14 +2117,14 @@ function updateSeekReadout() {
   const slider = $('seek-position'), output = $('seek-time');
   if (!slider || !output) return;
   const timeline = seekTimeline();
-  slider.max = Math.max(0, timeline.rows.length - 1);
+  setValue(slider,'max',String(Math.max(0,timeline.rows.length-1)));
   const found = currentFrame?.row == null ? 0 : (transportSongMode()
     ? timeline.starts[currentFrame.orderIndex] + currentFrame.row : currentFrame.row);
   const index = Math.max(0, Math.min(slider.max, found || 0));
-  if (!seekDragging) slider.value = index;
+  if (!seekDragging) setValue(slider,'value',String(index));
   const dest = timeline.rows[Number(slider.value)];
-  output.textContent = formatSongTime((dest?.tick ?? 0) + (!seekDragging ? currentFrame?.frameInRow ?? 0 : 0)) + ' / ' + formatSongTime(timeline.ticks);
-  slider.setAttribute('aria-valuetext', output.textContent + (dest ? ' · ' + patternId(dest.patternIndex) + ' row ' + digits(dest.row) : ''));
+  setText(output,formatSongTime((dest?.tick ?? 0) + (!seekDragging ? currentFrame?.frameInRow ?? 0 : 0)) + ' / ' + formatSongTime(timeline.ticks));
+  setAttr(slider,'aria-valuetext',output.textContent + (dest ? ' · ' + patternId(dest.patternIndex) + ' row ' + digits(dest.row) : ''));
 }
 
 function resumeTransport() {
