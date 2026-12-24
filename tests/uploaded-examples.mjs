@@ -12,6 +12,7 @@ const expected=[
  ['no-bar-twice','No Bar Twice','noBarTwice','bb774cfbb88b7e47c47c4647c031cae7f2a48c8769910a1ee93643882532bdc6'],
  ['neon-tail','Neon Tail','neonTail','bc89f69ff5f849220e7352a4b99acf2ad56d8960f1b4a16e726a48c8d484f03e'],
  ['rain-cafe-v2','Rainy Café v2','rainyCafe','b482821afa6d36b00933bd35829bf810b5eaa7aea548815144bb8daac65bb982'],
+ ['small-fox-overture','Overture for a Small Fox','smallFoxOverture','6ea31b9155e6f0062523d446f5e80f59864ab42d520bb31d7c13d1ff91745a76'],
  ['afterglow','Afterglow','afterglow','923a7b7f90a1b88eaba226dfe86496ace6ccee4b70df96c8f3f26c4ed317181d']
 ];
 assert.equal(uploadedExamples.length,expected.length+4);
@@ -69,5 +70,9 @@ const cafe=readFileSync(new URL('../dist/rain-cafe.mjs',import.meta.url));
 assert.equal(createHash('sha256').update(cafe).digest('hex'),'e7666daf3b214b50c5e234bb1246f0bec3bad9cb83a00b581fc0c083aee79ed4');
 assert.match(cafe.toString('utf8'),/export function rainyCafe\(/);
 assert.match(cafe.toString('utf8'),/timingHz:960,framesPerRow:31,tempo:151/);
+const overture=readFileSync(new URL('../dist/small-fox-overture.mjs',import.meta.url),'utf8');
+assert.match(overture,/CLOCK=1920, TICKS=40, LINK=6, VOICES=16/);
+assert.match(overture,/voiceCount:VOICES,timingHz:CLOCK,framesPerRow:TICKS/);
+assert.deepEqual(uploadedExamples.find(e=>e.id==='small-fox-overture').meta,['16 voices','1920 Hz','40 frames/row']);
 assert.equal(initialProject().name,'The Long Way Home');
-console.log('PASS: 10 byte-identical uploaded example sources, unique credited lazy catalog entries, unchanged default project');
+console.log('PASS: 11 byte-identical uploaded example sources, unique credited lazy catalog entries, unchanged default project');
