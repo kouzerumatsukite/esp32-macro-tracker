@@ -602,3 +602,10 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .clock-input input {width:7.5ch;min-width:0;padding:1px 3px;text-align:right;font:600 1rem var(--mono);color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:4px;}
 .macro-rate-control select {max-width:7ch;}
 .macro-rate-control {white-space:nowrap;}
+
+/* Keep the additional pitch-view control compact, including a narrow
+   Rainfall pane. Selects may shrink but never overlap the transport. */
+.rain-options {min-width:0;flex-shrink:1;gap:4px;}
+.rain-options select {min-width:0;}
+#pitch-view {max-width:100px;}
+@media(max-width:580px){.rain-options {flex-wrap:wrap;justify-content:flex-end;gap:3px;} #pitch-view{max-width:88px;}}

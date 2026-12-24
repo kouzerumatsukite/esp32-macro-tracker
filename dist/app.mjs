@@ -10,7 +10,7 @@ import {occurrenceForPattern, editOrder, orderHue, transportJump} from './song-o
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
 import {songWindow,songWindowRow,seekHistory} from './song-window.mjs';
 import {RainFrameTiles,RainCanvasTiles,RAIN_TILE_ROWS,rainTileStarts} from './rainfall-tiles.mjs';
-import {RainPitchMotion,projectionRange,rainGlyphExtent,rainGlyphCenter} from './rainfall-pitch.mjs';
+import {RainPitchMotion,projectionRange,rainGlyphExtent,rainGlyphCenter,RAIN_PITCH_VIEWS,fixedPitchScales,pitchMotionEnabled} from './rainfall-pitch.mjs';
 
 const $ = id => document.getElementById(id);
 // Hot-path DOM updates must not invalidate style/layout for unchanged values.
@@ -83,6 +83,7 @@ let selectedVoice = 0;
 let base = 144;
 let compareIndex = null;
 let rainfallMode = 'default';
+let rainPitchView='smooth';
 let unifiedRain = false;
 const mutedVoices = [false,false,false,false];
 let soloedVoice = null;
@@ -169,6 +170,9 @@ try {
   if (localStorage.getItem('esp32-macro-tracker-audio') === 'oscillator') audioMode = 'oscillator';
   const savedRainfallMode = localStorage.getItem('esp32-macro-tracker-rainfall-color');
   if (['default','voice','duty'].includes(savedRainfallMode)) rainfallMode = savedRainfallMode;
+  const savedPitchView=localStorage.getItem('esp32-macro-tracker-pitch-view');
+  if(RAIN_PITCH_VIEWS.includes(savedPitchView))rainPitchView=savedPitchView;
+  if(rainPitchView==='full')unifiedRain=true;
   const saved = localStorage.getItem(snapshotsKey);
   if (saved) {
     snapshots = JSON.parse(saved).flatMap(snapshot => {
@@ -1356,6 +1360,11 @@ function renderRainControls() {
   const items = bankItems();
   $('rain-options').innerHTML = `
     <button id="unify-rain" class="button" aria-pressed="${unifiedRain}" title="Overlay all voices on one pitch axis">${unifiedRain?'Unified':'Separate'}</button>
+    <select id="pitch-view" class="field-control" aria-label="Rainfall pitch view" title="Smooth: pan/zoom animation · Snap: redraw once per target · Full range: lock shared pitch axis">
+      <option value="smooth" ${rainPitchView==='smooth'?'selected':''}>Smooth</option>
+      <option value="snap" ${rainPitchView==='snap'?'selected':''}>Snap</option>
+      <option value="full" ${rainPitchView==='full'?'selected':''}>Full range</option>
+    </select>
     <select id="compare" class="field-control" aria-label="Compare ${tab === 'sequence' ? 'pattern' : 'macro'}" title="Overlay another ${tab === 'sequence' ? 'pattern' : 'macro'}">
       <option value="">Compare${items.length > 1 ? '…' : ''}</option>
       ${items.map((item, i) => i === itemIndex() ? '' : '<option value="' + i + '"' + (i === compareIndex ? ' selected' : '') + '>' + escape(item.name) + '</option>').join('')}
@@ -1367,8 +1376,28 @@ function renderRainControls() {
     </select>`;
   $('unify-rain').addEventListener('click',()=>{
     unifiedRain=!unifiedRain;
+    if(!unifiedRain&&rainPitchView==='full'){
+      rainPitchView='snap';$('pitch-view').value='snap';
+      try{localStorage.setItem('esp32-macro-tracker-pitch-view','snap');}catch{}
+    }
     $('unify-rain').setAttribute('aria-pressed',String(unifiedRain));$('unify-rain').textContent=unifiedRain?'Unified':'Separate';
     try{localStorage.setItem('esp32-macro-tracker-unified',String(unifiedRain));}catch{}
+    rainVisibleCache=null;
+    requestPlot();
+  });
+  $('pitch-view').addEventListener('change',event=>{
+    const next=event.target.value;
+    if(!RAIN_PITCH_VIEWS.includes(next))return;
+    rainPitchView=next;
+    if(next==='full'){
+      unifiedRain=true;
+      $('unify-rain').setAttribute('aria-pressed','true');$('unify-rain').textContent='Unified';
+      try{localStorage.setItem('esp32-macro-tracker-unified','true');}catch{}
+    }
+    try{localStorage.setItem('esp32-macro-tracker-pitch-view',rainPitchView);}catch{}
+    // Only the range cache is invalidated. Existing forecast frames, canvas
+    // backing memory, and vertical track positions stay intact.
+    rainVisibleCache=null;
     requestPlot();
   });
   $('compare').disabled = items.length < 2;
@@ -1654,7 +1683,7 @@ function acquireRainWindow(live,start,end,localBase,localEnd){
     for(const frame of tile.compareView)if(plotRow(frame)>=start&&plotRow(frame)<end)compareView.push(frame);
   }
   const sameTiles=cache&&tiles.length===cache.tiles.length&&tiles.every((tile,i)=>tile===cache.tiles[i])&&cache.unified===unifiedRain;
-  const scales=continuous?(sameTiles?cache.scales:pitchScales(tiles.flatMap(t=>t.view),tiles.flatMap(t=>t.compareView),[])):pitchScales(view,compareView);
+  const scales=fixedPitchScales(rainPitchView,unifiedRain)??(continuous?(sameTiles?cache.scales:pitchScales(tiles.flatMap(t=>t.view),tiles.flatMap(t=>t.compareView),[])):pitchScales(view,compareView));
   return rainVisibleCache={start,end,tiles,view,compareView,unified:unifiedRain,scales};
 }
 
@@ -1828,7 +1857,7 @@ function displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey,ca
   const visualScales=rainPitchLanes.map((entry,laneIndex)=>{
     const {clip,motion,pool}=entry,scale=scales[laneIndex];
     if(entry.laneWidth!==lane){clip.style.left=(chartGutter+laneIndex*lane)+'px';clip.style.width=lane+'px';entry.laneWidth=lane;}
-    motion.update(scale,lane,reducePitchMotion.matches);
+    motion.update(scale,lane,!pitchMotionEnabled(rainPitchView,reducePitchMotion.matches));
     const moving=motion.active();animating||=moving;
     // Each frame shares exactly one camera projection for all visible
     // tiles, meters and axis labels. Paint at screen-space scale, not
@@ -1857,7 +1886,7 @@ function drawChart(){
   const laneCount=unifiedRain?1:4,lane=(width-chartGutter)/laneCount;
   // A fixed lane reference isolates each tile from pitch fit changes.
   // Only the camera transform moves horizontally during playback.
-  const scales=rainVisibleCache.unified===unifiedRain&&rainVisibleCache.scales?rainVisibleCache.scales:live&&songMode()?pitchScales(tiles.flatMap(t=>t.view),tiles.flatMap(t=>t.compareView),[]):pitchScales(view,compareView);
+  const scales=fixedPitchScales(rainPitchView,unifiedRain)??(rainVisibleCache.unified===unifiedRain&&rainVisibleCache.scales?rainVisibleCache.scales:live&&songMode()?pitchScales(tiles.flatMap(t=>t.view),tiles.flatMap(t=>t.compareView),[]):pitchScales(view,compareView));
   rainVisibleCache.unified=unifiedRain;rainVisibleCache.scales=scales;
   chartGeometry={start,offset,lane,live,view,unified:unifiedRain};
   const top=start+offset/stepHeight;
@@ -2730,7 +2759,7 @@ function showGuide() {
     <p><strong>Macros.</strong> Edit <code>pitches[256]</code> and <code>duties[256]</code> with ABS or REL on each step. A byte spans 64 semitones in four fine steps each. ABS is an unsigned byte (0–255). REL is a signed byte (−128 to +127) added to the unsigned base, yielding effective pitch −128 to 382 without wrapping. Existing files keep their two’s-complement byte encoding. Sequence pitch also accepts notes such as C4+1.</p>
     <p><strong>Timing.</strong> Set the engine clock in the transport to 12–1000 Hz. A macro uses its own Rate (×1, 1/2, 1/4, 1/8, 1/16), holding every step for 1, 2, 4, 8 or 16 engine ticks. Fractional Hz is supported to 0.001 Hz. The sequence advances once per Speed frames (6 = 10 rows/second at 60 Hz, tempo 150). Buffered PCM is required above 60 Hz for exact audio timing. Changing Speed during playback takes effect at the next row. Loop end is exclusive. In a macro it also sets the active length. Duty 0 mutes that step while its macro clock advances. When a finite sequence ends, the macros keep looping. Stop resets all voices to muted.</p>
     <p><strong>Follow-mode.</strong> In Sequence, keep the audible row and the selection centered, with Rainfall aligned beside it. Turn Follow-mode off to browse and edit without moving the cursor automatically.</p>
-    <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Voice color mode uses voice hue, duty saturation (white at extremes) and volume opacity; Duty hue mode maps duty directly to hue, with volume opacity. Four individual scopes appear above the editor; the summed mix and live registers are always visible above Rainfall. Click a voice scope or its register to mute/unmute it; double-click to solo/unsolo it, restoring prior mutes. Unified overlays the four voices on one pitch axis. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
+    <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Voice color mode uses voice hue, duty saturation (white at extremes) and volume opacity; Duty hue mode maps duty directly to hue, with volume opacity. Four individual scopes appear above the editor; the summed mix and live registers are always visible above Rainfall. Click a voice scope or its register to mute/unmute it; double-click to solo/unsolo it, restoring prior mutes. Unified overlays the four voices on one pitch axis. Pitch view lets you choose Smooth (animated pan/zoom), Snap (one redraw per changed range), or Full range (Unified fixed −128…382, no horizontal zoom). Switching back to Separate selects Snap. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
     <p><strong>Piano entry.</strong> In Macros, press piano keys to audition the selected macro on the preview voice. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the bottom row to octave 2 or raise the top row to octave 5. Hold a key to audition the selected Macro at its configured rate, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row. The Play button starts from the cursor when stopped, and the seek bar jumps to a row even while playing.</p>
     <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead (3 seconds while hidden). Playback continues in a background tab or the Macros editor; the browser may still suspend audio when the device sleeps. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison. Stop cancels all scheduled audio, including live audition and release.</p>
     <p><strong>Examples.</strong> Open an original song or a macro experiment from Examples. Each has editable patterns and macros for comparison, playback, and export.</p>

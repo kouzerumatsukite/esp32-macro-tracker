@@ -1,3 +1,10 @@
+import {MIN_EFFECTIVE_PITCH,MAX_EFFECTIVE_PITCH} from './engine.mjs';
+
+export const RAIN_PITCH_VIEWS = ['smooth','snap','full'];
+const FULL_RANGE=Object.freeze([MIN_EFFECTIVE_PITCH,MAX_EFFECTIVE_PITCH]);
+const FULL_ONE=Object.freeze([FULL_RANGE]);
+export const fixedPitchScales=(mode,unified)=>mode==='full'&&unified?FULL_ONE:null;
+export const pitchMotionEnabled=(mode,reduced=false)=>mode==='smooth'&&!reduced;
 // Pitch is an affine coordinate. Animate only the horizontal foreground
 // strips: the row/grid canvas and the time-axis translation never scale.
 export const RAIN_PITCH_DURATION = 220;
@@ -46,7 +53,7 @@ export class RainPitchMotion {
   }
   update(range,width,reduced=false) {
     const target=pitchProjection(range,width),old=this.to;
-    if(old&&old.slope===target.slope&&old.offset===target.offset&&old.width===width&&!reduced)return;
+    if(old&&old.slope===target.slope&&old.offset===target.offset&&old.width===width&&(!reduced||!this.animation))return;
     const current=this.sample();
     // Rebase only for real layout size changes (not a pitch fit change).
     // Every retained or newly painted tile maps to this one coordinate space.

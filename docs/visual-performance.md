@@ -177,3 +177,12 @@ The live tracker was also smoke-tested muted with Separate/Unified switching.
 
 ### Fixed-width Rainfall glyphs (Marble Run)
 The affine bitmap scale introduced a visual defect: during strong pitch-range changes, a glyph could become a hairline or a wide slab, and adjacent tiles with different paint bases could show different widths. The new renderer retains the same smooth 220 ms camera timeline but projects each pitch center into screen space before drawing. Width is fixed by the lane geometry and trigger status (normally 12/18 CSS px; smaller on narrow lanes), not by camera zoom or tile history. Comparison outlines stay 12 px. The tile pool retains backing stores; each tile caches drawing geometry, alpha, colors, and vertical gradients, so a camera animation updates centers without recreating gradients. Static camera frames still reuse pixels without repainting. This trades compositor-only zoom for bounded redraw during active zoom, avoiding the distorted widths. A regression covers extreme camera scale changes, constant glyph widths, no canvas scaling, reuse of backing stores, and no static repaint.
+
+### Optional pitch camera (Smooth / Snap / Full range)
+The Rainfall pitch-view selector is browser-local (default Smooth). Snap cancels
+any in-flight zoom, paints the new target once, and retains pixels until a tile,
+style, range or viewport changes. Full range selects Unified and locks the shared axis to the effective
+pitch domain −128…382 and skips automatic pitch-range fitting entirely, so
+ordinary playback only scrolls retained tiles and paints newly needed tiles.
+Returning to Separate selects Snap. Neither option changes the note width, sequence timing, audio, or vertical
+follow-mode. OS reduced-motion preferences also disable animation.

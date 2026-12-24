@@ -54,3 +54,27 @@ camera.update([100,200],200,true);assert.equal(camera.reference,reference);asser
 camera.update([100,200],150);assert.notEqual(camera.reference,reference);
 assert.equal(track.style.transform,'translateX(0px) scaleX(1)');
 console.log('stable reference, pending animation continuity, interrupted camera and exact finish');
+
+// User setting and OS reduced motion are independent; full range guarantees
+// one invariant projection for every lane until the physical viewport changes.
+const {RAIN_PITCH_VIEWS,fixedPitchScales,pitchMotionEnabled}=await import('../dist/rainfall-pitch.mjs');
+assert.deepEqual(RAIN_PITCH_VIEWS,['smooth','snap','full']);
+assert.equal(pitchMotionEnabled('smooth'),true);assert.equal(pitchMotionEnabled('smooth',true),false);
+assert.equal(pitchMotionEnabled('snap'),false);assert.equal(pitchMotionEnabled('full'),false);
+assert.deepEqual(fixedPitchScales('full',true),[[-128,382]]);
+assert.equal(fixedPitchScales('full',false),null);
+assert.equal(fixedPitchScales('snap',true),null);
+const snap=new RainPitchMotion({style:{},animate:strip.animate});
+snap.update([30,90],100);snap.update([40,80],100);
+assert(snap.active());const anim=snap.animation;
+snap.update([40,80],100,true);
+assert(!snap.active());assert.equal(anim.playState,'idle');
+near(snap.sample().slope,pitchProjection([40,80],100).slope);
+const beforeSnap=animations.length;
+for(let i=0;i<100;i++)snap.update([30+i%3,90],100,true);
+assert.equal(animations.length,beforeSnap);
+snap.update(fixedPitchScales('full',true)[0],100,true);
+const base=snap.sample();
+for(let i=0;i<100;i++)snap.update(fixedPitchScales('full',true)[0],100,true);
+assert.equal(snap.sample(),base);assert.equal(animations.length,beforeSnap);
+console.log('pitch view: snap cancels in-flight motion, full locks domain, no animations for either');
