@@ -1,0 +1,53 @@
+# Tracker songs on a bare ESP32
+
+The [ESP8266 player](../esp8266/README.md) for the classic ESP32 (DevKit, Lolin32, ESP32-WROOM and -WROVER): no ESP-IDF, no Arduino core, no Wi-Fi. Up to 16 PWM voices, engine clocks up to 1920 Hz, and falling notes on an optional OLED. Not for the S2, S3, C3 and other newer chips, which have different registers.
+
+The boot and clock code comes from [Minespclone](https://github.com/kouzerumatsukite/Minespclone)'s `nosdk32` target. The engine, font, titles and main loop are the ESP8266 player's files; only what is in `src/` here differs.
+
+## Wiring
+
+**GPIO25** gives the sound and **GPIO26** gives the same sound upside down.
+
+| To listen with | Connect |
+| --- | --- |
+| Piezo buzzer | Between GPIO25 and GPIO26. This gives twice the swing of one pin and GND |
+| Magnetic buzzer (has a coil: a multimeter shows 10 to 100 Ω) | Prefer a suitable external driver for low-ohm coils. If connecting between GPIO25 and GPIO26 via series resistance, size it to keep peak current within both GPIO ratings; 33–100 Ω is not necessarily safe for every coil. Equal average pin voltage removes DC coil bias, not peak current. |
+| Amplifier module, line-in | GPIO25 → 1 kΩ → signal. 10 nF from signal to GND. Then 10 µF in series to the input (+ side towards the ESP). Leave GPIO26 open, and never connect it to GND |
+| Bare speaker or headphones | Not directly. Use an amplifier |
+| Amplifier or line-in, without a filter | Build with `IDAC=1`: the chip's own DAC, the same sound on GPIO25 and GPIO26. Only 10 µF in series to the input (+ side towards the ESP). Too weak for a buzzer or speaker |
+| I2S DAC (MAX98357A, PCM5102) | Build with `OUTPUT_DAC=1`. GPIO25 = DIN, GPIO26 = BCLK, GPIO27 = LRC/WS |
+
+SSD1306 OLED (128×64, I2C): **SDA = GPIO21, SCL = GPIO22**. The player also looks on 23/19 and on 5/4 (Lolin32 boards with a built-in OLED).
+
+- **BOOT button** (GPIO0): tap for the next song, hold for the previous one.
+- **Serial terminal, 115200 baud**: `n` next, `b` back, `+` louder, `-` quieter. It also prints song names, CPU load, `gaps` (sound dropouts, should stay 0) and the measured sound clock (should say 48.0 or 48.1 kHz).
+- **LED** on GPIO2 blinks with the notes. For a Lolin32: `LED="-DLED_PIN=5 -DLED_ON=0" ./build.sh`.
+
+The volume starts at 250 %, which rounds off the peaks and suits a small buzzer. For an amplifier or DAC module, `VOLUME=100` sounds cleaner; it is the default with `IDAC=1`.
+
+## Build and flash
+
+Needs `node`, `esptool` and `xtensa-esp32-elf-gcc`. The script finds the compiler of PlatformIO, ESP-IDF or the Arduino ESP32 core by itself.
+
+```sh
+./build.sh                       # all built-in examples
+./build.sh my-song.json          # or your own songs, exported as JSON from the tracker
+
+esptool --chip esp32 --port /dev/ttyUSB0 --baud 460800 write-flash 0x0 build/tracker32.bin
+```
+
+(`write_flash` in esptool before version 5.) `tracker32.bin` is one file for address 0 and replaces everything the board had, saved settings included. To update only the player later, write `build/app.bin` to 0x10000. Options go in front: `IDAC=1`, `OUTPUT_DAC=1`, `VOLUME=100`, `OLED=0`, and `PINS="-DAUDIO_PIN=18 -DAUDIO_PIN_2=19"` for other sound pins (any of 4, 5, 18, 19, 21 to 23, 25 to 27).
+
+## How it works
+
+- `src/audio32.c`: I2S0 sends 64 bits per sample (second-order delta-sigma, 3.08 MHz) from a DMA ring, without interrupts. The GPIO matrix copies the signal to a second pin and inverts it, at no cost.
+- With `IDAC=1` the same DMA feeds the internal 8-bit DAC at 192 kHz, four steps per sample. Dither and second-order noise shaping hide the coarse steps: calculated noise is about 22 dB lower (A-weighted) than plain 8-bit, and notes smaller than one step stay audible instead of vanishing. The real DAC adds its own noise and distortion on top.
+- `src/oled_port32.c`: the SPI2 transmitter in dual-line mode makes the I2C signals, and one DMA transfer carries a whole line of falling notes. At start it sends a test pattern and reads the pins back, to learn which SPI line is which. If neither order fits, it uses plain GPIO.
+- `src/boot32.c`: stops the watchdogs and sets the CPU to 240 MHz.
+- `boot/` holds the second-stage bootloader (DIO, 40 MHz), `default.csv` partition table and `boot_app0.bin` from Espressif's [arduino-esp32](https://github.com/espressif/arduino-esp32) 2.0.17 (bootloader from ESP-IDF, Apache 2.0).
+
+## Checked so far
+
+In QEMU with added models of I2S0, SPI2, the GPIO matrix and an SSD1306, 2026-12-24: all 26 examples with no gaps, the three OLED wirings, both SPI line orders, the GPIO fallback, button, serial keys and both DAC builds. The decoded sound matches the web app's renderer to better than -50 dB (-43 dB with the internal DAC, noise included). **It has not run on a real ESP32 yet**, and CPU load there will be higher than QEMU's 10 to 14 %, because QEMU does not count flash and memory delays.
+
+Host integration checks after applying these patches: 27 existing-song variants plus a noise-register fixture, 1,258,230 matching engine ticks, 3,000 OLED lines, and all three encoder modes tested with a DC-register sweep and undefined-behavior sanitizer (`node ../esp8266/tests/encode.mjs`). These are host checks, not new QEMU or real-board measurements.

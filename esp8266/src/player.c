@@ -10,6 +10,11 @@ static void open_order_entry(Player *p) {
   p->row = 0;
 }
 
+void player_volume(Player *p, uint32_t percent) {
+  p->unit = (int32_t)(p->song->unit * percent / 100u);
+  if (p->unit > (1 << 27) / 256) p->unit = (1 << 27) / 256;      // what render_voice() can hold
+}
+
 void player_start(Player *p, const Song *song, uint32_t rate_num, uint32_t rate_den, uint32_t volume_percent) {
   for (uint32_t *w = (uint32_t *)p; w < (uint32_t *)(p + 1); ++w) *w = 0;
   p->song = song;
@@ -23,8 +28,7 @@ void player_start(Player *p, const Song *song, uint32_t rate_num, uint32_t rate_
   p->hz_milli = hz * rate_den;                // up to 1 920 000 * rate_den
   p->tick_samples = (uint32_t)(num / p->hz_milli);
   p->tick_rem = (uint32_t)(num % p->hz_milli);
-  p->unit = (int32_t)(song->unit * volume_percent / 100u);
-  if (p->unit > (1 << 27) / 256) p->unit = (1 << 27) / 256;      // what render_voice() can hold
+  player_volume(p, volume_percent);
   for (uint32_t i = 0; i < MAX_VOICES; ++i) {
     p->v[i].inline_volume = 15;
     p->v[i].lfsr = (uint16_t)(0x7fffu ^ i);

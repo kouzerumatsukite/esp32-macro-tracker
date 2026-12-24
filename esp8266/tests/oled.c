@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../src/oled.c"
+#include "../src/oled_port.c"
 
 volatile uint32_t test_registers[0x1000];
 uint32_t cycles(void) { static uint32_t t; return t += 100; }

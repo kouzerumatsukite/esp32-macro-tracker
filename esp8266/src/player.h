@@ -3,7 +3,10 @@
 #pragma once
 #include <stdint.h>
 
-#ifdef __XTENSA__
+#if defined(ESP32)
+#define FLASH
+#define HOT   __attribute__((section(".iram.text")))
+#elif defined(__XTENSA__)
 #define FLASH __attribute__((section(".irom.text.data"), aligned(4)))
 #define HOT   __attribute__((section(".iram.text")))
 #else
@@ -72,5 +75,6 @@ typedef struct {
 
 // Audio samples per second = rate_num / rate_den.
 void player_start(Player *p, const Song *song, uint32_t rate_num, uint32_t rate_den, uint32_t volume_percent);
+void player_volume(Player *p, uint32_t percent);              // may change while playing
 void player_tick(Player *p);                                  // one engine tick
 void player_render(Player *p, int32_t *mix, uint32_t count);  // the next count samples of audio

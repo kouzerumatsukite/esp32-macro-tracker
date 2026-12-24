@@ -1,18 +1,10 @@
-// ESP32 Macro Tracker songs on a bare ESP8266: plays every song in turn, forever.
-//   GPIO3 (RX)   audio out
-//   D7/D6        optional SSD1306 OLED (SDA/SCL), falling notes; D2/D1 work too
-//   GPIO0        button: short press = next song, long press = previous song
-//   GPIO2        blue LED, blinks with the notes (off when an external DAC uses the pin)
-//   GPIO1 (TX)   song names and CPU load, 115200 baud
+// Macro Tracker songs on a bare chip: plays every song in turn, forever. Shared by the ESP8266 and
+// the ESP32 (esp32/src); pins, clocks and the sound and display hardware are in their own files.
 #include "audio.h"
 #include "board.h"
 #include "oled.h"
 #include "player.h"
 
-#define GPIO_OUT_SET   REG(0x304)
-#define GPIO_OUT_CLEAR REG(0x308)
-#define GPIO_DIR_SET   REG(0x310)
-#define GPIO_IN        REG(0x318)
 #define BLOCKS_PER_SECOND 100u              // close enough for the interface
 
 static Player player;
@@ -24,7 +16,7 @@ static void print_time(uint32_t seconds) {
 }
 static void start_song(void) {
   const Song *song = &songs[song_index];
-  player_start(&player, song, AUDIO_RATE_NUM, AUDIO_RATE_DEN, VOLUME);
+  player_start(&player, song, AUDIO_RATE_NUM, AUDIO_RATE_DEN, audio_volume);
   print("\r\n"); print_number(song_index + 1u, 2); print("/"); print_number(song_count, 2);
   print("  "); print(song->name); print("  ("); print_time(song->seconds); print(", ");
   print_number(song->voices, 1); print(" voices, "); print_number(song->hz_milli / 1000u, 1); print(" Hz)\r\n");
@@ -62,26 +54,21 @@ static uint32_t gap_blocks(void) {          // silence before the song, in block
 }
 
 void main_loop(void) {
-  REG(0x834) = (REG(0x834) & ~0x130u) | 1u << 7;       // GPIO0: input with pull-up
-#if !OUTPUT_DAC
-  REG(0x838) &= ~0x130u;                               // GPIO2: LED, lit when low
-  GPIO_DIR_SET = 1u << 2;
-  GPIO_OUT_SET = 1u << 2;
-#endif
-  print("\r\n\r\nMacro Tracker on ESP8266, no SDK. Audio on GPIO3 (RX). GPIO0: tap = next, hold = back.\r\n");
+  board_start();
+  print("\r\n\r\n" BOARD_TEXT);
   oled_start();
-  print(oled_kind == OLED_SPI ? "OLED on D7/D6, sent by the SPI hardware\r\n"
-    : oled_kind == OLED_GPIO ? "OLED on D2/D1, bit-banged\r\n" : "No OLED found\r\n");
+  if (oled_kind) {
+    print("OLED: SDA GPIO"); print_number(oled_sda, 1); print(", SCL GPIO"); print_number(oled_scl, 1);
+    print(oled_kind == OLED_SPI ? ", sent by the SPI hardware\r\n" : ", bit-banged\r\n");
+  } else print("No OLED found\r\n");
   audio_start();
 
   uint32_t blocks = 0, busy = 0, busiest = 0, drawing = 0, underruns = 0;
   uint32_t fade = 0, fade_length = 0;                  // in blocks; fade_length 0 = playing
   uint32_t gap = gap_blocks(), gap_length = gap, line_blocks = 0;
   int32_t step = 1;                                    // where to go after the fade
-  uint32_t held = 0, armed = 0;
-#if !OUTPUT_DAC
-  uint32_t led = 0, triggers = 0;
-#endif
+  uint32_t held = 0, armed = 0, led = 0, triggers = 0;
+  uint32_t report_at = cycles(), report_played = audio_played();
   for (;;) {
     uart_pump();
     uint32_t *out = audio_next_buffer();
@@ -132,18 +119,32 @@ void main_loop(void) {
     if (player.ended && !fade_length && !gap) { step = 1; fade = 0; fade_length = 150; }
 
     // Button. It must be seen released once: GPIO0 is also the boot pin.
-    if (GPIO_IN & 1u) {
-      if (armed && held >= 3u && held < 70u && !fade_length && !gap) { step = 1; fade = 0; fade_length = 6; }
+    int32_t go = 0;
+    if (!board_button()) {
+      if (armed && held >= 3u && held < 70u) go = 1;
       held = 0; armed = 1;
-    } else if (armed && held < 1000u && ++held == 70u && !fade_length && !gap) { step = -1; fade = 0; fade_length = 6; }
+    } else if (armed && held < 1000u && ++held == 70u) go = -1;
+    // The same from a serial terminal, where RX is free: n, b, and + or - for the volume.
+    const char key = board_key();
+    if (key == 'n') go = 1;
+    if (key == 'b') go = -1;
+    if (go && !fade_length && !gap) { step = go; fade = 0; fade_length = 6; }
+    if (key == '+' || key == '-') {
+      static const uint32_t levels[] FLASH = {25, 40, 60, 100, 160, 250};
+      uint32_t i = 0;
+      while (i < 5u && levels[i] < audio_volume) ++i;
+      if (key == '+' && i < 5u) ++i;
+      if (key == '-' && i > 0u) --i;
+      audio_volume = levels[i];
+      if (!gap) player_volume(&player, audio_volume);
+      print("  volume "); print_number(audio_volume, 1); print("%\r\n");
+    }
 
-#if !OUTPUT_DAC
-    if (player.triggers != triggers) { triggers = player.triggers; led = 4; GPIO_OUT_CLEAR = 1u << 2; }
-    else if (led && !--led) GPIO_OUT_SET = 1u << 2;
-#endif
+    if (player.triggers != triggers) { triggers = player.triggers; led = 4; board_led(1); }
+    else if (led && !--led) board_led(0);
 
     if (blocks % (5u * BLOCKS_PER_SECOND) == 0) {
-      const uint32_t block_cycles = AUDIO_BLOCK * 3328u;       // 160 MHz / 48076.9 Hz
+      const uint32_t block_cycles = AUDIO_BLOCK * 104u / 5u * CPU_MHZ;   // 20.8 us per sample
       const uint32_t percent = block_cycles / 100u * 5u * BLOCKS_PER_SECOND;
       if (!gap) {
         print("  "); print_time(player.tick / (player.song->hz_milli / 1000u));
@@ -153,9 +154,14 @@ void main_loop(void) {
           const uint32_t tenths = drawing / (percent / 10u);
           print("%, OLED "); print_number(tenths / 10u, 1); print("."); print_number(tenths % 10u, 1);
         }
-        print("%, gaps "); print_number(audio_underruns - underruns, 1); print("\r\n");
+        print("%, gaps "); print_number(audio_underruns - underruns, 1);
+        // The sound clock against the CPU clock: should say 48.0 or 48.1 kHz.
+        const uint32_t now = cycles(), blocks_played = audio_played() - report_played;
+        const uint32_t hz100 = blocks_played * AUDIO_BLOCK * 10u / ((now - report_at) / (CPU_MHZ * 1000u));
+        print(", clock "); print_number(hz100 / 10u, 1); print("."); print_number(hz100 % 10u, 1); print(" kHz\r\n");
       }
       underruns = audio_underruns; busy = busiest = drawing = 0;
+      report_at = cycles(); report_played = audio_played();
     }
   }
 }

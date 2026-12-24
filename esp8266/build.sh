@@ -10,11 +10,11 @@ node "$here/tools/songs-to-c.mjs" "$out" "$@"
 flags=(-Os -std=gnu11 -Wall -Wextra -mlongcalls -mtext-section-literals -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns
   -ffunction-sections -fdata-sections -I"$here/src"
   -DOUTPUT_DAC="${OUTPUT_DAC:-0}" -DVOLUME="${VOLUME:-100}" -DFLASH_MHZ="${FLASH_MHZ:-80}" -DOLED="${OLED:-1}" -DOLED_KHZ="${OLED_KHZ:-400}")
-for f in boot main audio oled font; do "$cc" "${flags[@]}" -c "$here/src/$f.c" -o "$out/$f.o"; done
+for f in boot main audio encode oled oled_port font; do "$cc" "${flags[@]}" -c "$here/src/$f.c" -o "$out/$f.o"; done
 "$cc" "${flags[@]}" -O2 -c "$here/src/player.c" -o "$out/player.o"
 "$cc" "${flags[@]}" -c "$out/songs.c" -o "$out/songs.o"
 "$cc" -nostdlib -mlongcalls -Wl,--gc-sections -Wl,-Map="$out/player.map" -T "$here/src/rom_addresses.ld" -T "$here/src/player.ld" \
-  "$out"/{boot,main,audio,oled,font,player,songs}.o -lgcc -o "$out/player.elf"
+  "$out"/{boot,main,audio,encode,oled,oled_port,font,player,songs}.o -lgcc -o "$out/player.elf"
 esptool=esptool; command -v esptool >/dev/null || esptool=esptool.py
 # esptool 5 renamed its options
 if [[ "$("$esptool" version 2>/dev/null)" =~ v?5\.[0-9] ]]; then image=(--flash-mode dio --flash-freq 40m --flash-size 4MB)
