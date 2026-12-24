@@ -31,3 +31,17 @@ for(let i=0;i<3;i++)for(let row=0;row<(i===1?5:6);row++){
   assert.deepEqual(frames,all.slice(-Math.min(all.length,4*6)));
 }
 console.log('PASS: previous/next order occurrence, repeated ids, loop wrap and exact seek lookbehind');
+
+const {appendFrameHistory}=await import('../dist/song-window.mjs');
+const history=[];
+for(let row=0;row<150;row++){
+ const ticks=[1,256,1200,3][row%4];
+ for(let i=0;i<ticks;i++)appendFrameHistory(history,{sequenceIndex:row,frameInRow:i,seq:row*1200+i});
+ const min=history[0].sequenceIndex;
+ assert(min<=Math.max(0,row-64)); // retain at least 64 complete rows
+ assert(min>=Math.max(0,row-71)); // batch-prune worst excess
+ assert.equal(history[0].frameInRow,0);
+ assert.equal(history.at(-1).frameInRow,ticks-1);
+}
+assert(history.length<72*1200);
+console.log('PASS bounded history, including 1200-tick rows, prunes only whole old rows');

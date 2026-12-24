@@ -41,3 +41,16 @@ export function seekHistory(project,orderIndex,row,targetClock,maxRows=32){
   while(c.tick<targetClock.tick)history.push(advanceSong(c,project,project.framesPerRow));
   return history;
 }
+
+// Retain complete recent rows. Prune in batches at row boundaries, rather
+// than shifting a potentially 76,800-entry array on every 1920 Hz tick.
+export function appendFrameHistory(history,frame){
+  history.push(frame);
+  if(frame.frameInRow!==0||history.length<2)return;
+  const first=history[0].sequenceIndex;
+  if(frame.sequenceIndex-first<72)return;
+  const cutoff=frame.sequenceIndex-64;
+  let lo=0,hi=history.length;
+  while(lo<hi){const mid=(lo+hi)>>>1;if(history[mid].sequenceIndex<cutoff)lo=mid+1;else hi=mid;}
+  if(lo)history.splice(0,lo);
+}

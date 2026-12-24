@@ -8,7 +8,7 @@ import {examples, uploadedExamples, initialProject} from './examples.mjs';
 import {BufferedStream} from './audio-buffer.mjs';
 import {occurrenceForPattern, editOrder, orderHue, transportJump} from './song-order-controls.mjs';
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
-import {songWindow,songWindowRow,seekHistory} from './song-window.mjs';
+import {songWindow,songWindowRow,seekHistory,appendFrameHistory} from './song-window.mjs';
 import {RainFrameTiles,RainCanvasTiles,RAIN_TILE_ROWS,rainTileStarts} from './rainfall-tiles.mjs';
 import {RainPitchMotion,pitchProjection,projectionRange,rainGlyphExtent,rainGlyphCenter,RAIN_PITCH_VIEWS,fixedPitchView,fixedPitchScales,pitchMotionEnabled} from './rainfall-pitch.mjs';
 
@@ -472,7 +472,7 @@ function renderSongControls() {
     <span class="speed-label">Speed <small>frames/row</small></span>
     <div class="speed-buttons">
       <button id="speed-minus" class="icon" type="button" aria-label="Decrease frames per row" title="Fewer frames per row (faster)">−</button>
-      <output id="speed-value" aria-live="polite">${project.framesPerRow}</output>
+      <input id="speed-value" type="text" inputmode="numeric" maxlength="3" value="${project.framesPerRow}" aria-label="Frames per row" title="Speed: 1–256 frames per row">
       <button id="speed-plus" class="icon" type="button" aria-label="Increase frames per row" title="More frames per row (slower)">+</button>
     </div>
   </div>
@@ -484,6 +484,14 @@ function renderSongControls() {
   bindOrderEditor();
   $('speed-minus').addEventListener('click', () => adjustSpeed(-1));
   $('speed-plus').addEventListener('click', () => adjustSpeed(1));
+  $('speed-value').addEventListener('keydown',e=>{if(e.key==='Enter')e.target.blur();});
+  $('speed-value').addEventListener('change',e=>{
+    const speed=integer(e.target.value.trim());
+    if(!inRange(speed,1,MAX_FRAMES_PER_ROW)){
+      e.target.value=project.framesPerRow;return note('Speed must be 1–'+MAX_FRAMES_PER_ROW+' frames per row.');
+    }
+    setSpeed(speed);
+  });
   $('song-loop').disabled = !transportSongMode();
   $('song-loop').addEventListener('click', () => {
     // Recycle the queue safely so changing order loop policy never corrupts a live cursor.
@@ -2019,7 +2027,7 @@ function updateTransport() {
   $('step').disabled = playing;
   setValue($('engine-hz'),'value',String(engineHz(project)));
   if ($('speed-value')) {
-  $('speed-value').textContent = project.framesPerRow;
+  if(document.activeElement!==$('speed-value'))setValue($('speed-value'),'value',String(project.framesPerRow));
   const average=Math.max(1,project.framesPerRow*150/project.tempo);
   $('speed-value').title=average.toFixed(2)+' frames/row · '+(engineHz(project)/average).toFixed(2)+' rows/s at '+engineHz(project)+' Hz';
   $('speed-minus').disabled = project.framesPerRow <= 1;
@@ -2417,12 +2425,8 @@ function stopAuditions() {
 
 function recordFrame(frame, compared) {
   currentFrame = frame;
-  frames.push(frame);
-  if (frames.length > 64 * Math.ceil(MAX_FRAMES_PER_ROW*DEFAULT_TEMPO/MIN_TEMPO)) frames.shift();
-  if (compared) {
-    compareFrames.push(compared);
-    if (compareFrames.length > 64 * Math.ceil(MAX_FRAMES_PER_ROW*DEFAULT_TEMPO/MIN_TEMPO)) compareFrames.shift();
-  }
+  appendFrameHistory(frames,frame);
+  if(compared)appendFrameHistory(compareFrames,compared);
 }
 
 function tickOnce() {
@@ -2774,12 +2778,12 @@ function exportDialog() {
 
 function showGuide() {
   openDialog('Tracker guide', `
-    <p><strong>Sequence.</strong> Each row lasts Speed frames (6 by default). A frame is one tick of the adjustable 12–1000 Hz engine clock (60 Hz default). A note with a macro index triggers that voice; a pitch-only note changes the base without restarting the running macro. An empty cell continues the current macro. Retriggers start at macro step 0, including when they select the same macro.</p>
+    <p><strong>Sequence.</strong> Each row lasts Speed frames (1–256, 6 by default). A frame is one tick of the adjustable 12–1920 Hz engine clock (60 Hz default). A note with a macro index triggers that voice; a pitch-only note changes the base without restarting the running macro. An empty cell continues the current macro. Retriggers start at macro step 0, including when they select the same macro.</p>
     <p><strong>Song order.</strong> Song plays the full arrangement (P01, P02, … by default), continuously carrying active macros into the next pattern. Edit Order to rearrange or repeat patterns; Loop song wraps the order. Each entry plays once, from row 0 to loop end when the pattern loop is enabled, otherwise its full length. Pattern mode auditions only the selected pattern and respects its individual loop start/end. Comparing patterns switches to Pattern mode. Shift+Space starts at the selected order occurrence in Song mode. Drag the transport seek bar to jump to another position. First/Last jump to row 000 of the first or last sequence occurrence; Previous/Next jump to row 000 of adjacent occurrences. In Pattern mode these buttons use the pattern bank. Speed and Tempo live together in Song order.</p>
     <p><strong>Volume.</strong> The inline sequence V column accepts hexadecimal 0–F in Edit mode. Blank leaves the volume unchanged, and volume-only edits never retrigger a macro. Macro Volume is 0–255 per frame. Output amplitude = macro volume × inline volume / 15; PWM duty remains independent. Hardware needs separate amplitude control to reproduce this.</p>
     <p><strong>Tempo.</strong> At tempo 150, Speed is frames/row. Other tempos distribute Speed × 150 / tempo across whole engine frames; macro timing is unchanged.</p>
     <p><strong>Macros.</strong> Edit <code>pitches[256]</code> and <code>duties[256]</code> with ABS or REL on each step. A byte spans 64 semitones in four fine steps each. ABS is an unsigned byte (0–255). REL is a signed byte (−128 to +127) added to the unsigned base, yielding effective pitch −128 to 382 without wrapping. Existing files keep their two’s-complement byte encoding. Sequence pitch also accepts notes such as C4+1.</p>
-    <p><strong>Timing.</strong> Set the engine clock in the transport to 12–1000 Hz. A macro uses its own Rate (×1, 1/2, 1/4, 1/8, 1/16), holding every step for 1, 2, 4, 8 or 16 engine ticks. Fractional Hz is supported to 0.001 Hz. The sequence advances once per Speed frames (6 = 10 rows/second at 60 Hz, tempo 150). Buffered PCM is required above 60 Hz for exact audio timing. Changing Speed during playback takes effect at the next row. Loop end is exclusive. In a macro it also sets the active length. Duty 0 mutes that step while its macro clock advances. When a finite sequence ends, the macros keep looping. Stop resets all voices to muted.</p>
+    <p><strong>Timing.</strong> Set the engine clock in the transport to 12–1920 Hz. A macro uses its own Rate (×1, 1/2, 1/4, 1/8, 1/16, 1/32), holding every step for 1, 2, 4, 8, 16 or 32 engine ticks. Fractional Hz is supported to 0.001 Hz. The sequence advances once per Speed frames (6 = 10 rows/second at 60 Hz, tempo 150). Buffered PCM is required above 60 Hz for exact audio timing. Changing Speed during playback takes effect at the next row. Loop end is exclusive. In a macro it also sets the active length. Duty 0 mutes that step while its macro clock advances. When a finite sequence ends, the macros keep looping. Stop resets all voices to muted.</p>
     <p><strong>Follow-mode.</strong> In Sequence, keep the audible row and the selection centered, with Rainfall aligned beside it. Turn Follow-mode off to browse and edit without moving the cursor automatically.</p>
     <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Voice color mode uses voice hue, duty saturation (white at extremes) and volume opacity; Duty hue mode maps duty directly to hue, with volume opacity. Four individual scopes appear above the editor; the summed mix and live registers are always visible above Rainfall. Click a voice scope or its register to mute/unmute it; double-click to solo/unsolo it, restoring prior mutes. Unified overlays the four voices on one pitch axis. Pitch view lets you choose Smooth (animated pan/zoom), Snap (one redraw per changed range), or Full range (Unified fixed −128…382, no horizontal zoom). Switching back to Separate selects Snap. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
     <p><strong>Piano entry.</strong> In Macros, press piano keys to audition the selected macro on the preview voice. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the bottom row to octave 2 or raise the top row to octave 5. Hold a key to audition the selected Macro at its configured rate, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row. The Play button starts from the cursor when stopped, and the seek bar jumps to a row even while playing.</p>
@@ -2962,7 +2966,7 @@ $('engine-hz').addEventListener('change',e=>{
   const raw=e.target.value.trim();
   const rate=/^\d+(?:\.\d*)?$/.test(raw)?normalizeEngineHz(Number(raw)):null;
   if(rate===null){
-    e.target.value=engineHz(project);return note('Engine rate must be 12–1000 Hz.');
+    e.target.value=engineHz(project);return note('Engine rate must be 12–1920 Hz.');
   }
   e.target.value=String(rate);
   if(rate===engineHz(project))return;
@@ -2973,7 +2977,9 @@ $('engine-hz').addEventListener('change',e=>{
   if(playing){enableAudio();runClock();}
 });
 function adjustSpeed(delta) {
-  const speed = Math.max(1, Math.min(MAX_FRAMES_PER_ROW, project.framesPerRow + delta));
+  setSpeed(Math.max(1, Math.min(MAX_FRAMES_PER_ROW, project.framesPerRow + delta)));
+}
+function setSpeed(speed) {
   if (speed === project.framesPerRow) return;
   update(() => { project.framesPerRow = speed; }, false);
   updateTransport();

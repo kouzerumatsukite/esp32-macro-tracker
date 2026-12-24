@@ -5,7 +5,7 @@ macro.pitches.splice(0,4,0,1,2,3);macro.duties.splice(0,4,11,22,33,44);
 const p=blankPattern('test',3);p.rows[0][0]={base:48,macro:0};p.rows[2][0]={base:52,macro:0};p.loop=false;
 const rows=(clock,speed,n,pattern=p)=>Array.from({length:n},()=>advance(clock,pattern,[macro],speed));
 const clock=newClock(), f=rows(clock,6,21);
-assert.equal(HZ,60);assert.equal(DEFAULT_FRAMES_PER_ROW,6);
+assert.equal(HZ,60);assert.equal(DEFAULT_FRAMES_PER_ROW,6);assert.equal(MAX_FRAMES_PER_ROW,256);
 assert.deepEqual(f.map(x=>x.row),[...Array(6).fill(0),...Array(6).fill(1),...Array(6).fill(2),null,null,null]);
 assert.deepEqual(f.slice(0,12).map(x=>x.voices[0].step),[0,1,2,3,0,1,2,3,0,1,2,3]);
 assert.deepEqual(f.map(x=>x.voices[0].trigger),Array.from({length:21},(_,i)=>i===0||i===12));
@@ -20,10 +20,10 @@ const audition=rows(newClock(),1,6,auditionPattern(48,0,0));
 assert.deepEqual(audition.map(x=>x.voices[0].step),[0,1,2,3,0,1]);
 assert.deepEqual(audition.map(x=>x.voices[0].trigger),[true,false,false,false,false,false]);
 const copied=copyClock(live);assert.deepEqual(rows(live,7,5),rows(copied,7,5));
-for(const speed of [1,6,7,60]) {const sample=rows(newClock(),speed,HZ);assert.equal(sample.filter(x=>x.frameInRow===0).length,Math.ceil(HZ/speed));}
+for(const speed of [1,6,7,60,255,256]) {const sample=rows(newClock(),speed,HZ);assert.equal(sample.filter(x=>x.frameInRow===0).length,Math.ceil(HZ/speed));}
 const project=starterProject();assert.equal(project.framesPerRow,6);
 const old=structuredClone(project);delete old.framesPerRow;assert.equal(projectFromJSON(old).framesPerRow,6);
-for(const bad of [0,-1,61,1.5,'6',null]) assert.throws(()=>projectFromJSON({...old,framesPerRow:bad}));
+for(const bad of [0,-1,257,1.5,'6',null]) assert.throws(()=>projectFromJSON({...old,framesPerRow:bad}));
 assert.equal(projectFromJSON({...old,framesPerRow:7}).framesPerRow,7);
 assert.match(cHeader({...project,framesPerRow:7}),/#define TRACKER_FRAMES_PER_ROW 7/);
 assert.match(cHeader(project),/A sequence row lasts TRACKER_FRAMES_PER_ROW ticks/);

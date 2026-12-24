@@ -202,7 +202,7 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .speed-label small {font-size:.67rem;}
 .speed-buttons { display: flex; align-items: center; gap: 3px; }
 .speed-buttons .icon { min-height: 28px; width: 28px; font-size: 1rem; }
-.speed-buttons output { min-width: 24px; text-align: center; font-weight: 650; font-size: 1.02rem; font-variant-numeric: tabular-nums; }
+.speed-buttons input {width:4ch;min-width:0;padding:2px 1px;text-align:center;font:650 1.02rem var(--mono);font-variant-numeric:tabular-nums;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:4px;}
 @media (max-width: 580px) {
   .transport { flex-wrap: wrap; row-gap: 7px; }
   .speed-buttons .icon { min-height: 34px; width: 36px; }

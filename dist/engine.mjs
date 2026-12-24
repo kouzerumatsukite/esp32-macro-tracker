@@ -1,6 +1,6 @@
 export const HZ = 60; // legacy/default rate
 export const MIN_ENGINE_HZ = 12;
-export const MAX_ENGINE_HZ = 1000;
+export const MAX_ENGINE_HZ = 1920;
 export const ENGINE_HZ_SCALE = 1000; // millihertz; exact rational export
 export function normalizeEngineHz(value) {
   if(typeof value!=='number'||!Number.isFinite(value)||value<MIN_ENGINE_HZ||value>MAX_ENGINE_HZ)return null;
@@ -14,7 +14,7 @@ export function formatTickTime(ticks,timingHz,precision=0){
   const fractional=precision?'.'+String(units%scale).padStart(precision,'0'):'';
   return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')+fractional;
 }
-export const MACRO_RATES = [1, .5, .25, .125, .0625];
+export const MACRO_RATES = [1, .5, .25, .125, .0625, .03125];
 export const engineHz = project => project?.timingHz ?? HZ;
 export const macroRate = macro => macro?.rate ?? 1;
 export const macroDivisor = macro => 1/macroRate(macro);
@@ -31,7 +31,7 @@ export function advanceMacroPhase(voice, macro, ticks=1, release=false) {
 }
 
 export const DEFAULT_FRAMES_PER_ROW = 6;
-export const MAX_FRAMES_PER_ROW = 60;
+export const MAX_FRAMES_PER_ROW = 256;
 export const DEFAULT_TEMPO = 150;
 export const MIN_TEMPO = 32;
 export const MAX_TEMPO = 255;
@@ -385,9 +385,9 @@ export function projectFromJSON(raw) {
     throw new Error('Choose a valid Macro Tracker project.');
   }
   const timingHz=normalizeEngineHz(raw.timingHz===undefined?HZ:raw.timingHz);
-  if(timingHz===null) throw new Error('Engine rate must be 12–1000 Hz.');
+  if(timingHz===null) throw new Error('Engine rate must be '+MIN_ENGINE_HZ+'–'+MAX_ENGINE_HZ+' Hz.');
   const framesPerRow = raw.framesPerRow === undefined ? DEFAULT_FRAMES_PER_ROW : raw.framesPerRow;
-  if (!int(framesPerRow, 1, MAX_FRAMES_PER_ROW)) throw new Error('Speed must be 1–60 frames per sequence row.');
+  if (!int(framesPerRow, 1, MAX_FRAMES_PER_ROW)) throw new Error('Speed must be 1–'+MAX_FRAMES_PER_ROW+' frames per sequence row.');
   const tempo = raw.tempo ?? DEFAULT_TEMPO;
   if (!int(tempo, MIN_TEMPO, MAX_TEMPO)) throw new Error('Tempo must be 32–255.');
   const subtitle = raw.subtitle;
@@ -489,7 +489,7 @@ export function cHeader(project) {
 #define TRACKER_SONG_MODE ${Number((project.playMode ?? 'song') === 'song')}
 
 /* All loopend values are exclusive. Engine ticks run at TRACKER_HZ.
- * Each macro step is held for rate_divisor ticks (1, 2, 4, 8 or 16).
+ * Each macro step is held for rate_divisor ticks (1, 2, 4, 8, 16 or 32).
  * TRACKER_HZ_MILLI / TRACKER_HZ_SCALE is the exact requested clock.
  * Firmware may quantize timer reload/sample boundaries to its hardware;
  * for fractional rates carry the integer remainder between ticks.
@@ -498,6 +498,7 @@ export function cHeader(project) {
  * Base/volume-only events change output immediately without resetting phase.
  * A sequence row lasts TRACKER_FRAMES_PER_ROW ticks at tempo 150.
  * For other tempos, distribute speed*150/tempo over integer frames.
+ * Use at least uint16_t for row frame counters (up to 1200 ticks).
  * Inline volume defaults to 15, 255 means unchanged. Effective amplitude
  * = volumes[step] * inline_volume / 15 (round to nearest). Duty stays unchanged.
  * Independent volume requires an audio mixer or amplitude-capable hardware. Apply its triggers
@@ -526,7 +527,7 @@ typedef struct {
   uint16_t loopstart;
   uint16_t loopend;
   uint16_t release_macro; /* TRACKER_NO_RELEASE or macro index */
-  uint8_t rate_divisor; /* engine ticks per macro step: 1, 2, 4, 8, 16 */
+  uint8_t rate_divisor; /* engine ticks per macro step: 1, 2, 4, 8, 16, 32 */
 } TrackerMacro;
 
 /* Counter state starts at {0, 0}. Emit index before advancing.
