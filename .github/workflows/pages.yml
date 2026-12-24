@@ -1,4 +1,4 @@
-name: Test and deploy tracker
+name: Test, build players and deploy tracker
 
 on:
   push:
@@ -9,19 +9,102 @@ on:
 permissions:
   contents: read
 
+# Do not let an older build replace the firmware and catalog of a newer revision.
+concurrency:
+  group: tracker-pages-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: node --test tests/*.mjs
+      - name: Check native player register parity and encoders
+        run: |
+          node esp8266/tests/player.mjs
+          node esp8266/tests/encode.mjs
+
+  build-player:
+    needs: test
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        chip: [esp8266, esp32]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install esptool
+        run: python -m pip install 'esptool==4.8.1'
+
+      - name: Install ESP8266 toolchain
+        if: matrix.chip == 'esp8266'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-xtensa-lx106 binutils-xtensa-lx106 picolibc-xtensa-lx106-elf
+
+      - name: Cache classic ESP32 compiler
+        if: matrix.chip == 'esp32'
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/xtensa-esp32-elf
+          key: tracker-esp32-12.2.0_20230208-linux-x64-v1
+
+      - name: Install classic ESP32 compiler
+        if: matrix.chip == 'esp32'
+        run: |
+          set -euo pipefail
+          if [ ! -x "$HOME/.local/xtensa-esp32-elf/bin/xtensa-esp32-elf-gcc" ]; then
+            mkdir -p "$HOME/.local"
+            archive="$RUNNER_TEMP/xtensa-esp32-elf.tar.xz"
+            curl -fsSL --retry 3 -o "$archive" \
+              'https://github.com/espressif/crosstool-NG/releases/download/esp-12.2.0_20230208/xtensa-esp32-elf-12.2.0_20230208-x86_64-linux-gnu.tar.xz'
+            echo "4d2e02ef47f1a93a4dcfdbaecd486adfaab4c0e26deea2c18d6385527f39f864  $archive" | sha256sum -c -
+            tar -xJf "$archive" -C "$HOME/.local"
+          fi
+          echo "$HOME/.local/xtensa-esp32-elf/bin" >> "$GITHUB_PATH"
+
+      - name: Build ESP8266 player (complete current catalog)
+        if: matrix.chip == 'esp8266'
+        run: |
+          bash esp8266/build.sh
+          python -m esptool --chip esp8266 image_info esp8266/build/player-0x00000.bin
+          mkdir -p player-artifact
+          cp esp8266/build/tracker8266.bin player-artifact/
+
+      - name: Build classic ESP32 player (complete current catalog)
+        if: matrix.chip == 'esp32'
+        run: |
+          bash esp32/build.sh
+          python -m esptool --chip esp32 image_info esp32/build/app.bin
+          mkdir -p player-artifact
+          cp esp32/build/tracker32.bin player-artifact/
+
+      - name: Retain flashable binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: tracker-player-${{ matrix.chip }}
+          path: player-artifact/*.bin
+          if-no-files-found: error
+          overwrite: true
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: test
+    needs: [test, build-player]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -35,12 +118,24 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tracker-player-*
+          path: dist/firmware
+          merge-multiple: true
+      - name: Verify both complete images and generate manifest
+        run: node tools/player-manifest.mjs dist/firmware "$GITHUB_SHA"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
           name: github-pages-${{ github.run_attempt }}
-      - name: Deploy
+      - name: Deploy tracker and both player binaries together
         id: deployment
         uses: actions/deploy-pages@v4
         with:

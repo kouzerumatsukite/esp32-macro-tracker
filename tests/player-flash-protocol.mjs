@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {CHIP_MAGIC,SlipDecoder,slipEncode,romResponse,checksum,esp8266EraseSize,verifyTarget,firmwareHeader,RomLoader,BLOCK} from '../dist/player-flash-protocol.mjs';
+import {validateManifest,fetchManifest,downloadFirmware,CANONICAL_MANIFEST} from '../dist/player-firmware-manifest.mjs';
+const bytes=Uint8Array.from([1,0xc0,0xdb,2,3]),decoder=new SlipDecoder(),framed=slipEncode(bytes);
+assert.deepEqual([...decoder.push(framed.slice(0,4)),...decoder.push(framed.slice(4))],[bytes]);
+assert.equal(checksum(bytes),[...bytes].reduce((c,b)=>c^b,0xef));
+function reply(op,chip,value=0,status=0){const len=chip==='esp32'?4:2,pkt=new Uint8Array(8+len),d=new DataView(pkt.buffer);pkt[0]=1;pkt[1]=op;d.setUint16(2,len,true);d.setUint32(4,value,true);pkt[8]=status;return pkt;}
+assert.equal(romResponse(reply(10,'esp32',CHIP_MAGIC.esp32),10).value,CHIP_MAGIC.esp32);
+assert.throws(()=>romResponse(reply(3,'esp8266',0,1),3,'esp8266'),/failed/);assert.throws(()=>verifyTarget('esp32','esp8266'),/mismatch/);
+assert.equal(esp8266EraseSize(0,65536),32768);assert.equal(esp8266EraseSize(0,32*4096),16*4096);
+function fixture(chip){const b=new Uint8Array(0x10021),at=chip==='esp32'?0x1000:0;b[at]=0xe9;b[at+1]=2;if(chip==='esp32'){b[0x8000]=0xaa;b[0x8001]=0x50;b[0x10000]=0xe9;}return b;}
+assert.throws(()=>firmwareHeader(fixture('esp8266'),'esp32'),/Invalid/);
+for(const chip of ['esp8266','esp32']){const data=fixture(chip),ops=[],pending=[],writes=[];
+ const mock={write(frame){const [p]=new SlipDecoder().push(frame),op=p[1],body=p.subarray(8),d=new DataView(body.buffer,body.byteOffset,body.byteLength);ops.push(op);if(op===2){assert.equal(d.getUint32(12,true),0);assert.equal(d.getUint32(8,true),BLOCK);}if(op===3){assert.equal(d.getUint32(4,true),writes.length);assert.equal(new DataView(p.buffer).getUint32(4,true),checksum(body.subarray(16)));writes.push(body.subarray(16));}pending.push(reply(op,chip,op===10?CHIP_MAGIC[chip]:0));return Promise.resolve();},packet:async()=>{if(!pending.length)throw new Error('timeout');return pending.shift();},signals:async()=>{},clear:()=>{pending.length=0;},reopen:async()=>{}};
+ const loader=new RomLoader(mock,{sleep:async()=>{}});assert.equal(await loader.detect(),chip);assert.ok(!ops.includes(2));
+ await assert.rejects(loader.flash(fixture(chip==='esp32'?'esp8266':'esp32'),chip==='esp32'?'esp8266':'esp32'),/mismatch/);assert.ok(!ops.includes(2));
+ const out=await loader.flash(data,chip);assert.equal(out.blocks,Math.ceil(data.length/BLOCK));assert.equal(writes.length,out.blocks);assert.deepEqual(Buffer.concat(writes.map(x=>Buffer.from(x))).subarray(0,data.length),Buffer.from(data));assert.equal(ops.at(-1),4);
+}
+const files=['esp8266','esp32'].map(chip=>{const bytes=fixture(chip);return {entry:{id:chip,chip,file:chip==='esp8266'?'tracker8266.bin':'tracker32.bin',offset:0,size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')},bytes};});
+const manifest={schema:1,commit:'1'.repeat(40),firmware:files.map(f=>f.entry)};assert.equal(validateManifest(manifest),manifest);
+assert.throws(()=>validateManifest({...manifest,firmware:[{...files[0].entry,file:'../other.bin'},files[1].entry]}),/Invalid/);
+const urls=[];const lookup=await fetchManifest(async url=>{urls.push(url);return url===CANONICAL_MANIFEST?{ok:true,json:async()=>manifest}:{ok:false};},'https://test.invalid/firmware/manifest.json');
+assert.equal(lookup.url,CANONICAL_MANIFEST);assert.equal(urls.length,2);
+for(const {entry,bytes} of files){const verified=await downloadFirmware(entry,lookup.url,async url=>{assert.ok(url.includes('commit='+manifest.commit));return {ok:true,arrayBuffer:async()=>bytes.buffer};},manifest.commit);
+ assert.equal(verified.verified,true);assert.deepEqual(verified.bytes,bytes);
+ await assert.rejects(downloadFirmware({...entry,sha256:'0'.repeat(64)},lookup.url,async()=>({ok:true,arrayBuffer:async()=>bytes.buffer})),/SHA-256 mismatch/);
+}
+console.log('PASS: fragmented SLIP, wrong-chip rejection before erase, ROM blocks and checksums, image headers, manifest and SHA-256, canonical failover');

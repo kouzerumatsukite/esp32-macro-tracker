@@ -1,0 +1,42 @@
+// Verify both merged binary layouts before publication, then write the manifest
+// consumed by the browser flasher. No placeholder images or hashes are emitted.
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const targets = [
+  { id: 'esp8266', chip: 'esp8266', name: 'ESP8266 player', file: 'tracker8266.bin', offset: 0 },
+  { id: 'esp32', chip: 'esp32', name: 'ESP32 player (classic)', file: 'tracker32.bin', offset: 0 },
+];
+
+export function verifyPlayerImage(id, bytes) {
+  if (id === 'esp8266') {
+    if (bytes.length <= 0x10000 || bytes.length > 0x100000 || bytes[0] !== 0xe9)
+      throw new Error('Invalid ESP8266 merged image (RAM at 0, mapped FLASH at 0x10000; must fit first 1 MiB)');
+  } else if (id === 'esp32') {
+    if (bytes.length <= 0x10000 || bytes.length > 0x150000 ||
+        bytes[0x1000] !== 0xe9 || bytes[0x8000] !== 0xaa || bytes[0x8001] !== 0x50 ||
+        bytes[0x10000] !== 0xe9 ||
+        bytes.readUInt16LE(0x1000 + 12) !== 0 || bytes.readUInt16LE(0x10000 + 12) !== 0)
+      throw new Error('Invalid classic ESP32 merged image (bootloader 0x1000, partition table 0x8000, classic app 0x10000)');
+  } else throw new Error(`Unknown player: ${id}`);
+}
+
+export function makePlayerManifest(directory, commit) {
+  if (!/^[0-9a-f]{40}$/i.test(commit ?? '')) throw new Error('A full Git commit SHA is required');
+  const firmware = targets.map(target => {
+    const bytes = readFileSync(resolve(directory, target.file));
+    verifyPlayerImage(target.id, bytes);
+    return { ...target, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  });
+  return { schema: 1, commit, firmware };
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  const [, , directory, commit] = process.argv;
+  const manifest = makePlayerManifest(directory, commit);
+  writeFileSync(resolve(directory, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+  for (const p of manifest.firmware)
+    console.log(`${p.id}: ${p.size} B at 0x${p.offset.toString(16)}, SHA-256 ${p.sha256}`);
+}

@@ -1,0 +1,50 @@
+import {SlipDecoder,RomLoader,firmwareHeader,verifyTarget} from './player-flash-protocol.mjs';
+import {fetchManifest,downloadFirmware} from './player-firmware-manifest.mjs';
+const $=id=>document.getElementById(id),safe=!!navigator.serial&&isSecureContext;
+let target='esp8266',catalog=null,image=null,transport=null,loader=null,busy=false,monitor=false,clearedAt=new Date(),logText='';
+function log(line,raw=false){const stamp=$('timestamps').checked&&!raw?'['+new Date().toLocaleTimeString()+'] ':'';logText=(logText+stamp+line+(raw?'':'\n')).slice(-250000);$('log').textContent=logText;if($('autoscroll').checked)$('log').scrollTop=$('log').scrollHeight;}
+function status(text,ok=false){$('device-status').textContent=text;$('device-status').classList.toggle('ok',ok);}
+function progress(p,text){$('progress').value=p;$('progress-text').textContent=text;}
+function selectedEntry(){return catalog?.manifest.firmware.find(f=>f.chip===target);}
+function refresh(){
+  $('target-8266').setAttribute('aria-pressed',String(target==='esp8266'));$('target-32').setAttribute('aria-pressed',String(target==='esp32'));$('target-info').textContent=(target==='esp8266'?'ESP8266 · 4 MB flash':'Classic ESP32 · 4 MB flash')+' · merged image @ 0x00000';
+  $('load-latest').disabled=busy||!selectedEntry();$('download-bin').disabled=busy||!image;$('local-bin').disabled=busy;$('target-8266').disabled=busy;$('target-32').disabled=busy;$('reload-build').disabled=busy;
+  $('detect').disabled=busy||!transport;$('connect').disabled=busy||!safe||!!transport;$('disconnect').disabled=busy||!transport;$('flash').disabled=busy||!image||loader?.chip!==target;$('reset').disabled=busy||!transport;
+  $('monitor').disabled=busy||!transport;$('monitor').textContent=monitor?'Stop monitor':'Start monitor';$('monitor-state').textContent=monitor?'Monitor ON · 115200':'Idle';$('uart-line').disabled=busy||!monitor;$('send-line').disabled=busy||!monitor;
+  $('image-info').textContent=image?image.name+' · '+image.bytes.length.toLocaleString()+' B · '+(image.verified?'SHA-256 verified':'Local image · header checked'):'No image loaded.';
+  if(transport&&!busy&&loader?.chip)status('Detected '+loader.chip.toUpperCase(),true);
+}
+function choose(chip){target=chip;image=null;refresh();}$('target-8266').onclick=()=>choose('esp8266');$('target-32').onclick=()=>choose('esp32');$('compat').hidden=safe;
+async function probe(){$('build-info').textContent='Checking the latest successful CI build…';catalog=null;refresh();try{catalog=await fetchManifest();$('build-info').textContent='Published build '+catalog.manifest.commit.slice(0,12)+' · two targets';}catch(error){$('build-info').textContent=error.message;}refresh();}
+$('reload-build').onclick=probe;
+$('load-latest').onclick=async()=>{const entry=selectedEntry();if(busy||!entry)return;busy=true;refresh();try{image={...await downloadFirmware(entry,catalog.url,fetch,catalog.manifest.commit),name:entry.file,chip:entry.chip};log('Verified '+entry.file+' SHA-256.');}catch(e){image=null;log(e.message);}finally{busy=false;refresh();}};
+$('local-bin').onchange=async e=>{const file=e.target.files?.[0];e.target.value='';if(!file||busy)return;try{const bytes=new Uint8Array(await file.arrayBuffer());firmwareHeader(bytes,target);image={bytes,name:file.name,chip:target,verified:false};}catch(error){image=null;log(error.message);}refresh();};
+function save(name,blob){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+$('download-bin').onclick=()=>{if(image)save(image.name,new Blob([image.bytes],{type:'application/octet-stream'}));};
+class WebSerialTransport{
+ constructor(port){this.port=port;this.decoder=new SlipDecoder();this.textDecoder=new TextDecoder();this.queue=[];this.waiters=[];this.baud=115200;this.running=false;}
+ async open(baud=115200){await this.port.open({baudRate:baud,bufferSize:65536});this.baud=baud;this.writer=this.port.writable.getWriter();this.reader=this.port.readable.getReader();this.running=true;this.pump=this.read();}
+ async read(){try{while(this.running){const {value,done}=await this.reader.read();if(done)break;if(!value)continue;if(monitor){log(this.textDecoder.decode(value,{stream:true}),true);continue;}for(const pkt of this.decoder.push(value)){const waiter=this.waiters.shift();if(waiter)waiter.resolve(pkt);else if(this.queue.length<64)this.queue.push(pkt);}}}catch(error){if(this.running)log('Serial read: '+error.message);}finally{try{this.reader.releaseLock();}catch{}}}
+ packet(ms){if(this.queue.length)return Promise.resolve(this.queue.shift());return new Promise((resolve,reject)=>{const w={resolve:p=>{clearTimeout(timer);resolve(p);},reject:e=>{clearTimeout(timer);reject(e);}};const timer=setTimeout(()=>{const i=this.waiters.indexOf(w);if(i>=0)this.waiters.splice(i,1);reject(new Error('ROM response timeout.'));},ms);this.waiters.push(w);});}
+ clear(){this.queue=[];this.decoder=new SlipDecoder();}
+ write(bytes){return this.writer.write(bytes);}
+ signals(dtr,rts){return this.port.setSignals({dataTerminalReady:dtr,requestToSend:rts});}
+ async close(){this.running=false;try{await this.reader?.cancel();}catch{}try{await this.pump;}catch{}try{this.writer?.releaseLock();}catch{}for(const w of this.waiters.splice(0))w.reject(new Error('Serial closed.'));this.clear();await this.port.close();}
+ async reopen(baud){await this.close();await this.open(baud);}
+}
+async function work(fn){if(busy)return;busy=true;refresh();try{await fn();}catch(error){log(error.message);progress(0,error.message);status('Error');}finally{busy=false;refresh();}}
+$('connect').onclick=()=>work(async()=>{const port=await navigator.serial.requestPort();const next=new WebSerialTransport(port);try{await next.open();}catch(e){try{await next.close();}catch{}throw e;}transport=next;loader=new RomLoader(transport,{log,progress});status('Connected · 115200',true);log('Serial port connected.');});
+$('detect').onclick=()=>work(async()=>{monitor=false;transport.clear();if(transport.baud!==115200)await transport.reopen(115200);await loader.detect();progress(0,'Choose the matching image, then Flash player.');});
+$('disconnect').onclick=()=>work(async()=>{monitor=false;await transport.close();transport=loader=null;status('Disconnected');log('Serial disconnected.');});
+$('reset').onclick=()=>work(async()=>{monitor=false;await loader.hardReset();if(transport.baud!==115200)await transport.reopen(115200);status('Connected · reset',true);});
+$('flash').onclick=()=>{try{verifyTarget(loader?.chip,target);if(!image)return;$('confirm-info').textContent=image.name+' · '+image.bytes.length.toLocaleString()+' bytes → '+target.toUpperCase();$('confirm').showModal();}catch(e){log(e.message);}};
+$('cancel-flash').onclick=()=>$('confirm').close();
+$('confirm-flash').onclick=()=>{$('confirm').close();work(async()=>{if(!image)throw new Error('No image selected.');monitor=false;status('Flashing…');await loader.flash(image.bytes,target,Number($('baud').value));status('Firmware written',true);if(transport.baud!==115200)await transport.reopen(115200);monitor=$('auto-monitor').checked;await loader.hardReset();log('Board reset; player boot is not yet verified.');});};
+$('monitor').onclick=()=>work(async()=>{if(transport.baud!==115200)await transport.reopen(115200);monitor=!monitor;transport.clear();loader.chip=null;log(monitor?'Serial monitor ON (115200)':'Serial monitor OFF');status('Connected · 115200',true);});
+async function send(){if(!monitor||!transport)return;try{await transport.write(new TextEncoder().encode($('uart-line').value+'\r\n'));$('uart-line').value='';}catch(e){log(e.message);}}
+$('send-line').onclick=send;$('uart-line').onkeydown=e=>{if(e.key==='Enter')send();};
+$('copy-log').onclick=async()=>{try{await navigator.clipboard.writeText(logText);log('Copied terminal.');}catch{log('Clipboard unavailable; select and copy the terminal text.');}};
+$('save-log').onclick=()=>save('esplog_'+clearedAt.toISOString().replace(/[:.]/g,'-')+'.txt',new Blob([logText],{type:'text/plain'}));
+$('clear-log').onclick=()=>{clearedAt=new Date();logText='';$('log').textContent='';};
+navigator.serial?.addEventListener('disconnect',event=>{if(event.target===transport?.port||event.port===transport?.port){monitor=false;transport=loader=null;status('Disconnected');refresh();}});
+refresh();probe();

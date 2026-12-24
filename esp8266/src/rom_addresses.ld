@@ -15,3 +15,6 @@ PROVIDE ( __umoddi3 = 0x4000d770 );
 PROVIDE ( __divdi3 = 0x4000ce60 );
 PROVIDE ( __umulsidi3 = 0x4000dcf0 );
 PROVIDE ( __muldi3 = 0x40000650 );
+/* GCC 12 may emit memset for aggregate initialization in freestanding code.
+   The mask-ROM implementation matches Minespclone's nosdk8266 ROM table. */
+PROVIDE ( memset = 0x4000e190 );

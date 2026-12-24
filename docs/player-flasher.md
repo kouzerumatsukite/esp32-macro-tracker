@@ -1,0 +1,13 @@
+# Browser player flasher
+Use desktop Chrome/Edge on HTTPS. Choose ESP8266 (4 MB) or classic ESP32 (4 MB),
+load the matching firmware and verify SHA-256, select the serial port, Detect
+chip, then Flash player and explicitly confirm the write. The merged images
+start at 0. No full-chip erase. Unsupported chip magic or mismatch prevents
+writes. Back up existing device data before writing. Board must remain powered.
+The optional high baud is negotiated before erasing; on failure, reconnect at
+115200 and detect again. ROM block checksum and acknowledgement are checked;
+no flash readback is provided. Physical boot requires board testing.
+The flasher reads the GitHub Pages CI manifest if hosted on the ChatGPT Site;
+cache-busted downloads verify SHA-256 and byte length. The terminal supports
+timestamp, auto-scroll, copy, TXT, clear and line send. The ESP8266 uses GPIO3
+for I2S audio, so UART0 RX needs a separate stopped-audio upload mode.
