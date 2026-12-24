@@ -38,7 +38,7 @@ uint32_t oled_encode(uint8_t *out, uint32_t unit) {
 static uint8_t screen[8][128];                          // what the panel's memory holds
 static uint32_t top_line;                               // memory line shown at the top
 
-static void oled_setup(void (*send)(void)) {
+__attribute__((unused)) static void oled_setup(uint32_t (*send)(void)) {
   // Start-up commands, four to a word because flash is read in words. The six NOPs finish
   // any command a reset may have cut short (from Minespclone's ssd1306_clean.h).
   static const uint32_t setup[] FLASH = {

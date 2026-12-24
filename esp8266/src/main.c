@@ -36,10 +36,13 @@ static void queue_line(const PixelRow *row) {
   lines[line_in % WAITING].block = audio_written();
   ++line_in;
 }
-static void draw_lines(void) {
-  if (line_in != line_out && oled_ready() && (int32_t)(audio_played() - lines[line_out % WAITING].block) >= 0)
+static uint32_t draw_lines(void) {                     // 1 = there was something to do
+  if (line_in != line_out && oled_ready() && (int32_t)(audio_played() - lines[line_out % WAITING].block) >= 0) {
     oled_push_row(&lines[line_out++ % WAITING].row);
-  oled_poll();
+    oled_poll();
+    return 1;
+  }
+  return oled_poll();
 }
 
 // The song title falls to the middle between two songs, rests, and falls on with the first notes.
@@ -74,9 +77,7 @@ void main_loop(void) {
     uint32_t *out = audio_next_buffer();
     if (!out) {
       const uint32_t from = cycles();
-      draw_lines();
-      const uint32_t took = cycles() - from;
-      if (took > 100u) drawing += took;                // do not count the idle polls
+      if (draw_lines()) drawing += cycles() - from;    // waiting is not work
       continue;
     }
 

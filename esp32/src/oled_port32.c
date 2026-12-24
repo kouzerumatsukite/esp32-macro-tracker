@@ -95,11 +95,12 @@ static uint32_t spi_open(void) {
     if (!good) { const uint32_t t = low_signal; low_signal = high_signal; high_signal = t; }
   }
   if (!good) { gpio_pins(); return 0; }
+  print(low_signal == SIGNAL_SPI2_D ? "SPI test: MOSI has the low bit\r\n" : "SPI test: MISO has the low bit\r\n");
   SPI_DMA_CHANNELS = (SPI_DMA_CHANNELS & ~(3u << 2)) | 1u << 2;   // DMA channel 1 for SPI2
   return 1;
 }
-static void spi_poll(void) {
-  if ((SPI2_CMD & SPI_BUSY) || !queued()) return;
+static uint32_t spi_poll(void) {
+  if ((SPI2_CMD & SPI_BUSY) || !queued()) return 0;
   uint32_t bytes = 0;                                   // the queue always ends with a STOP here
   while (queued() && bytes + 2u * UNIT <= 4092u && bytes + 2u * UNIT <= sizeof(stream))
     bytes += oled_encode((uint8_t *)stream + bytes, queue[tail++ & (QUEUE - 1u)]);
@@ -110,13 +111,16 @@ static void spi_poll(void) {
   SPI2_MOSI_LENGTH = bytes * 8u - 1u;
   SPI2_DMA_OUT_LINK = 1u << 29 | ((uint32_t)&descriptor & 0xFFFFFu);
   SPI2_CMD = SPI_BUSY;
+  return 1;
 }
 
 uint32_t oled_port_start(void) {
   if (!probe(21, 22) && !probe(23, 19) && !probe(5, 4)) return OLED_NONE;   // DevKit, SPI header, Lolin32 OLED boards
   return spi_open() ? OLED_SPI : OLED_GPIO;
 }
-void oled_poll(void) {
-  if (oled_kind == OLED_SPI) spi_poll();
-  else if (oled_kind == OLED_GPIO && queued()) (void)gpio_send(queue[tail++ & (QUEUE - 1u)]);
+uint32_t oled_poll(void) {
+  if (oled_kind == OLED_SPI) return spi_poll();
+  if (oled_kind != OLED_GPIO || !queued()) return 0;
+  (void)gpio_send(queue[tail++ & (QUEUE - 1u)]);
+  return 1;
 }

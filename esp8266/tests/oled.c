@@ -51,7 +51,7 @@ static void run_spi(void) {
   }
 }
 
-static void pump(void) { oled_poll(); run_spi(); }
+static uint32_t pump(void) { const uint32_t sent = oled_poll(); run_spi(); return sent; }
 
 int main(void) {
   static PixelRow history[64];
@@ -61,6 +61,10 @@ int main(void) {
   srand(7);
   // panel set-up as oled_start() does it, without the probing
   oled_setup(pump);
+  if (oled_poll() != 0) { puts("idle poll reported work"); return 1; }
+  oled_kind = OLED_NONE;
+  if (oled_poll() != 0) { puts("absent OLED reported work"); return 1; }
+  oled_kind = OLED_SPI;
   if (!on || mode != 2) { printf("panel not set up\n"); return 1; }
   for (int line = 0; line < 3000; ++line) {
     PixelRow row = {{0, 0, 0, 0}};
@@ -72,7 +76,11 @@ int main(void) {
     history[0] = row;
     if (!oled_ready()) { printf("queue full\n"); return 1; }
     oled_push_row(&row);
+    if (!queued() || oled_poll() != 1) { puts("queued SPI work not reported"); return 1; }
+    if (oled_poll() != 0) { puts("busy SPI poll reported work"); return 1; }
+    run_spi();
     while (queued()) pump();
+    if (oled_poll() != 0) { puts("drained SPI poll reported work"); return 1; }
     for (int y = 0; y < 64; ++y) for (int x = 0; x < 128; ++x) {
       const int g = (first_line + y) & 63, lit = ram[g >> 3][x] >> (g & 7) & 1, want = history[y].bits[x >> 5] >> (31 - (x & 31)) & 1;
       if (lit != want) { printf("line %d: pixel %d,%d is %d\n", line, x, y, lit); return 1; }

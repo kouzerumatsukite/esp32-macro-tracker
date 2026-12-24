@@ -48,6 +48,8 @@ esptool --chip esp32 --port /dev/ttyUSB0 --baud 460800 write-flash 0x0 build/tra
 
 ## Checked so far
 
-In QEMU with added models of I2S0, SPI2, the GPIO matrix and an SSD1306, 2026-12-24: all 26 examples with no gaps, the three OLED wirings, both SPI line orders, the GPIO fallback, button, serial keys and both DAC builds. The decoded sound matches the web app's renderer to better than -50 dB (-43 dB with the internal DAC, noise included). **It has not run on a real ESP32 yet**, and CPU load there will be higher than QEMU's 10 to 14 %, because QEMU does not count flash and memory delays.
+In QEMU with added models of I2S0, SPI2, the GPIO matrix and an SSD1306, 2026-12-24: all 26 examples with no gaps, the three OLED wirings, both SPI line orders, the GPIO fallback, button, serial keys and both DAC builds. The decoded sound matches the web app's renderer to better than -50 dB (-43 dB with the internal DAC, noise included).
+
+On a real ESP32 DevKit, by the owner on 2026-12-25: the buzzer between GPIO25 and GPIO26 (much louder than on the ESP8266), the BOOT button, and the OLED on all three pin pairs through the SPI hardware. A video of Hat Lab v3 (1920 Hz) stays in time. The log shows no gaps, a 48.0 kHz sound clock and 17 % CPU for 4-voice songs (QEMU says 10 %, because it does not count flash and memory delays). Not yet tried on hardware: the internal DAC and an I2S DAC module.
 
 Host integration checks after applying these patches: 27 existing-song variants plus a noise-register fixture, 1,258,230 matching engine ticks, 3,000 OLED lines, and all three encoder modes tested with a DC-register sweep and undefined-behavior sanitizer (`node ../esp8266/tests/encode.mjs`). These are host checks, not new QEMU or real-board measurements.

@@ -13,7 +13,7 @@ extern uint32_t oled_kind, oled_sda, oled_scl;
 extern uint32_t oled_queued_bytes;                   // everything sent so far, for the curious
 void oled_start(void);
 uint32_t oled_ready(void);                           // 1 = room for another row
-void oled_poll(void);
+uint32_t oled_poll(void);                            // 1 = sent something
 void oled_push_row(const PixelRow *row);             // new line on top, everything else falls by one
 
 // Text as a small picture: centred, wrapped to 128 pixels. Returns its height, at most max_rows.

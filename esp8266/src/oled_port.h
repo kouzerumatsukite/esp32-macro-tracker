@@ -14,4 +14,4 @@ static inline uint32_t queued(void) { return head - tail; }
 uint32_t oled_encode(uint8_t *out, uint32_t unit);      // one I2C byte as 28 two-line clocks; 7 bytes, 14 with a STOP
 
 uint32_t oled_port_start(void);                         // finds the panel; OLED_NONE, OLED_SPI or OLED_GPIO
-void oled_poll(void);
+uint32_t oled_poll(void);

@@ -41,8 +41,8 @@ static void spi_open(void) {
   uint32_t idle[16] = {0xFFFFFFFFu, 0x00FFFFFFu};
   spi_send(idle, UNIT);
 }
-static void spi_poll(void) {
-  if ((SPI_CMD & SPI_BUSY) || !queued()) return;
+static uint32_t spi_poll(void) {
+  if ((SPI_CMD & SPI_BUSY) || !queued()) return 0;
   uint32_t words[17] = {0}, bytes = 0;                  // the unused end must stay 0: both lines low
   while (queued()) {
     const uint32_t unit = queue[tail & (QUEUE - 1u)];
@@ -51,6 +51,7 @@ static void spi_poll(void) {
     ++tail;
   }
   spi_send(words, bytes);
+  return 1;
 }
 
 // ---- Plain bit-banged I2C, for finding the panel and for the D2/D1 wiring --------------------
@@ -83,7 +84,9 @@ uint32_t oled_port_start(void) {
   if (probe(4, 5, 0x83C, 0x840, 0)) { oled_sda = 4; oled_scl = 5; return OLED_GPIO; }
   return OLED_NONE;
 }
-void oled_poll(void) {
-  if (oled_kind == OLED_SPI) spi_poll();
-  else if (oled_kind == OLED_GPIO && queued()) (void)gpio_send(queue[tail++ & (QUEUE - 1u)]);
+uint32_t oled_poll(void) {
+  if (oled_kind == OLED_SPI) return spi_poll();
+  if (oled_kind != OLED_GPIO || !queued()) return 0;
+  (void)gpio_send(queue[tail++ & (QUEUE - 1u)]);
+  return 1;
 }
