@@ -1,3 +1,4 @@
+export const formatStepNumber = n => n.toString(16).toUpperCase().padStart(3, '0');
 export const HZ = 60; // legacy/default rate
 export const MIN_ENGINE_HZ = 12;
 export const MAX_ENGINE_HZ = 1920;

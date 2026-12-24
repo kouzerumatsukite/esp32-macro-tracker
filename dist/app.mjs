@@ -1,6 +1,6 @@
-import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, muteVoice, soloVoice, scopeGestures} from './voice-visuals.mjs';
+import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, muteVoice, soloVoice, scopeGestures, voiceTitleGlow} from './voice-visuals.mjs';
 import {
-  HZ, normalizeEngineHz, formatTickTime, noiseFrequency, MACRO_RATES, engineHz, macroRate, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
+  HZ, normalizeEngineHz, formatTickTime, formatStepNumber, noiseFrequency, MACRO_RATES, engineHz, macroRate, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
   blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
   auditionPattern, projectFromJSON, cHeader, noteCell, releasePreset, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
 } from './engine.mjs';
@@ -34,6 +34,7 @@ const clone = value => structuredClone(value);
 const autosaveKey = 'esp32-macro-tracker-v1-draft';
 const snapshotsKey = 'esp32-macro-tracker-v1-snapshots';
 const colors = VOICE_COLORS;
+let sequenceTitleNodes=[], scopeTitleNodes=[], rainTitleNodes=[], rainAxisNodes=[];
 const chartGutter = 42;
 const chartAxis = 55;
 const stepHeight = 28;
@@ -1075,7 +1076,7 @@ function bindGridRow(node,key,force=false) {
   setAttr(node,'data-context-row',rowKey);
   if(orderIndex!=null)setAttr(node,'data-order-index',orderIndex);else node.removeAttribute('data-order-index');
   const boundary=gridSongWindow&&row===0;
-  const label=boundary?patternId(patternIndex):digits(row);
+  const label=boundary?patternId(patternIndex):formatStepNumber(row);
   setText(step,label);setAttr(step,'aria-label',(active?'Inspect step ':'Neighbor '+patternId(patternIndex)+' step ')+row);
   setValue(step,'disabled',!active);setValue(step,'tabIndex',active?0:-1);
   if(active)setAttr(step,'data-row',rowKey);else step.removeAttribute('data-row');
@@ -1190,10 +1191,10 @@ function renderGrid(force=true) {
   const modeKey=tab+(seq?':'+VOICES.length:'');
   if(gridMode!==modeKey){
   const head = seq
-    ? '<tr><th rowspan="2" scope="col">Step</th>' + VOICES.map((_, voice) =>
+    ? '<tr><th rowspan="2" scope="col" title="Step index (hexadecimal)">Step</th>' + VOICES.map((_, voice) =>
         '<th colspan="3" scope="colgroup" class="voice-head" style="' + voiceStyle(voice) + '"><button class="voice-toggle" data-header-voice="' + voice + '" aria-pressed="false">Voice ' + (voice + 1) + '</button></th>').join('')
       + '</tr><tr>' + VOICES.map(() => '<th scope="col" class="sub-head" title="Base pitch">Note</th><th scope="col" class="sub-head" title="Macro / sound effect">SFX</th><th scope="col" class="sub-head voice-end" title="Inline volume 0–F">V</th>').join('') + '</tr>'
-    : '<tr><th scope="col" class="voice-head">Step</th><th scope="col">Mode</th><th scope="col">Pitch byte</th><th scope="col">Duty</th><th scope="col">Volume</th><th scope="col" title="LFSR clock; zero disables the noise gate">Noise</th></tr>'
+    : '<tr><th scope="col" class="voice-head" title="Step index (hexadecimal)">Step</th><th scope="col">Mode</th><th scope="col">Pitch byte</th><th scope="col">Duty</th><th scope="col">Volume</th><th scope="col" title="LFSR clock; zero disables the noise gate">Noise</th></tr>'
       + '<tr><th scope="col" class="sub-head">Index</th><th scope="col" class="sub-head">ABS / REL</th><th scope="col" class="sub-head">¼ semitone</th><th scope="col" class="sub-head">0–255</th><th scope="col" class="sub-head">0–255</th><th scope="col" class="sub-head">0–255</th></tr>';
   const columns = '<col style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(VOICES.length).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col><col><col><col><col>');
   const spacer = seq ? '<tbody class="follow-spacer" aria-hidden="true"><tr><td colspan="'+(1+3*VOICES.length)+'"></td></tr></tbody>' : '';
@@ -1647,7 +1648,7 @@ function updateVoiceMeters(shown=meterFrame) {
     const label=(voiceMuted(voice)?'Unmute':'Mute')+' Voice '+(voice+1)+' · '+detail+' · Shift-click to select';
     setAttr(button,'aria-label',label);
     const visible=shown?.voices[voice];
-    setValue(button,'title',(voiceMuted(voice)?'Unmute':'Mute')+' voice · '+(visible?VOICES[voice]+' · '+macroId(visible.macro)+' · macro step '+digits(visible.step)+' · duty '+visible.duty+' · volume '+(visible.volume??255):VOICES[voice]));
+    setValue(button,'title',(voiceMuted(voice)?'Unmute':'Mute')+' voice · '+(visible?VOICES[voice]+' · '+macroId(visible.macro)+' · macro step '+formatStepNumber(visible.step)+' · duty '+visible.duty+' · volume '+(visible.volume??255):VOICES[voice]));
   }
 }
 function setVoiceHeads() {
@@ -1662,7 +1663,24 @@ function setVoiceHeads() {
     button.dataset.selected=String(v===selectedVoice);
     button.classList.toggle('voice-muted',voiceMuted(v));
   });
-  $('tracker').querySelectorAll('[data-header-voice]').forEach(button=>{
+  rainTitleNodes=Array.from(target.children);
+  const axis=$('rain-axis-voices');
+  setValue(axis,'hidden',unifiedRain);
+  if(axis.children.length!==VOICES.length)axis.innerHTML=VOICES.map((_,v)=>
+    '<button type="button" class="rain-axis-voice" data-voice="'+v+'" style="'+voiceStyle(v)+'">Voice '+(v+1)+'</button>').join('');
+  rainAxisNodes=Array.from(axis.children);
+  rainAxisNodes.forEach((button,v)=>{
+    setAttr(button,'aria-pressed',voiceMuted(v));
+    setAttr(button,'aria-label',(voiceMuted(v)?'Unmute':'Mute')+' Voice '+(v+1)+' rainfall');
+    setAttr(button,'data-selected',v===selectedVoice);
+    setClass(button,'voice-muted',voiceMuted(v));
+    setValue(button,'title','Click to mute/unmute · Shift-click to select Voice '+(v+1));
+  });
+  // The visible axis title is the keyboard control in separate mode; the
+  // meter stays clickable. Unified mode keeps its original labelled buttons.
+  rainTitleNodes.forEach(button=>setValue(button,'tabIndex',unifiedRain?0:-1));
+  sequenceTitleNodes=Array.from($('tracker').querySelectorAll('[data-header-voice]'));
+  sequenceTitleNodes.forEach(button=>{
     const v=Number(button.dataset.headerVoice);
     button.setAttribute('aria-pressed',String(voiceMuted(v)));
     button.setAttribute('aria-label',(voiceMuted(v)?'Unmute':'Mute')+' Voice '+(v+1)+' sequence');
@@ -1894,7 +1912,7 @@ function paintRainGrid(context,tile,options){
     }
     if (strong) {
       context.fillStyle = patternBoundary ? '#8cc5ad' : '#a5b0c3';
-      context.fillText(patternBoundary ? patternId(songFrame.patternIndex) : digits(localRow), chartGutter - 8, y + stepHeight / 2);
+      context.fillText(patternBoundary ? patternId(songFrame.patternIndex) : formatStepNumber(localRow), chartGutter - 8, y + stepHeight / 2);
     }
   }
 
@@ -1958,7 +1976,7 @@ function paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection,styleK
 function drawRainAxis(context,width,height,dpr,lane,laneCount,scales){
   const canvas=$('rainfall');
   const pixelWidth=Math.round(width*dpr),pixelHeight=Math.round(height*dpr);
-  const axisKey=JSON.stringify([width,height,dpr,laneCount,scales.map(([low,high])=>[Math.max(MIN_EFFECTIVE_PITCH,Math.floor(low)),Math.min(MAX_EFFECTIVE_PITCH,Math.ceil(high))])]);
+  const axisKey=JSON.stringify([width,height,dpr,laneCount,unifiedRain,scales.map(([low,high])=>[Math.max(MIN_EFFECTIVE_PITCH,Math.floor(low)),Math.min(MAX_EFFECTIVE_PITCH,Math.ceil(high))])]);
   if(axisKey===rainAxisKey&&canvas.width===pixelWidth&&canvas.height===pixelHeight)return;
   rainAxisKey=axisKey;
   if(canvas.width!==pixelWidth)canvas.width=pixelWidth;
@@ -1977,7 +1995,7 @@ function drawRainAxis(context,width,height,dpr,lane,laneCount,scales){
     context.fillRect(Math.round(left), 0, 1, chartAxis);
     context.textAlign = 'center';
     context.fillStyle = '#d2d9e5';
-    context.fillText(unifiedRain?'Shared pitch axis':'Pitch', left + lane / 2, 16);
+    if(unifiedRain)context.fillText('Shared pitch axis', left + lane / 2, 16);
     const [low, high] = scales[v];
     context.font = '12px "SFMono-Regular", Consolas, monospace';
     context.fillStyle = '#a5b0c3';
@@ -2087,7 +2105,7 @@ function drawChart(){
   setValue(markerEl,'hidden',marker<start||marker>=start+rows);
   if(!markerEl.hidden){
     setValue(markerEl.style,'transform','translate3d(0px, '+((marker-start)*stepHeight-offset)+'px, 0px)');
-    setText(markerEl.firstElementChild,live&&songMode()&&currentFrame.row!=null?digits(currentFrame.row):digits(marker));
+    setText(markerEl.firstElementChild,live&&songMode()&&currentFrame.row!=null?formatStepNumber(currentFrame.row):formatStepNumber(marker));
   }
   const active=source=>source.some(frame=>frame.voices.some(sample=>sample?.duty&&sample.volume!==0));
   if(rainVisibleCache.hasActive===undefined)rainVisibleCache.hasActive=active(view)||active(compareView);
@@ -2101,8 +2119,8 @@ function drawChart(){
   const mapping = rainfallMode === 'default' ? 'Brightness = duty' : (rainfallMode === 'voice' ? 'Voice = color · Duty = saturation' : rainfallMode==='macro'?'Macro index = hue':'Duty = hue') + ' · Volume = opacity';
   setText($('legend-text'),mapping+(compareIndex!==null?' · Outline = comparison':''));
   setText($('rain-position'),live
-    ? tab === 'macro' ? 'Macro step ' + digits(chartCursor(shown) ?? 0) : (songMode() && shown.patternIndex != null ? patternId(shown.patternIndex) + ' · ' : '') + 'Tick ' + digits(shown.tick, 4)
-    : (tab === 'macro' ? 'Macro' : 'Sequence') + ' preview · ' + digits(start) + '–' + digits(start + Math.max(0, (view.length ? plotRow(view.at(-1)) - start : 0))));
+    ? tab === 'macro' ? 'Macro step ' + formatStepNumber(chartCursor(shown) ?? 0) : (songMode() && shown.patternIndex != null ? patternId(shown.patternIndex) + ' · ' : '') + 'Tick ' + digits(shown.tick, 4)
+    : (tab === 'macro' ? 'Macro' : 'Sequence') + ' preview · ' + formatStepNumber(start) + '–' + formatStepNumber(start + Math.max(0, (view.length ? plotRow(view.at(-1)) - start : 0))));
 }
 function followSongPattern() {
   if(!songMode()||currentFrame?.patternIndex==null)return;
@@ -2183,7 +2201,7 @@ function updateTransport() {
 function updateTransportReadout() {
   requestScope();
   const row = currentFrame?.row;
-  setText($('seq-step'),row == null ? '---' : digits(row));
+  setText($('seq-step'),row == null ? '---' : formatStepNumber(row));
   setText($('tick'),digits(currentFrame?.tick ?? 0, 4));
   updateSongPosition();
   updateSeekReadout();
@@ -2327,6 +2345,7 @@ function prepareScopes() {
     '<div class="register-line"><span data-register="step">S–</span><span data-register="duty">D–</span><span data-register="volume">V–</span></div></div>').join('');
   $('scope-traces').innerHTML = VOICES.map((_, v) =>
     '<div class="scope-trace scope-control" role="button" tabindex="0" data-scope-voice="' + v + '" style="' + voiceStyle(v) + '"><span class="scope-voice-label">V' + (v+1) + '</span><canvas id="voice-scope-' + v + '" role="img" aria-label="Voice ' + (v+1) + ' waveform" title="Actual voice audio · centered rising edge · 20 ms"></canvas></div>').join('');
+  scopeTitleNodes=Array.from($('scope-traces').children);
   if(!scopeHandlersReady)for (const target of [$('scope-registers'),$('scope-traces')]) {
     target.addEventListener('click',e=>{
       const el=e.target.closest('[data-scope-voice]');if(el)scopeClicks.click(Number(el.dataset.scopeVoice),e.detail);
@@ -2357,7 +2376,7 @@ function updateScopeRegisters() {
     };
     value('pitch', sample?.pitch == null ? '---' : pitchLabel(sample.pitch));
     value('macro', sample?.macro == null ? '---' : macroId(sample.macro));
-    value('step', sample?.step == null ? 'S–' : 'S' + sample.step);
+    value('step', sample?.step == null ? 'S–' : 'S' + formatStepNumber(sample.step));
     value('duty', sample?.duty == null ? 'D–' : (sample.noiseFreq ? 'N'+sample.noiseFreq+' ' : '')+'D' + sample.duty);
     value('volume', sample?.volume == null ? 'V–' : 'V' + sample.volume);
     setAttr(card,'data-muted',muted);
@@ -2413,12 +2432,29 @@ function plotScope(canvas, analyser, color, mixed, live, label) {
   ctx.stroke();
 }
 
+function updateVoiceTitleGlow(live) {
+  // No layout reads, no node creation; cached title nodes and unchanged style values are reused.
+  for (let voice=0;voice<VOICES.length;voice++) {
+    const slot=visualAuditionSlot(voice);
+    const sample=slot>=0?auditionMeters[slot]:playing?currentFrame?.voices[voice]:null;
+    const muted=audioMuted || (slot<SEQUENCE_AUDITIONS && voiceMuted(voice));
+    const level=voiceTitleGlow(sample,live,muted)+'%';
+    const head=sequenceTitleNodes[voice],scope=scopeTitleNodes[voice],rain=rainTitleNodes[voice],axis=rainAxisNodes[voice];
+    if(head)setStyle(head,'--voice-glow',level);
+    if(scope&&!offscreen.has(voiceScopePanel))setStyle(scope,'--voice-glow',level);
+    if(!offscreen.has(rainPanel)) {
+      if(rain)setStyle(rain,'--voice-glow',level);
+      if(axis)setStyle(axis,'--voice-glow',level);
+    }
+  }
+}
 function drawScope() {
   scopeRequest = 0;
   const mix = $('scope-mix'), traces = $('scope-traces');
   if (!mix || !traces) return;
   const live = !audioMuted && audioContext?.state === 'running'
     && (playing || auditionState.some(Boolean));
+  updateVoiceTitleGlow(live);
   if(!offscreen.has(rainPanel)){
     updateScopeRegisters();
     plotScope($('audio-scope'), mixAnalyser, '#d2e2ed', true, live, 'Summed audio waveform');
@@ -2664,7 +2700,7 @@ function updateSeekReadout() {
   const dest = timeline.rows[Number(slider.value)];
   const duration=timeline.ticks/engineHz(project), precision=duration<1?3:duration<10?1:0;
   setText(output,formatSongTime((dest?.tick ?? 0) + (!seekDragging ? currentFrame?.frameInRow ?? 0 : 0),precision) + ' / ' + formatSongTime(timeline.ticks,precision));
-  setAttr(slider,'aria-valuetext',output.textContent + (dest ? ' · ' + patternId(dest.patternIndex) + ' row ' + digits(dest.row) : ''));
+  setAttr(slider,'aria-valuetext',output.textContent + (dest ? ' · ' + patternId(dest.patternIndex) + ' row ' + formatStepNumber(dest.row) : ''));
 }
 
 function resumeTransport() {
@@ -3060,7 +3096,7 @@ $('grid-scroll').addEventListener('scroll', () => {
   if ($('grid-scroll').scrollLeft !== lastScopeScrollLeft) alignVoiceScopes();
 });
 
-$('rain-voices').addEventListener('click', event => {
+for(const control of [$('rain-voices'),$('rain-axis-voices')])control.addEventListener('click', event => {
   const button = event.target.closest('[data-voice]');
   if (!button) return;
   if (event.shiftKey) {if(tab==='macro')stopAuditions();selectedVoice=Number(button.dataset.voice);setVoiceHeads();updateInspect();renderNoteOptions();refreshPlot();} else toggleVoiceMute(Number(button.dataset.voice));

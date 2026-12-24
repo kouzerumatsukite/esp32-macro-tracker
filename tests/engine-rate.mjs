@@ -99,3 +99,6 @@ assert.equal(advance(start1920,seq,fast.macros,256).row,1);
 const slow=newClock();assert.equal(advance(slow,seq,fast.macros,256,null,32).rowFrames,1200);
 assert.throws(()=>projectFromJSON({...old,framesPerRow:0}));assert.throws(()=>projectFromJSON({...old,framesPerRow:257}));
 console.log('PASS 1920 Hz, 25 PCM samples/tick, ÷32, 256 speed and 1200-tick slow-tempo row');
+
+import {formatStepNumber} from '../dist/engine.mjs';
+assert.deepEqual([0,9,10,15,16,255,256,4096].map(formatStepNumber),['000','009','00A','00F','010','0FF','100','1000']);

@@ -699,3 +699,32 @@ html.split-resizing {overflow-anchor:none;}
 
 /* Noise is one byte per macro step; preserve proportional editor columns. */
 .tracker.macro .cell-input[data-field=noise]{color:var(--v3);}
+
+/* Live volume tint is restricted to voice titles: no grid or waveform geometry changes. */
+.tracker .voice-toggle, .tracker .voice-toggle:hover, .scope-voice-label, .rain-axis-voice, .rain-voice > span, .unified-meters .rain-voice[data-selected=true] > span {
+  background-image: linear-gradient(color-mix(in srgb, var(--voice) var(--voice-glow, 0%), transparent), color-mix(in srgb, var(--voice) var(--voice-glow, 0%), transparent));
+}
+
+/* In separate mode, place the voice title in the former Pitch heading.
+   Keep the rail-only buttons directly above the axis, with no duplicate labels. */
+.rain-voices:not(.unified-meters) {height:34px;}
+.rain-voices:not(.unified-meters) .rain-voice > span {display:none;}
+.rain-voices:not(.unified-meters) .rain-voice[data-selected=true] {box-shadow:none;background:transparent;}
+.rain-axis-voices {position:absolute;z-index:2;left:42px;right:0;top:0;height:30px;display:grid;grid-template-columns:repeat(var(--voice-count,4),minmax(0,1fr));}
+.rain-axis-voices[hidden] {display:none;}
+.rain-axis-voice {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background-color:transparent;color:var(--voice);border:0;border-left:1px solid #354050;font:600 .75rem var(--mono);padding:0;cursor:pointer;}
+.rain-axis-voice[data-selected=true] {box-shadow:inset 0 2px var(--voice);}
+.rain-axis-voice.voice-muted {opacity:.47;text-decoration:line-through;}
+.rain-axis-voice:hover {background-color:#313d4c;}
+
+/* Unified pitch meters are deliberately dense: 16 rails stay visible without
+   an independent vertical scrollbar. Keep the selection line on the V label. */
+.rain-voices.unified-meters {padding-block:2px;row-gap:0;}
+.unified-meters .rain-voice {padding-block:1px;min-height:0;height:16px;}
+.unified-meters .rain-voice .pitch-meter {height:10px;}
+.unified-meters .rain-voice > span::after {font-size:.65rem;}
+.wide-voices .rain-voices.unified-meters {max-height:none;overflow-y:visible;}
+.wide-voices .unified-meters .rain-voice {height:11px;padding-block:0;}
+.wide-voices .unified-meters .rain-voice .pitch-meter {height:8px;}
+.wide-voices .unified-meters .rain-voice > span::after {font-size:.6rem;line-height:1;}
+.wide-voices .unified-meters .rain-voice .pitch-meter b {top:1px;bottom:1px;width:8px;}

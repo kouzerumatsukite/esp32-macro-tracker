@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {VOICE_COLORS,rainfallColor,rainfallOpacity,rainfallShade,isMuted,muteVoice,soloVoice,scopeGestures} from '../dist/voice-visuals.mjs';
+import {VOICE_COLORS,rainfallColor,rainfallOpacity,rainfallShade,isMuted,muteVoice,soloVoice,scopeGestures,voiceTitleGlow} from '../dist/voice-visuals.mjs';
 for (let voice=0;voice<4;voice++){
   assert.equal(rainfallColor(voice,0,'default'),VOICE_COLORS[voice]);
   assert.equal(rainfallColor(voice,255,'default'),VOICE_COLORS[voice]);
@@ -44,3 +44,15 @@ for(let id=0;id<256;id++){
 assert.equal(rainfallOpacity(128,1,'macro'),128/255);
 assert.equal(rainfallColor(2,0,'macro',null),VOICE_COLORS[2]);
 console.log('PASS: 256 stable unique macro hues, independent of voice/duty, volume opacity preserved');
+
+for (const duty of [1,64,128,254]) {
+  assert.equal(voiceTitleGlow({duty,volume:0},true,false),0);
+  assert.equal(voiceTitleGlow({duty,volume:255},true,false),44);
+  assert.equal(voiceTitleGlow({duty,volume:128},true,false),22);
+}
+assert.equal(voiceTitleGlow({duty:255,volume:255},true,false),0);
+assert.equal(voiceTitleGlow({duty:255,volume:255,noiseFreq:1},true,false),44);
+assert.equal(voiceTitleGlow({duty:128,volume:255},false,false),0);
+assert.equal(voiceTitleGlow({duty:128,volume:255},true,true),0);
+assert.equal(voiceTitleGlow(null,true,false),0);
+console.log('PASS: volume-reactive titles, silence, mute, and full-duty noise');
