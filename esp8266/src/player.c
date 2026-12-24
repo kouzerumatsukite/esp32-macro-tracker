@@ -39,9 +39,14 @@ void player_start(Player *p, const Song *song, uint32_t rate_num, uint32_t rate_
 
 // Tempo 150 = exactly frames_per_row ticks; others spread the fraction over whole ticks.
 static HOT uint32_t next_row_frames(Player *p) {
-  const uint32_t ideal = p->frames_per_row * 150u;
+  uint32_t speed = p->frames_per_row;
+  if (p->song->groove_count && !p->ended) {
+    const uint32_t i = p->row % p->song->groove_count;
+    speed = ((p->song->groove[i >> 2] >> ((i & 3u) * 8u)) & 255u) + 1u;
+  }
+  const uint32_t ideal = speed * 150u;
   if (ideal <= p->tempo) { p->tempo_debt = 0; return 1; }
-  if (p->tempo == 150u) return p->frames_per_row;
+  if (p->tempo == 150u) return speed;
   uint32_t frames = (ideal - p->tempo_debt + p->tempo - 1u) / p->tempo;
   if (frames < 1u) frames = 1u;
   p->tempo_debt += frames * p->tempo - ideal;
@@ -50,12 +55,12 @@ static HOT uint32_t next_row_frames(Player *p) {
 
 static HOT void next_row(Player *p) {
   p->frame_in_row = 0;
-  p->row_frames = next_row_frames(p);
-  if (p->ended) return;
+  if (p->ended) { p->row_frames = next_row_frames(p); return; }
   if (!p->rows_left) {
-    if (++p->order_index >= p->order_count) { p->ended = 1; return; }
+    if (++p->order_index >= p->order_count) { p->ended = 1; p->row_frames=next_row_frames(p); return; }
     open_order_entry(p);
   } else if (p->tick) ++p->row;
+  p->row_frames = next_row_frames(p);
   --p->rows_left;
   if (!p->empty_rows && (*p->stream & 0x80000000u)) p->empty_rows = *p->stream++ & 0xFFFFu;
   if (p->empty_rows) { --p->empty_rows; return; }

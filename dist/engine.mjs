@@ -36,6 +36,17 @@ export function advanceMacroPhase(voice, macro, ticks=1, release=false) {
 
 export const DEFAULT_FRAMES_PER_ROW = 6;
 export const MAX_FRAMES_PER_ROW = 256;
+export const MAX_GROOVE_LENGTH = 256;
+// A single duration is legacy speed; lists repeat from logical pattern row zero.
+const LEGACY_GROOVES=Array.from({length:MAX_FRAMES_PER_ROW},(_,i)=>Object.freeze([i+1]));
+export const projectGroove = project => project.groove ?? LEGACY_GROOVES[(project.framesPerRow ?? DEFAULT_FRAMES_PER_ROW)-1] ?? LEGACY_GROOVES[DEFAULT_FRAMES_PER_ROW-1];
+export const grooveFrames = (groove,row) => Array.isArray(groove) ? groove[(row ?? 0) % groove.length] : groove;
+export function parseGroove(text) {
+  const values=String(text).trim().split(/[\s,]+/);
+  if(values.length>MAX_GROOVE_LENGTH||values.some(v=>!/^\d+$/.test(v)))return null;
+  const result=values.map(Number);
+  return result.every(v=>Number.isInteger(v)&&v>=1&&v<=MAX_FRAMES_PER_ROW)?result:null;
+}
 export const DEFAULT_TEMPO = 150;
 export const MIN_TEMPO = 32;
 export const MAX_TEMPO = 255;
@@ -224,7 +235,7 @@ export function advance(clock, pattern, macros, framesPerRow = DEFAULT_FRAMES_PE
     }
     clock.sequenceIndex++;
     clock.frameInRow = 0;
-    clock.rowFrames = nextRowFrames(clock, framesPerRow, tempo);
+    clock.rowFrames = nextRowFrames(clock, grooveFrames(song?.groove ?? framesPerRow, clock.activeRow), tempo);
     const row = clock.activeRow;
     if (row !== null) {
       if (song) {
@@ -268,7 +279,7 @@ export function advance(clock, pattern, macros, framesPerRow = DEFAULT_FRAMES_PE
   return {tick: clock.tick++, row, patternIndex: clock.patternIndex, orderIndex: clock.orderIndex, sequenceIndex: clock.sequenceIndex, frameInRow: clock.frameInRow++, rowFrames: clock.rowFrames, voices};
 }
 
-export function advanceSong(clock, project, speed = project.framesPerRow ?? DEFAULT_FRAMES_PER_ROW) {
+export function advanceSong(clock, project, speed = projectGroove(project)) {
   return advance(clock, null, project.macros, speed, project, project.tempo ?? DEFAULT_TEMPO);
 }
 
@@ -307,7 +318,7 @@ export function transportTimeline(project, patternIndex = 0) {
     const count = project.playMode === 'song' ? songPatternEnd(pattern) : pattern.rows.length;
     for (let row = 0; row < count; row++) {
       rows.push({orderIndex, patternIndex:index, row, tick});
-      tick += nextRowFrames(timing, project.framesPerRow, project.tempo);
+      tick += nextRowFrames(timing, grooveFrames(projectGroove(project),row), project.tempo);
     }
   });
   return {rows, starts, ticks:tick};
@@ -414,7 +425,9 @@ export function projectFromJSON(raw) {
   if(!int(count,1,MAX_VOICES))throw new Error('Voice count must be 1–16.');
   const timingHz=normalizeEngineHz(raw.timingHz===undefined?HZ:raw.timingHz);
   if(timingHz===null) throw new Error('Engine rate must be '+MIN_ENGINE_HZ+'–'+MAX_ENGINE_HZ+' Hz.');
-  const framesPerRow = raw.framesPerRow === undefined ? DEFAULT_FRAMES_PER_ROW : raw.framesPerRow;
+  const groove=raw.groove;
+  if(groove!==undefined&&(!Array.isArray(groove)||groove.length<1||groove.length>MAX_GROOVE_LENGTH||!groove.every(v=>int(v,1,MAX_FRAMES_PER_ROW))))throw new Error('Groove needs 1–256 entries, each 1–256 frames.');
+  const framesPerRow = groove?.[0] ?? (raw.framesPerRow === undefined ? DEFAULT_FRAMES_PER_ROW : raw.framesPerRow);
   if (!int(framesPerRow, 1, MAX_FRAMES_PER_ROW)) throw new Error('Speed must be 1–'+MAX_FRAMES_PER_ROW+' frames per sequence row.');
   const tempo = raw.tempo ?? DEFAULT_TEMPO;
   if (!int(tempo, MIN_TEMPO, MAX_TEMPO)) throw new Error('Tempo must be 32–255.');
@@ -465,7 +478,7 @@ export function projectFromJSON(raw) {
   if (!int(songLoopStart,0,songOrder.length-1)) throw new Error('Song loop start must reference an existing order occurrence.');
   if (typeof songLoop !== 'boolean' || !['song','pattern'].includes(playMode)) throw new Error('Invalid song playback settings.');
   const result = {
-    schema: 1, ...(raw.voiceCount!==undefined||count!==DEFAULT_VOICES?{voiceCount:count}:{}), timingHz, framesPerRow, tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), songOrder: [...songOrder], ...(songOrderColors!==undefined?{songOrderColors:[...songOrderColors]}:{}), songLoop, ...(raw.songLoopStart!==undefined?{songLoopStart}:{}), playMode, macroKeys: [...macroKeys], name: raw.name,
+    schema: 1, ...(raw.voiceCount!==undefined||count!==DEFAULT_VOICES?{voiceCount:count}:{}), timingHz, framesPerRow, ...(groove!==undefined?{groove:[...groove]}:{}), tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), songOrder: [...songOrder], ...(songOrderColors!==undefined?{songOrderColors:[...songOrderColors]}:{}), songLoop, ...(raw.songLoopStart!==undefined?{songLoopStart}:{}), playMode, macroKeys: [...macroKeys], name: raw.name,
     macros: raw.macros.map(({name, loopstart, loopend, pitches, duties, volumes, relative, releaseMacro, rate, noiseFreq,bankHue,bankColor}) => (
       {name, loopstart, loopend, pitches:pitches.map(n=>n<0?wrap(n):n), duties, volumes: volumes ?? Array(STEPS).fill(255), relative, releaseMacro: releaseMacro ?? null, rate:rate??1, ...(bankHue!==undefined?{bankHue}:{}), ...(bankColor!==undefined?{bankColor}:{}), ...(noiseFreq?.some(Boolean) ? {noiseFreq:[...noiseFreq]} : {})}
     )),
@@ -527,7 +540,8 @@ export function cHeader(project,{shared=false}={}) {
 #define TRACKER_PITCH_MAX 382
 #define TRACKER_TEMPO ${project.tempo ?? DEFAULT_TEMPO}
 #define TRACKER_VOLUME_CONTINUE 255U
-#define TRACKER_FRAMES_PER_ROW ${project.framesPerRow ?? DEFAULT_FRAMES_PER_ROW}
+#define TRACKER_FRAMES_PER_ROW ${projectGroove(project)[0]}
+#define TRACKER_GROOVE_LENGTH ${projectGroove(project).length}
 #define TRACKER_VOICES ${count}
 #define TRACKER_NO_RELEASE 65535U
 #define TRACKER_MACRO_COUNT ${project.macros.length}
@@ -545,8 +559,11 @@ export function cHeader(project,{shared=false}={}) {
  * Trigger/release starts step 0 and resets the divider phase immediately.
  * On each tick emit current step; advance only after rate_divisor ticks.
  * Base/volume-only events change output immediately without resetting phase.
- * A sequence row lasts TRACKER_FRAMES_PER_ROW ticks at tempo 150.
- * For other tempos, distribute speed*150/tempo over integer frames.
+ * A sequence row lasts TRACKER_FRAMES_PER_ROW ticks when the groove has one
+ * entry. Otherwise use tracker_row_frames(row). At tempo 150 this is exact.
+ * For other tempos, distribute tracker_row_frames(row)*150/tempo over integer frames.
+ * The groove repeats from logical row 0 of every pattern. Tempo remainder
+ * is carried between rows and patterns; macros keep their independent clock.
  * Use at least uint16_t for row frame counters (up to 1200 ticks).
  * Inline volume defaults to 15, 255 means unchanged. Effective amplitude
  * = volumes[step] * inline_volume / 15 (round to nearest). Duty stays unchanged.
@@ -611,6 +628,12 @@ typedef struct {
   const ${maskType} *pitch_mask; /* One base-pitch bit per voice per row */
   const uint8_t *volume; /* [row][voice]; 0..15 or TRACKER_VOLUME_CONTINUE */
 } TrackerPattern;
+
+/* Frame counts 1..256 encoded as 0..255. */
+static const uint8_t tracker_groove[TRACKER_GROOVE_LENGTH] = ${array(projectGroove(project).map(v=>v-1))};
+static inline uint16_t tracker_row_frames(uint16_t row) {
+  return (uint16_t)tracker_groove[row % TRACKER_GROOVE_LENGTH] + 1U;
+}
 
 ${componentData}${noiseData}static const TrackerMacro tracker_macros[TRACKER_MACRO_COUNT] = {
 ${macros}

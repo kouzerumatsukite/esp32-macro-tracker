@@ -5,7 +5,7 @@ import {EXAMPLE_CATALOG} from './example-catalog.mjs';
 import {macroBankHue,macroBankColor,macroUsage,bankOrder,remapBank,deleteMacro,bankPayload,singlePayload,parseBankPayload,pasteMacro,appendBank,replaceBank} from './macro-bank.mjs';
 import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, muteVoice, soloVoice, scopeGestures, voiceTitleGlow} from './voice-visuals.mjs';
 import {
-  HZ, normalizeEngineHz, formatTickTime, formatStepNumber, noiseFrequency, MACRO_RATES, engineHz, macroRate, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
+  HZ, normalizeEngineHz, formatTickTime, formatStepNumber, noiseFrequency, MACRO_RATES, engineHz, macroRate, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, MAX_GROOVE_LENGTH, projectGroove, parseGroove, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
   blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
   auditionPattern, projectFromJSON, cHeader, noteCell, releasePreset, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
 } from './engine.mjs';
@@ -229,7 +229,7 @@ const bankItems = () => tab === 'sequence' ? project.patterns : project.macros;
 const itemIndex = () => tab === 'sequence' ? patternIndex : macroIndex;
 const rowCount = () => tab === 'sequence' ? currentPattern().rows.length : currentMacro().loopend;
 const chartCursor = frame => tab === 'sequence' ? frame?.row : frame?.voices[selectedVoice]?.step;
-const playbackSpeed = () => tab === 'sequence' ? project.framesPerRow : 1;
+const playbackSpeed = () => tab === 'sequence' ? projectGroove(project) : 1;
 const playbackTempo = () => tab === 'sequence' ? project.tempo : DEFAULT_TEMPO;
 const seqFields = ['base','macro','volume'];
 const macroFields = ['pitch','duty','volume','noise'];
@@ -267,10 +267,10 @@ const sequenceUsesBuffer = () => previewUsesBuffer() || backgroundAudio;
 // Transport is independent of which editor is visible. Macro keys audition
 // separately while the sequence continues on its own clock.
 const advancePlayback = state => transportSongMode()
-  ? advanceSong(state, project, project.framesPerRow)
-  : advance(state, project.patterns[transportPatternIndex], project.macros, project.framesPerRow, null, project.tempo);
+  ? advanceSong(state, project, projectGroove(project))
+  : advance(state, project.patterns[transportPatternIndex], project.macros, projectGroove(project), null, project.tempo);
 const advanceComparison = state => transportCompareIndex === null || transportSongMode() ? null
-  : advance(state, project.patterns[transportCompareIndex], project.macros, project.framesPerRow, null, project.tempo);
+  : advance(state, project.patterns[transportCompareIndex], project.macros, projectGroove(project), null, project.tempo);
 const plotRow = frame => tab === 'sequence' ? frame.sequenceIndex : frame.tick;
 const plotFraction = frame => tab === 'sequence' ? frame.frameInRow / frame.rowFrames : 0;
 const plotHeight = frame => tab === 'sequence' ? stepHeight / frame.rowFrames : stepHeight;
@@ -732,11 +732,11 @@ function renderSongControls() {
   <button id="song-loop" class="button" aria-pressed="${project.songLoop}" title="Loop from the end back to the chosen order occurrence">${project.songLoop ? 'Loop song' : 'Once'}</button>
   <label class="song-loop-control">Loop to <select id="song-loop-start" class="field-control" aria-label="Song loop start occurrence" title="After the final occurrence, jump back here; the intro plays once.">${project.songOrder.map((pattern,i)=>'<option value="'+i+'" '+(i===(project.songLoopStart??0)?'selected':'')+'>'+digits(i+1,2)+' · '+patternId(pattern)+'</option>').join('')}</select></label>
   <label class="tempo-control">Tempo <input id="tempo" inputmode="numeric" type="text" value="${project.tempo}" maxlength="3" title="150 = integer frames per row; other values change sequence tempo only"></label>
-  <div class="arrangement-speed" aria-label="Sequence speed">
-    <span class="speed-label">Speed <small>frames/row</small></span>
+  <div class="arrangement-speed" aria-label="Sequence groove">
+    <span class="speed-label">Groove <small>frames/row</small></span>
     <div class="speed-buttons">
       <button id="speed-minus" class="icon" type="button" aria-label="Decrease frames per row" title="Fewer frames per row (faster)">−</button>
-      <input id="speed-value" type="text" inputmode="numeric" maxlength="3" value="${project.framesPerRow}" aria-label="Frames per row" title="Speed: 1–256 frames per row">
+      <input id="speed-value" type="text" maxlength="1023" value="${projectGroove(project).join(' ')}" aria-label="Groove frames per row" title="One duration or repeating durations, separated by spaces">
       <button id="speed-plus" class="icon" type="button" aria-label="Increase frames per row" title="More frames per row (slower)">+</button>
     </div>
   </div>
@@ -752,11 +752,11 @@ function renderSongControls() {
   $('speed-plus').addEventListener('click', () => adjustSpeed(1));
   $('speed-value').addEventListener('keydown',e=>{if(e.key==='Enter')e.target.blur();});
   $('speed-value').addEventListener('change',e=>{
-    const speed=integer(e.target.value.trim());
-    if(!inRange(speed,1,MAX_FRAMES_PER_ROW)){
-      e.target.value=project.framesPerRow;return note('Speed must be 1–'+MAX_FRAMES_PER_ROW+' frames per row.');
+    const groove=parseGroove(e.target.value);
+    if(!groove){
+      e.target.value=projectGroove(project).join(' ');return note('Groove: 1–'+MAX_GROOVE_LENGTH+' entries, each 1–'+MAX_FRAMES_PER_ROW+' frames.');
     }
-    setSpeed(speed);
+    setSpeed(groove);
   });
   $('song-loop').disabled = !transportSongMode();
   $('song-loop-start').disabled = !transportSongMode() || !project.songLoop;
@@ -2698,11 +2698,11 @@ function updateTransport() {
   $('step').disabled = playing;
   setValue($('engine-hz'),'value',String(engineHz(project)));
   if ($('speed-value')) {
-  if(document.activeElement!==$('speed-value'))setValue($('speed-value'),'value',String(project.framesPerRow));
-  const average=Math.max(1,project.framesPerRow*150/project.tempo);
+  if(document.activeElement!==$('speed-value'))setValue($('speed-value'),'value',projectGroove(project).join(' '));
+  const groove=projectGroove(project), average=groove.reduce((sum,frames)=>sum+Math.max(1,frames*150/project.tempo),0)/groove.length;
   $('speed-value').title=average.toFixed(2)+' frames/row · '+(engineHz(project)/average).toFixed(2)+' rows/s at '+engineHz(project)+' Hz';
-  $('speed-minus').disabled = project.framesPerRow <= 1;
-  $('speed-plus').disabled = project.framesPerRow >= MAX_FRAMES_PER_ROW;
+  $('speed-minus').disabled = groove.some(v=>v<=1);
+  $('speed-plus').disabled = groove.some(v=>v>=MAX_FRAMES_PER_ROW);
   }
   updateTransportReadout();
 }
@@ -3255,7 +3255,7 @@ function seekToOrderRow(orderIndex, row, resume = playing) {
   transportPatternIndex = targetIndex;
   transportCompareIndex = null;
   if (tab === 'sequence') selected = row;
-  clock = clockAtSongRow(project, project.framesPerRow, orderIndex, row);
+  clock = clockAtSongRow(project, projectGroove(project), orderIndex, row);
   if(tab==='sequence'&&followMode)frames=seekHistory(project,orderIndex,row,clock);
   currentFrame = advancePlayback(copyClock(clock));
   if (tab === 'sequence') {
@@ -3270,8 +3270,8 @@ function seekToPatternRow(row, resume = playing) {
   transportPatternIndex = patternIndex;
   transportCompareIndex = tab === 'sequence' ? compareIndex : null;
   if (tab === 'sequence') selected = row;
-  clock = clockAtRow(project.patterns[transportPatternIndex],project.macros,project.framesPerRow,row,project.tempo);
-  if(transportCompareIndex!==null)compareClock=clockAtRow(project.patterns[transportCompareIndex],project.macros,project.framesPerRow,row,project.tempo);
+  clock = clockAtRow(project.patterns[transportPatternIndex],project.macros,projectGroove(project),row,project.tempo);
+  if(transportCompareIndex!==null)compareClock=clockAtRow(project.patterns[transportCompareIndex],project.macros,projectGroove(project),row,project.tempo);
   currentFrame = advancePlayback(copyClock(clock));
   if (tab === 'sequence') { chartStart = row; chartOffset=0; render(); keepRowVisible(row); }
   else updateTransport();
@@ -3518,7 +3518,7 @@ function exportDialog() {
     <button class="button" id="export-legacy-json"><span>Legacy JSON</span><span class="option-note">Flattened macro arrays for older trackers</span></button>
     <button class="button" id="export-shared-h"><span>Shared C header</span><span class="option-note">Macro component pointers and sequence bytes</span></button>
     <button class="button" id="export-h"><span>Legacy C header</span><span class="option-note">Inline macro arrays and sequence bytes</span></button>
-  </div><p>The C header contains the data, the engine clock, per-macro rate divisors and frames-per-row settings, and the loop and trigger conventions.</p>`);
+  </div><p>The C header contains the data, the engine clock, per-macro rate divisors and groove timing settings, and the loop and trigger conventions.</p>`);
   $('export-json').addEventListener('click', () => {
     download(JSON.stringify(packProject(project), null, 2) + '\n', '.json', 'application/json');
     $('dialog').close();
@@ -3758,11 +3758,11 @@ $('engine-hz').addEventListener('change',e=>{
   if(playing){enableAudio();runClock();}
 });
 function adjustSpeed(delta) {
-  setSpeed(Math.max(1, Math.min(MAX_FRAMES_PER_ROW, project.framesPerRow + delta)));
+  setSpeed(projectGroove(project).map(v=>Math.max(1,Math.min(MAX_FRAMES_PER_ROW,v+delta))));
 }
-function setSpeed(speed) {
-  if (speed === project.framesPerRow) return;
-  update(() => { project.framesPerRow = speed; }, false);
+function setSpeed(groove) {
+  if (groove.join() === projectGroove(project).join()) return;
+  update(() => { project.framesPerRow = groove[0]; project.groove = [...groove]; }, false);
   updateTransport();
 }
 $('step').addEventListener('click', () => {

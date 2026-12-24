@@ -7,7 +7,7 @@
 import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {projectFromJSON, songPatternEnd, macroDivisor, engineHz, engineHzMilli, voiceCount, defaultSongOrder,
-  transportTimeline, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, DEFAULT_FRAMES_PER_ROW, DEFAULT_TEMPO,
+  transportTimeline, projectGroove, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, DEFAULT_FRAMES_PER_ROW, DEFAULT_TEMPO,
   newClock, advanceSong, noiseFrequency} from '../../dist/engine.mjs';
 
 export const SAMPLE_RATE = 160e6 / (4 * 13 * 64); // I2S bit clock 160 MHz / 52, 64 bits per audio sample
@@ -56,7 +56,11 @@ export function packSong(raw) {
     return {data: add(list), rows};
   });
   const orderAt = add(order);
-  return {song, words, macros, patterns, order, orderAt, level: songLevel(song)};
+  const groove=projectGroove(song), grooveCount=groove.length>1?groove.length:0;
+  const grooveAt=grooveCount?add(Array.from({length:Math.ceil(grooveCount/4)},(_,i)=>{
+    let word=0;for(let j=0;j<4;j++)word|=((groove[i*4+j]??1)-1)<<(j*8);return word>>>0;
+  })):null;
+  return {song, words, macros, patterns, order, orderAt, grooveAt, grooveCount, level: songLevel(song)};
 }
 
 // Songs differ in level: sixteen voices are mixed lower than four. Bring each one to the same loudness,
@@ -114,8 +118,8 @@ export function songsToC(list) {
   });
   out += '\nconst Song songs[] FLASH = {\n' + packed.map((p, i) =>
     '  {' + [c(p.song.name), 'macros_' + i, 'patterns_' + i, 'data_' + i + ' + ' + p.orderAt, p.order.length, voiceCount(p.song),
-      engineHzMilli(engineHz(p.song)), p.song.framesPerRow ?? DEFAULT_FRAMES_PER_ROW, p.song.tempo ?? DEFAULT_TEMPO,
-      Math.round(transportTimeline({...p.song, playMode: 'song'}).ticks / engineHz(p.song)), p.level.unit].join(', ') + '}').join(',\n')
+      engineHzMilli(engineHz(p.song)), projectGroove(p.song)[0], p.song.tempo ?? DEFAULT_TEMPO,
+      Math.round(transportTimeline({...p.song, playMode: 'song'}).ticks / engineHz(p.song)), p.level.unit,p.grooveAt===null?'0':'data_'+i+' + '+p.grooveAt,p.grooveCount].join(', ') + '}').join(',\n')
     + '\n};\nconst uint32_t song_count = ' + packed.length + ';\n';
   return {out, packed};
 }

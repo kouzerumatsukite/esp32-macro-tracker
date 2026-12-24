@@ -22,7 +22,12 @@ fixture.name='Noise register fixture';fixture.macros=[m];fixture.patterns=[blank
 fixture.patterns[0].rows[0][0]={base:144,macro:0};
 fixture.songOrder=[0];fixture.songLoop=false;
 const builtins=await builtInSongs();
-const {out, packed} = songsToC([...builtins,fixture]);
+const grooveFixture=resizeProjectVoices(starterProject(false),1);
+grooveFixture.name='Silent groove timing fixture';
+grooveFixture.groove=[7,5,256,1];grooveFixture.framesPerRow=7;grooveFixture.tempo=215;
+grooveFixture.patterns=[blankPattern('Silent A',5,1),blankPattern('Silent B',3,1)];
+grooveFixture.songOrder=[0,1,0];grooveFixture.songLoop=false;
+const {out, packed} = songsToC([...builtins,fixture,grooveFixture]);
 writeFileSync(dir + '/songs.c', out);
 execFileSync(process.env.CC ?? 'gcc', ['-O2', '-I' + here + '/../src', here + '/host.c', here + '/../src/player.c', dir + '/songs.c', '-o', dir + '/host']);
 const SECONDS = 12;
@@ -62,10 +67,13 @@ packed.forEach(({song, level}, index) => {
   if (process.env.VERBOSE) console.log(db.toFixed(1).padStart(7) + ' dB  ' + song.name);
   assert.ok(!power || db < -20, song.name + ': audio differs from the web renderer, ' + db.toFixed(1) + ' dB');
 });
-console.log(builtins.length + ' songs + noise register fixture, ' + ticks + ' engine ticks identical; audio difference at most ' + worst.toFixed(1) + ' dB');
+console.log(builtins.length + ' songs + noise and silent groove fixtures, ' + ticks + ' engine ticks identical; audio difference at most ' + worst.toFixed(1) + ' dB');
 
 execFileSync(process.env.CC ?? 'gcc', ['-O1', '-I' + here + '/../src', here + '/oled.c', here + '/../src/font.c', '-o', dir + '/oled']);
 process.stdout.write('OLED: ' + execFileSync(dir + '/oled'));
 
 execFileSync(process.env.CC ?? 'gcc', ['-O1', '-fsanitize=undefined', '-fno-sanitize-recover=undefined', '-I' + here + '/../src', here + '/rain.c', here + '/../src/player.c', '-o', dir + '/rain']);
 process.stdout.write(execFileSync(dir + '/rain'));
+
+execFileSync(process.env.CC ?? 'gcc', ['-O1', '-fsanitize=undefined', '-fno-sanitize-recover=undefined', '-I' + here + '/../src', here + '/groove.c', here + '/../src/player.c', '-o', dir + '/groove']);
+process.stdout.write(execFileSync(dir + '/groove'));

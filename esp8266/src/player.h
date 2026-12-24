@@ -30,6 +30,8 @@ typedef struct {
   const uint32_t *order;
   uint32_t order_count, voices, hz_milli, frames_per_row, tempo, seconds;
   uint32_t unit;              // amplitude of volume 1, levelled so all songs are equally loud
+  const uint32_t *groove;      // four (duration - 1) bytes per aligned word; null for constant timing
+  uint32_t groove_count;      // 0 for constant timing
 } Song;
 extern const PitchStep pitch_steps[];
 extern const uint32_t noise_steps[];

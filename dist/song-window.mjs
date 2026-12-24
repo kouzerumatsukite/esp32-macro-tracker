@@ -1,4 +1,4 @@
-import {songPatternEnd,clockAtSongRow,advanceSong} from './engine.mjs';
+import {songPatternEnd,clockAtSongRow,advanceSong,projectGroove} from './engine.mjs';
 
 // Absolute row keys follow playback, including repeated patterns and song loops.
 // A three-occurrence virtual span provides context without mounting whole sheets.
@@ -46,8 +46,8 @@ export function seekHistory(project,orderIndex,row,targetClock,maxRows=32){
   // The loop may have stopped on an occurrence's exclusive end.
   if(y===songPatternEnd(project.patterns[project.songOrder[i]])){i++;y=0;}
   if(i===orderIndex&&y===row)return [];
-  const c=clockAtSongRow(project,project.framesPerRow,i,y),history=[];
-  while(c.tick<targetClock.tick)history.push(advanceSong(c,project,project.framesPerRow));
+  const c=clockAtSongRow(project,projectGroove(project),i,y),history=[];
+  while(c.tick<targetClock.tick)history.push(advanceSong(c,project,projectGroove(project)));
   return history;
 }
 
