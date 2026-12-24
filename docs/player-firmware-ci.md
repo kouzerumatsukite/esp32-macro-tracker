@@ -6,14 +6,15 @@ chips. The tools use the existing player build scripts, not a separate song
 export. A new example registered in `dist/examples.mjs` is included in both
 binaries on the next successful main build.
 
-Both images are available as GitHub Actions artifacts (one per target) and
+All three images are available as GitHub Actions artifacts (two ESP8266 profiles, one ESP32 image) and
 deployed atomically alongside the same website revision:
 
-- `firmware/manifest.json` — schema 1; source commit SHA; target ID/chip,
+- `firmware/manifest-v2.json` — schema 2, three profiles; `firmware/manifest.json` — backward-compatible schema 1 with the original two images; source commit SHA; target ID/chip,
   display name, binary filename, flash offset, byte size, SHA-256.
-- `firmware/tracker8266.bin` — complete ESP8266 image, address `0x0`, 4 MB
+- `firmware/tracker8266.bin` — ESP8266 Amp (100% volume) complete image, address `0x0`, 4 MB
   flash configuration. The flash-mapped section begins at `0x10000`; the
   firmware must fit the first 1 MiB.
+- `firmware/tracker8266-buzzer.bin` — ESP8266 Buzzer (250% volume, rounded peaks), same GPIO and flash layout.
 - `firmware/tracker32.bin` — complete classic ESP32 image, address `0x0`,
   4 MB flash configuration. Includes bootloader at `0x1000`, partition table
   at `0x8000`, boot_app0 at `0xE000`, and the player app at `0x10000`.
@@ -25,7 +26,7 @@ frontend should read that manifest and resolve its filename relative to the
 manifest URL, verify the downloaded size and SHA-256, and require the actual
 connected chip to match the manifest before allowing a write.
 
-Both targets are default player builds with OLED support and their documented
+Both chips are standard player builds with OLED support and their documented
 default audio pins. ESP8266 outputs single-ended bitstream on GPIO3; classic
 ESP32 outputs differential on GPIO25/26. This is **not** firmware for ESP32-S2,
 S3, C3 or another newer SoC. Flashing these full images overwrites the existing

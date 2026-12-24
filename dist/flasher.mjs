@@ -1,21 +1,26 @@
 import {SlipDecoder,RomLoader,firmwareHeader,verifyTarget} from './player-flash-protocol.mjs';
-import {fetchManifest,downloadFirmware} from './player-firmware-manifest.mjs';
+import {fetchManifest,downloadFirmware,playerEntry} from './player-firmware-manifest.mjs';
 const $=id=>document.getElementById(id),safe=!!navigator.serial&&isSecureContext;
-let target='esp8266',catalog=null,image=null,transport=null,loader=null,busy=false,monitor=false,clearedAt=new Date(),logText='';
+let target='esp8266',profile='buzzer',catalog=null,image=null,transport=null,loader=null,busy=false,monitor=false,clearedAt=new Date(),logText='';
 function log(line,raw=false){const stamp=$('timestamps').checked&&!raw?'['+new Date().toLocaleTimeString()+'] ':'';logText=(logText+stamp+line+(raw?'':'\n')).slice(-250000);$('log').textContent=logText;if($('autoscroll').checked)$('log').scrollTop=$('log').scrollHeight;}
 function status(text,ok=false){$('device-status').textContent=text;$('device-status').classList.toggle('ok',ok);}
 function progress(p,text){$('progress').value=p;$('progress-text').textContent=text;}
-function selectedEntry(){return catalog?.manifest.firmware.find(f=>f.chip===target);}
+function selectedEntry(){return playerEntry(catalog?.manifest,target,profile);}
 function refresh(){
   $('target-8266').setAttribute('aria-pressed',String(target==='esp8266'));$('target-32').setAttribute('aria-pressed',String(target==='esp32'));$('target-info').textContent=(target==='esp8266'?'ESP8266 · 4 MB flash':'Classic ESP32 · 4 MB flash')+' · merged image @ 0x00000';
+  $('profile-row').hidden=target!=='esp8266';
+  $('profile-buzzer').setAttribute('aria-pressed',String(profile==='buzzer'));$('profile-amp').setAttribute('aria-pressed',String(profile==='amp'));
+  $('profile-buzzer').disabled=busy||!playerEntry(catalog?.manifest,'esp8266','buzzer');
+  $('profile-amp').disabled=busy;
+  if(target==='esp8266')$('target-info').textContent+=' · '+(profile==='buzzer'?'Buzzer 250% (rounded peaks)':'Amp 100% (cleaner peaks)');
   $('load-latest').disabled=busy||!selectedEntry();$('download-bin').disabled=busy||!image;$('local-bin').disabled=busy;$('target-8266').disabled=busy;$('target-32').disabled=busy;$('reload-build').disabled=busy;
   $('detect').disabled=busy||!transport;$('connect').disabled=busy||!safe||!!transport;$('disconnect').disabled=busy||!transport;$('flash').disabled=busy||!image||loader?.chip!==target;$('reset').disabled=busy||!transport;
   $('monitor').disabled=busy||!transport;$('monitor').textContent=monitor?'Stop monitor':'Start monitor';$('monitor-state').textContent=monitor?'Monitor ON · 115200':'Idle';$('uart-line').disabled=busy||!monitor;$('send-line').disabled=busy||!monitor;
   $('image-info').textContent=image?image.name+' · '+image.bytes.length.toLocaleString()+' B · '+(image.verified?'SHA-256 verified':'Local image · header checked'):'No image loaded.';
   if(transport&&!busy&&loader?.chip)status('Detected '+loader.chip.toUpperCase(),true);
 }
-function choose(chip){target=chip;image=null;refresh();}$('target-8266').onclick=()=>choose('esp8266');$('target-32').onclick=()=>choose('esp32');$('compat').hidden=safe;
-async function probe(){$('build-info').textContent='Checking the latest successful CI build…';catalog=null;refresh();try{catalog=await fetchManifest();$('build-info').textContent='Published build '+catalog.manifest.commit.slice(0,12)+' · two targets';}catch(error){$('build-info').textContent=error.message;}refresh();}
+function choose(chip){target=chip;image=null;refresh();}$('profile-buzzer').onclick=()=>{profile='buzzer';image=null;refresh();};$('profile-amp').onclick=()=>{profile='amp';image=null;refresh();};$('target-8266').onclick=()=>choose('esp8266');$('target-32').onclick=()=>choose('esp32');$('compat').hidden=safe;
+async function probe(){$('build-info').textContent='Checking the latest successful CI build…';catalog=null;refresh();try{catalog=await fetchManifest();if(!playerEntry(catalog.manifest,'esp8266',profile)){profile='amp';image=null;}$('build-info').textContent='Published build '+catalog.manifest.commit.slice(0,12)+' · '+catalog.manifest.firmware.length+' images / two chips';}catch(error){$('build-info').textContent=error.message;}refresh();}
 $('reload-build').onclick=probe;
 $('load-latest').onclick=async()=>{const entry=selectedEntry();if(busy||!entry)return;busy=true;refresh();try{image={...await downloadFirmware(entry,catalog.url,fetch,catalog.manifest.commit),name:entry.file,chip:entry.chip};log('Verified '+entry.file+' SHA-256.');}catch(e){image=null;log(e.message);}finally{busy=false;refresh();}};
 $('local-bin').onchange=async e=>{const file=e.target.files?.[0];e.target.value='';if(!file||busy)return;try{const bytes=new Uint8Array(await file.arrayBuffer());firmwareHeader(bytes,target);image={bytes,name:file.name,chip:target,verified:false};}catch(error){image=null;log(error.message);}refresh();};

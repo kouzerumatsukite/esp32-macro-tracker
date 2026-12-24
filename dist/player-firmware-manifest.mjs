@@ -1,17 +1,31 @@
 import {firmwareHeader} from './player-flash-protocol.mjs';
 export const CANONICAL_MANIFEST='https://kouzerumatsukite.github.io/esp32-macro-tracker/firmware/manifest.json';
+export const PROFILE_MANIFEST=CANONICAL_MANIFEST.replace('manifest.json','manifest-v2.json');
+const allowed={
+  esp8266:{chip:'esp8266',file:'tracker8266.bin',profile:'amp',volume:100},
+  'esp8266-buzzer':{chip:'esp8266',file:'tracker8266-buzzer.bin',profile:'buzzer',volume:250},
+  esp32:{chip:'esp32',file:'tracker32.bin',profile:'standard'},
+};
 export function validateManifest(raw){
-  if(raw?.schema!==1||!Array.isArray(raw.firmware)||!/^[0-9a-f]{40}$/i.test(raw.commit))throw new Error('Invalid firmware manifest.');
+  if(![1,2].includes(raw?.schema)||!Array.isArray(raw.firmware)||!/^[0-9a-f]{40}$/i.test(raw.commit))throw new Error('Invalid firmware manifest.');
   const ids=new Set();
   for(const f of raw.firmware){
-    if(!f||!['esp8266','esp32'].includes(f.chip)||f.id!==f.chip||ids.has(f.id)||f.offset!==0||f.file!==({esp8266:'tracker8266.bin',esp32:'tracker32.bin'})[f.chip]||!Number.isSafeInteger(f.size)||f.size<=0x10000||f.size>(f.chip==='esp8266'?0x100000:0x150000)||!/^[0-9a-f]{64}$/i.test(f.sha256))throw new Error('Invalid player firmware entry.');
+    const spec=Object.hasOwn(allowed,f?.id)?allowed[f.id]:null;
+    if(!spec||f.chip!==spec.chip||ids.has(f.id)||f.offset!==0||f.file!==spec.file||!Number.isSafeInteger(f.size)||f.size<=0x10000||f.size>(f.chip==='esp8266'?0x100000:0x150000)||!/^[0-9a-f]{64}$/i.test(f.sha256))throw new Error('Invalid player firmware entry.');
+    if(raw.schema===1&&f.id==='esp8266-buzzer'||raw.schema===2&&(f.profile!==spec.profile||f.volume!==spec.volume))throw new Error('Invalid firmware profile.');
     ids.add(f.id);
   }
-  if(ids.size!==2)throw new Error('Manifest must contain both player targets.');
+  if(!ids.has('esp8266')||!ids.has('esp32')||ids.size!==(raw.schema===2?3:2)||raw.schema===2&&!ids.has('esp8266-buzzer'))throw new Error('Manifest missing required firmware profiles.');
   return raw;
 }
+export function playerEntry(manifest,chip,profile='amp'){
+  if(!manifest)return null;
+  const id=chip==='esp8266'&&profile==='buzzer'?'esp8266-buzzer':chip;
+  return manifest.firmware.find(f=>f.id===id)??null;
+}
 export async function fetchManifest(fetcher=fetch,local=new URL('./firmware/manifest.json',location.href).href){
-  for(const url of [...new Set([local,CANONICAL_MANIFEST])])try{const r=await fetcher(url,{cache:'no-store'});if(r.ok)return {manifest:validateManifest(await r.json()),url};}catch{}
+  const candidates=[local.replace(/manifest\.json$/,'manifest-v2.json'),PROFILE_MANIFEST,local,CANONICAL_MANIFEST];
+  for(const url of [...new Set(candidates)])try{const r=await fetcher(url,{cache:'no-store'});if(r.ok)return {manifest:validateManifest(await r.json()),url};}catch{}
   throw new Error('No successful firmware build is available yet. You can still load your own merged .bin.');
 }
 export async function downloadFirmware(entry,manifestUrl,fetcher=fetch,commit=null){

@@ -81,10 +81,13 @@ jobs:
       - name: Build ESP8266 player (complete current catalog)
         if: matrix.chip == 'esp8266'
         run: |
-          bash esp8266/build.sh
+          VOLUME=100 bash esp8266/build.sh
           python -m esptool --chip esp8266 image_info esp8266/build/player-0x00000.bin
           mkdir -p player-artifact
           cp esp8266/build/tracker8266.bin player-artifact/
+          VOLUME=250 OUT_DIR="$RUNNER_TEMP/tracker-buzzer" bash esp8266/build.sh
+          python -m esptool --chip esp8266 image_info "$RUNNER_TEMP/tracker-buzzer/player-0x00000.bin"
+          cp "$RUNNER_TEMP/tracker-buzzer/tracker8266.bin" player-artifact/tracker8266-buzzer.bin
 
       - name: Build classic ESP32 player (complete current catalog)
         if: matrix.chip == 'esp32'
@@ -128,14 +131,14 @@ jobs:
           pattern: tracker-player-*
           path: dist/firmware
           merge-multiple: true
-      - name: Verify both complete images and generate manifest
+      - name: Verify all three complete images and generate manifests
         run: node tools/player-manifest.mjs dist/firmware "$GITHUB_SHA"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
           name: github-pages-${{ github.run_attempt }}
-      - name: Deploy tracker and both player binaries together
+      - name: Deploy tracker and all player binaries together
         id: deployment
         uses: actions/deploy-pages@v4
         with:

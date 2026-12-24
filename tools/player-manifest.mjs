@@ -10,6 +10,11 @@ export const targets = [
   { id: 'esp32', chip: 'esp32', name: 'ESP32 player (classic)', file: 'tracker32.bin', offset: 0 },
 ];
 
+export const profileTargets = [
+  {...targets[0], name: 'ESP8266 player (Amp)', profile:'amp', volume:100},
+  {id:'esp8266-buzzer', chip:'esp8266', name:'ESP8266 player (Buzzer)', file:'tracker8266-buzzer.bin', offset:0, profile:'buzzer', volume:250},
+  {...targets[1], profile:'standard'},
+];
 export function verifyPlayerImage(id, bytes) {
   if (id === 'esp8266') {
     if (bytes.length <= 0x10000 || bytes.length > 0x100000 || bytes[0] !== 0xe9)
@@ -23,20 +28,22 @@ export function verifyPlayerImage(id, bytes) {
   } else throw new Error(`Unknown player: ${id}`);
 }
 
-export function makePlayerManifest(directory, commit) {
+export function makePlayerManifest(directory, commit, profiles = false) {
   if (!/^[0-9a-f]{40}$/i.test(commit ?? '')) throw new Error('A full Git commit SHA is required');
-  const firmware = targets.map(target => {
+  const firmware = (profiles?profileTargets:targets).map(target => {
     const bytes = readFileSync(resolve(directory, target.file));
-    verifyPlayerImage(target.id, bytes);
+    verifyPlayerImage(target.chip, bytes);
     return { ...target, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
   });
-  return { schema: 1, commit, firmware };
+  return { schema: profiles?2:1, commit, firmware };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   const [, , directory, commit] = process.argv;
-  const manifest = makePlayerManifest(directory, commit);
-  writeFileSync(resolve(directory, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+  const manifest = makePlayerManifest(directory, commit, true);
+  const legacy = makePlayerManifest(directory, commit);
+  writeFileSync(resolve(directory, 'manifest-v2.json'), JSON.stringify(manifest, null, 2) + '\n');
+  writeFileSync(resolve(directory, 'manifest.json'), JSON.stringify(legacy, null, 2) + '\n');
   for (const p of manifest.firmware)
     console.log(`${p.id}: ${p.size} B at 0x${p.offset.toString(16)}, SHA-256 ${p.sha256}`);
 }

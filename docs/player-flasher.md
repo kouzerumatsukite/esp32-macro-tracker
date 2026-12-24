@@ -11,3 +11,5 @@ The flasher reads the GitHub Pages CI manifest if hosted on the ChatGPT Site;
 cache-busted downloads verify SHA-256 and byte length. The terminal supports
 timestamp, auto-scroll, copy, TXT, clear and line send. The ESP8266 uses GPIO3
 for I2S audio, so UART0 RX needs a separate stopped-audio upload mode.
+
+ESP8266 output profiles: choose Buzzer (250%) for the louder rounded-peak player, or Amp (100%) for cleaner peaks. Both contain the same examples and use identical pins and flash layout. The classic ESP32 player retains its existing runtime volume/output behavior. The legacy manifest remains available for cached older flasher pages.

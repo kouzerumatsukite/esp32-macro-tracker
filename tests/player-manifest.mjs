@@ -46,3 +46,21 @@ test('wrong chip, truncated or oversized image fails manifest generation', () =>
   esp32.writeUInt16LE(2, 0x10000 + 12); // S2 image in classic ESP32 package
   assert.throws(() => verifyPlayerImage('esp32', esp32));
 });
+
+test('v2 requires two ESP8266 profiles and one ESP32 image',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'player-profiles-'));
+ try{
+  const {esp8266,esp32}=images();
+  writeFileSync(join(dir,'tracker8266.bin'),esp8266);
+  writeFileSync(join(dir,'tracker32.bin'),esp32);
+  assert.throws(()=>makePlayerManifest(dir,commit,true),/ENOENT/);
+  const buzzer=Buffer.from(esp8266);buzzer[32]=250;
+  writeFileSync(join(dir,'tracker8266-buzzer.bin'),buzzer);
+  const m=makePlayerManifest(dir,commit,true);
+  assert.equal(m.schema,2);
+  assert.deepEqual(m.firmware.map(f=>[f.id,f.chip,f.profile,f.volume]),
+    [['esp8266','esp8266','amp',100],['esp8266-buzzer','esp8266','buzzer',250],['esp32','esp32','standard',undefined]]);
+  assert.notEqual(m.firmware[0].sha256,m.firmware[1].sha256);
+  assert.equal(makePlayerManifest(dir,commit).firmware.length,2);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
