@@ -115,3 +115,24 @@ for(const slot of stable.slots.values()){
   assert(Math.abs(actual-(cameraProjection.offset+cameraProjection.slope*48))<1e-8);
 }
 console.log('moving camera never repositions retained children; new tile source composes to same instantaneous x');
+
+// Screen-space glyph rendering updates centers during camera motion, but
+// reuses all backing stores and paints no static frames.
+const rasterTrack={style:{},children:[],append(c){this.children.push(c);c.remove=()=>{this.children=this.children.filter(item=>item!==c)}}};
+const raster=new RainCanvasTiles(rasterTrack,()=>({style:{},dataset:{},getContext:()=>({setTransform(){},clearRect(){}})}));
+const rt=range.acquire([0,16],produce,rowOf);
+const {rainGlyphExtent,rainGlyphCenter}=await import('../dist/rainfall-pitch.mjs');
+let draws=0;
+for(const interval of [[0,500],[20,50],[0,500],[40,42],[40,42]]){
+  const projection=pitchProjection(interval,160);
+  raster.display(rt,{...allOptions,width:160,top:0,rasterProjection:projection},(ctx,tile,p)=>{
+    draws++;assert.equal(p,projection);
+    for(const trigger of [false,true]){
+      const e=rainGlyphExtent(160,trigger),x=rainGlyphCenter(p,45);
+      assert(Math.abs((x+e)-(x-e)-(trigger?18:12))<1e-8);
+    }
+  });
+  for(const slot of raster.slots.values())assert(!slot.canvas.style.transform.includes('scaleX'));
+}
+assert.equal(draws,8);assert.equal(raster.allocations,2);assert.equal(raster.resizes,2);
+console.log('screen-space raster: note widths 12/18px through huge zoom changes; no backing-store churn or static repaint');

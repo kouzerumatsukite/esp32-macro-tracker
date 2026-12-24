@@ -75,3 +75,9 @@ export class RainPitchMotion {
   }
   dispose(){this.cancel();}
 }
+
+// The visual note is a screen-space glyph, not a pitch interval.
+export function rainGlyphExtent(lane,trigger=false,comparison=false) {
+  return comparison?6:Math.max(4,Math.min(trigger?9:6,lane/8));
+}
+export function rainGlyphCenter(projection,pitch){return projection.offset+projection.slope*pitch;}

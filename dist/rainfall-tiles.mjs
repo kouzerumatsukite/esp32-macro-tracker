@@ -65,9 +65,9 @@ export class RainCanvasTiles {
   constructor(track,createCanvas=()=>document.createElement('canvas')) {
     this.track=track;this.createCanvas=createCanvas;this.slots=new Map();this.free=[];this.origin=null;
     this.paints=0;this.allocations=0;this.resizes=0;this.pending=false;
-    this.lastTiles=null;this.lastKey=null;this.lastWidth=null;this.lastDpr=null;this.lastTileHeight=null;this.lastProjection=null;this.lastQuality=null;this.lastSettled=null;this.lastCapacity=null;
+    this.lastTiles=null;this.lastKey=null;this.lastWidth=null;this.lastDpr=null;this.lastTileHeight=null;this.lastProjection=null;this.lastQuality=null;this.lastSettled=null;this.lastCapacity=null;this.lastRasterProjection=null;
   }
-  display(tiles,{width,dpr,tileHeight,stepHeight,top,styleKey,capacity=tiles.length+1,projection=null},paint){
+  display(tiles,{width,dpr,tileHeight,stepHeight,top,styleKey,capacity=tiles.length+1,projection=null,rasterProjection=null},paint){
     const origin=tiles[0]?.start??0;
     const translate=(origin-top)*stepHeight;
     if(this.origin!==translate){this.track.style.transform='translate3d(0,'+translate+'px,0)';this.origin=translate;}
@@ -77,9 +77,11 @@ export class RainCanvasTiles {
     const settled=!!projection?.settled,oldTarget=this.lastProjection,oldQuality=this.lastQuality;
     const sameQuality=!settled||(!quality&&!oldQuality)||quality&&oldQuality&&quality.slope===oldQuality.slope;
     const sameProjection=!target&&!oldTarget||target&&oldTarget&&target.slope===oldTarget.slope&&target.offset===oldTarget.offset;
+    const previousRaster=this.lastRasterProjection;
+    const sameRaster=!rasterProjection&&!previousRaster||rasterProjection&&previousRaster&&rasterProjection.slope===previousRaster.slope&&rasterProjection.offset===previousRaster.offset;
     const sameTiles=this.lastTiles===tiles;
     const geometryChanged=this.lastWidth!==width||this.lastDpr!==dpr||this.lastTileHeight!==tileHeight;
-    if(sameTiles&&!geometryChanged&&this.lastKey===styleKey&&sameProjection&&sameQuality&&this.lastSettled===settled&&this.lastCapacity===capacity&&!this.pending)return false;
+    if(sameTiles&&!geometryChanged&&this.lastKey===styleKey&&sameProjection&&sameQuality&&sameRaster&&this.lastSettled===settled&&this.lastCapacity===capacity&&!this.pending)return false;
     if(!sameTiles){
       const wanted=new Set(tiles.map(t=>t.start));
       for(const [key,slot] of this.slots)if(!wanted.has(key)){
@@ -106,7 +108,7 @@ export class RainCanvasTiles {
       }
       const w=Math.max(1,Math.round(width*dpr)),h=Math.max(1,Math.round(tileHeight*dpr));
       const resized=slot.canvas.width!==w||slot.canvas.height!==h;
-      const mustPaint=slot.tile!==tile||slot.styleKey!==styleKey||geometryChanged||resized;
+      const mustPaint=slot.tile!==tile||slot.styleKey!==styleKey||geometryChanged||resized||!sameRaster;
       let repaint=mustPaint,basis=slot.basis;
       if(projection){
         if(mustPaint)basis=projection.basis(tile);
@@ -130,7 +132,7 @@ export class RainCanvasTiles {
         if(cs.width!==wCss)cs.width=wCss;if(cs.height!==hCss)cs.height=hCss;
         const context=slot.context;
         context.setTransform(dpr,0,0,dpr,0,0);context.clearRect(0,0,width,tileHeight);
-        paint(context,tile,basis);
+        paint(context,tile,rasterProjection??basis);
         slot.tile=tile;slot.styleKey=styleKey;slot.basis=basis;this.paints++;
       }
       const y=(tile.start-origin)*stepHeight;
@@ -139,7 +141,7 @@ export class RainCanvasTiles {
       if(slot.transform!==transform){slot.canvas.style.transform=transform;slot.transform=transform;}
     }
     this.lastTiles=tiles;this.lastKey=styleKey;this.lastWidth=width;this.lastDpr=dpr;this.lastTileHeight=tileHeight;
-    this.lastProjection=target;this.lastQuality=quality;this.lastSettled=settled;this.lastCapacity=capacity;this.pending=pending;
+    this.lastRasterProjection=rasterProjection;this.lastProjection=target;this.lastQuality=quality;this.lastSettled=settled;this.lastCapacity=capacity;this.pending=pending;
     return pending;
   }
 }

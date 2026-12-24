@@ -174,3 +174,6 @@ when a target changed or a new tile arrived. For reproduction copy
 `tools/rainfall-camera-probe.html` to `dist/qa-camera.html` in a temporary
 preview; click Run continuity check. Remove it from production output.
 The live tracker was also smoke-tested muted with Separate/Unified switching.
+
+### Fixed-width Rainfall glyphs (Marble Run)
+The affine bitmap scale introduced a visual defect: during strong pitch-range changes, a glyph could become a hairline or a wide slab, and adjacent tiles with different paint bases could show different widths. The new renderer retains the same smooth 220 ms camera timeline but projects each pitch center into screen space before drawing. Width is fixed by the lane geometry and trigger status (normally 12/18 CSS px; smaller on narrow lanes), not by camera zoom or tile history. Comparison outlines stay 12 px. The tile pool retains backing stores; each tile caches drawing geometry, alpha, colors, and vertical gradients, so a camera animation updates centers without recreating gradients. Static camera frames still reuse pixels without repainting. This trades compositor-only zoom for bounded redraw during active zoom, avoiding the distorted widths. A regression covers extreme camera scale changes, constant glyph widths, no canvas scaling, reuse of backing stores, and no static repaint.

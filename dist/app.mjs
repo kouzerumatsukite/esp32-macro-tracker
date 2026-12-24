@@ -10,7 +10,7 @@ import {occurrenceForPattern, editOrder, orderHue, transportJump} from './song-o
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
 import {songWindow,songWindowRow,seekHistory} from './song-window.mjs';
 import {RainFrameTiles,RainCanvasTiles,RAIN_TILE_ROWS,rainTileStarts} from './rainfall-tiles.mjs';
-import {RainPitchMotion,pitchProjection,projectionRange} from './rainfall-pitch.mjs';
+import {RainPitchMotion,projectionRange,rainGlyphExtent,rainGlyphCenter} from './rainfall-pitch.mjs';
 
 const $ = id => document.getElementById(id);
 // Hot-path DOM updates must not invalidate style/layout for unchanged values.
@@ -1702,58 +1702,61 @@ function paintRainGrid(context,tile,options){
 
 }
 
-function paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection}){
-  const start=tile.start,view=tile.view;
-  const rowAt=row=>(row-start)*stepHeight;
-  const position=(_voice,pitch)=>projection.offset+projection.slope*pitch;
-  function traces(source, isComparison) {
-    const count = [0, 0, 0, 0];
-    for (let voice = 0; voice < 4; voice++) {
-      if(laneCount!==1&&voice!==laneIndex)continue;
-      const laneOpacity = voiceMuted(voice) ? .18 : 1;
-      for (const frame of source) {
-        const sample = frame.voices[voice];
-        if (!sample?.duty || sample.volume === 0) {
-          continue;
-        }
-        count[voice]++;
-        const x = position(voice, sample.pitch);
-        const y = rowAt(plotRow(frame) + plotFraction(frame));
-        const h = plotHeight(frame);
-        const inset = 0;
-        const blockHeight = Math.max(1, h);
-        context.globalAlpha = laneOpacity * rainfallOpacity(sample.volume,sample.duty,rainfallMode);
-        const color = rainfallColor(voice,sample.duty,rainfallMode);
-        context.lineWidth = 1;
-        if (isComparison) {
-          context.strokeStyle = rainfallMode === 'default' ? '#d2dcecaa' : color;
-          if (rainfallMode === 'default') context.globalAlpha = laneOpacity;
-          context.setLineDash([2, 2]);
-          context.strokeRect(x - 6, y + inset, 12, blockHeight);
-          context.setLineDash([]);
-        } else {
-          const extent = Math.max(4, Math.min(sample.trigger ? 9 : 6, lane / 8));
-          const fade = context.createLinearGradient(0, y + inset, 0, y + inset + blockHeight);
-          const [top,bottom] = rainfallShade(color);
-          fade.addColorStop(0,top);
-          fade.addColorStop(1,bottom);
-          context.fillStyle = fade;
-          context.beginPath();
-          context.roundRect(x - extent, y + inset, extent * 2, blockHeight + .5, Math.min(2, blockHeight / 2));
-          context.fill();
-          if (sample.trigger) {
-            if (rainfallMode === 'default') context.globalAlpha = laneOpacity;
-            context.fillStyle = color;
-            context.fillRect(x - extent + 1, y + inset, extent * 2 - 2, Math.min(1.5, blockHeight));
+// Cache vertical geometry, shades, and gradients once per logical tile and
+// visual style. Camera animation only reprojects the cached pitch centers.
+// Screen-space glyph widths are never part of the horizontal transform.
+function paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection,styleKey}){
+  tile.glyphCache??=new Map();
+  let cached=tile.glyphCache.get(laneIndex);
+  if(!cached||cached.styleKey!==styleKey||cached.context!==context){
+    const items=[];
+    const collect=(source,isComparison)=>{
+      for(let voice=0;voice<4;voice++){
+        if(laneCount!==1&&voice!==laneIndex)continue;
+        const laneOpacity=voiceMuted(voice)?.18:1;
+        for(const frame of source){
+          const sample=frame.voices[voice];
+          if(!sample?.duty||sample.volume===0)continue;
+          const y=(plotRow(frame)+plotFraction(frame)-tile.start)*stepHeight;
+          const h=Math.max(1,plotHeight(frame));
+          const alpha=laneOpacity*rainfallOpacity(sample.volume,sample.duty,rainfallMode);
+          const color=rainfallColor(voice,sample.duty,rainfallMode);
+          const extent=rainGlyphExtent(lane,sample.trigger,isComparison);
+          let fade=null;
+          if(!isComparison){
+            fade=context.createLinearGradient(0,y,0,y+h);
+            const [top,bottom]=rainfallShade(color);
+            fade.addColorStop(0,top);fade.addColorStop(1,bottom);
           }
+          items.push({pitch:sample.pitch,y,h,extent,alpha,color,fade,isComparison,trigger:sample.trigger,laneOpacity});
         }
       }
-    }
-    context.globalAlpha=1;
-    return count.some(Boolean);
+    };
+    collect(tile.view,false);collect(tile.compareView,true);
+    cached={styleKey,context,items};tile.glyphCache.set(laneIndex,cached);
   }
-
-  traces(view,false);traces(tile.compareView,true);
+  for(const g of cached.items){
+    const x=rainGlyphCenter(projection,g.pitch);
+    if(x+g.extent<0||x-g.extent>lane)continue;
+    context.globalAlpha=g.alpha;
+    if(g.isComparison){
+      context.lineWidth=1;
+      context.strokeStyle=rainfallMode==='default'?'#d2dcecaa':g.color;
+      if(rainfallMode==='default')context.globalAlpha=g.laneOpacity;
+      context.setLineDash([2,2]);context.strokeRect(x-g.extent,g.y,g.extent*2,g.h);context.setLineDash([]);
+    }else{
+      context.fillStyle=g.fade;
+      context.beginPath();
+      context.roundRect(x-g.extent,g.y,g.extent*2,g.h+.5,Math.min(2,g.h/2));
+      context.fill();
+      if(g.trigger){
+        if(rainfallMode==='default')context.globalAlpha=g.laneOpacity;
+        context.fillStyle=g.color;
+        context.fillRect(x-g.extent+1,g.y,g.extent*2-2,Math.min(1.5,g.h));
+      }
+    }
+  }
+  context.globalAlpha=1;
 }
 
 function drawRainAxis(context,width,height,dpr,lane,laneCount,scales){
@@ -1801,34 +1804,28 @@ function displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey,ca
     rainPitchLanes=Array.from({length:laneCount},()=>{
       const clip=document.createElement('div'),strip=document.createElement('div'),track=document.createElement('div');
       clip.className='rain-pitch-clip';strip.className='rain-pitch-strip';track.className='rain-pitch-track';
-      strip.append(track);clip.append(strip);root.append(clip);
+      // The empty strip supplies the existing eased WAAPI timeline. The visible
+      // tile track is its sibling, so glyph widths never inherit scaleX.
+      clip.append(strip,track);root.append(clip);
       return {clip,motion:new RainPitchMotion(strip),pool:new RainCanvasTiles(track),laneWidth:null};
     });
     rainPitchLayout=laneCount;
   }
-  let animating=false,pending=false;
-  const budget={remaining:1};
+  let animating=false;
   const visualScales=rainPitchLanes.map((entry,laneIndex)=>{
     const {clip,motion,pool}=entry,scale=scales[laneIndex];
     if(entry.laneWidth!==lane){clip.style.left=(chartGutter+laneIndex*lane)+'px';clip.style.width=lane+'px';entry.laneWidth=lane;}
     motion.update(scale,lane,reducePitchMotion.matches);
     const moving=motion.active();animating||=moving;
-    const target=motion.to,reference=motion.reference;
-    // A tile may include overscan pitches outside a static viewport's fit.
-    // Rasterize them once in a safe source range, then map them into
-    // the stable lane reference. The parent camera alone changes pitch
-    // position during pan/zoom, even for a newly mounted tile.
-    const basis=tile=>{
-      const ranges=tile.pitchRanges??=pitchRanges([tile.view,tile.compareView]);
-      const [low,high]=laneCount===1?(ranges.some(([lo,hi])=>hi>=lo)?unifiedPitchRange(ranges):[Infinity,-Infinity]):ranges[laneIndex];
-      const expanded=high>=low?[Math.min(scale[0],low-7),Math.max(scale[1],high+7)]:scale;
-      return pitchProjection(expanded,lane);
-    };
-    if(pool.display(tiles,{width:lane,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey,capacity,projection:{target:reference,quality:target,basis,settled:!moving,budget}},
-      (context,tile,projection)=>paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection})))pending=true;
-    return moving?projectionRange(motion.sample()):scale;
+    // Each frame shares exactly one camera projection for all visible
+    // tiles, meters and axis labels. Paint at screen-space scale, not
+    // by stretching a cached bitmap. Static frames retain their pixels.
+    const current=motion.sample()??motion.to;
+    pool.display(tiles,{width:lane,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey,capacity,rasterProjection:current},
+      (context,tile,projection)=>paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection,styleKey}));
+    return projectionRange(current);
   });
-  if(animating||pending)requestPlot();
+  if(animating)requestPlot();
   return visualScales;
 }
 
