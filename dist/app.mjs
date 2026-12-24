@@ -4,7 +4,7 @@ import {
   blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
   auditionPattern, projectFromJSON, cHeader, noteCell, releasePreset, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
 } from './engine.mjs';
-import {examples, initialProject} from './examples.mjs';
+import {examples, uploadedExamples, initialProject} from './examples.mjs';
 import {BufferedStream} from './audio-buffer.mjs';
 import {occurrenceForPattern, editOrder, orderHue, transportJump} from './song-order-controls.mjs';
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
@@ -2641,27 +2641,41 @@ function fileDialog() {
 }
 
 function exampleDialog() {
-  const entries = examples.map(example => ({...example, project: example.create()}));
+  const entries = [...examples.map(example => ({...example, project: example.create()})), ...uploadedExamples];
   const groups = ['Music', 'Experiment'].map(kind => `
     <h3 class="example-group">${kind === 'Music' ? 'Original music' : 'Macro experiments'}</h3>
     <div class="options-list example-list">${entries.filter(entry => entry.kind === kind).map(entry => `
       <button class="button example-option" data-example="${entry.id}">
         <span class="example-details"><strong>${escape(entry.title)}</strong><span>${escape(entry.description)}</span></span>
-        <span class="option-note example-meta">${entry.project.patterns.length} patterns<br>${entry.project.framesPerRow} ${entry.project.tempo===150?'frames/row':'speed · tempo '+entry.project.tempo}<br>${entry.project.macros.length} macros</span>
+        <span class="option-note example-meta">${entry.meta?entry.meta.map(escape).join('<br>'):`${entry.project.patterns.length} patterns<br>${entry.project.framesPerRow} ${entry.project.tempo===150?'frames/row':'speed · tempo '+entry.project.tempo}<br>${entry.project.macros.length} macros`}</span>
       </button>`).join('')}</div>`).join('');
   openDialog('Examples', `
     <p>Open a complete editable project. Save your current work first, or use Undo to return to it during this session.</p>
     ${groups}
     <div class="dialog-actions"><button class="button" id="back-to-projects">Saved projects &amp; import</button></div>`);
-  $('dialog-content').querySelectorAll('[data-example]').forEach(button => button.addEventListener('click', () => {
+  $('dialog-content').querySelectorAll('[data-example]').forEach(button => button.addEventListener('click', async () => {
     const entry = entries.find(item => item.id === button.dataset.example);
-    scopeClicks.clear();
-    mutedVoices.fill(false);
-    soloedVoice=null;
-    syncVoiceGains();
-    loadProject(entry.project);
-    $('dialog').close();
-    note('Opened ' + entry.title + '. Press Play to listen.');
+    const choices=[...$('dialog-content').querySelectorAll('[data-example]')];
+    choices.forEach(choice=>choice.disabled=true);
+    try {
+      if(entry.load)note('Loading '+entry.title+'…');
+      const incoming=entry.load?await entry.load():entry.project;
+      // Validate before touching current project/transport; a cancelled or
+      // broken import never clears the user's open draft.
+      if(!button.isConnected||!$('dialog').open)return;
+      projectFromJSON(incoming);
+      scopeClicks.clear();
+      mutedVoices.fill(false);
+      soloedVoice=null;
+      syncVoiceGains();
+      loadProject(incoming);
+      $('dialog').close();
+      note('Opened ' + entry.title + '. Press Play to listen.');
+    } catch(error){
+      if(button.isConnected&&$('dialog').open)note('Could not open '+entry.title+': '+error.message);
+    } finally{
+      choices.forEach(choice=>choice.disabled=false);
+    }
   }));
   $('back-to-projects').addEventListener('click', fileDialog);
 }

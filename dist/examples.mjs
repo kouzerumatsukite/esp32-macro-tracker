@@ -314,3 +314,11 @@ export const examples = Object.freeze([
   {id:'rainfall-lab', title:'Rainfall Lab', kind:'Experiment', description:'256-step duty sweep, quarter-step vibrato, ABS/REL switching and extended pitch.', create:rainfallLab},
   {id:'loop-legato-lab', title:'Loop & Legato Lab', kind:'Experiment', description:'Independent loop bounds, pitch-only notes, retriggers and a finite sequence tail.', create:loopAndLegato}
 ]);
+
+// Uploaded Claude compositions are preserved byte-for-byte. Lazy loading
+// avoids building these large 60 Hz arrangements merely to open Examples.
+export const uploadedExamples=Object.freeze([
+  {id:'marble-run', title:'Marble Run', kind:'Music', description:'By Claude · one row per frame, rolling tempo curves, glides and a bouncing hook.', meta:['1 frame/row','Tempo map','Editable project'], load:async()=> (await import('./marble-run.mjs')).marbleRun()},
+  {id:'kouzy-theme', title:"Peek! (Kouzy's Theme)", kind:'Music', description:'By Claude · for a shy-smug golden fox whose glasses keep slipping.', meta:['7 patterns','5 frames/row','Editable project'], load:async()=> (await import('./kouzy-theme.mjs')).kouzyTheme()},
+  {id:'no-bar-twice', title:'No Bar Twice', kind:'Music', description:'By Claude · 48 bars, with a four-note cell constantly transformed rather than repeated.', meta:['12 patterns','7 frames/row','Editable project'], load:async()=> (await import('./no-bar-twice.mjs')).noBarTwice()}
+]);
