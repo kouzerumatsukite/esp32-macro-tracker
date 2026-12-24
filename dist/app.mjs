@@ -1,6 +1,6 @@
 import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, muteVoice, soloVoice, scopeGestures} from './voice-visuals.mjs';
 import {
-  HZ, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, VOICES, wrap, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
+  HZ, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, VOICES, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
   blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
   auditionPattern, projectFromJSON, cHeader, noteCell, releasePreset, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
 } from './engine.mjs';
@@ -1213,8 +1213,9 @@ function specifyCell(row, field, voice, text) {
   const relative = currentMacro().relative[row];
   const value = integer(text.replace(/^\+/, ''));
   if (field !== 'pitch' && !inRange(value, 0, 255)) throw new Error('Duty and volume must be integers from 0 to 255.');
-  if (field === 'pitch' && !inRange(value, relative ? -128 : 0, 255)) throw new Error('Enter a pitch byte from 0 to 255 or a signed REL offset from −128 to +127.');
-  return {existing: field === 'volume' ? currentMacro().volumes[row] : field === 'duty' ? currentMacro().duties[row] : currentMacro().pitches[row], next: wrap(value)};
+  const stored = field === 'pitch' ? macroPitchByte(value,relative) : value;
+  if (stored === null) throw new Error('Enter a pitch byte from 0 to 255 or a signed REL offset from −128 to +127.');
+  return {existing: field === 'volume' ? currentMacro().volumes[row] : field === 'duty' ? currentMacro().duties[row] : currentMacro().pitches[row], next: stored};
 }
 
 function syncRow(row, voice) {
@@ -1644,19 +1645,6 @@ function acquireRainWindow(live,start,end,localBase,localEnd){
   return rainVisibleCache={start,end,tiles,view,compareView,unified:unifiedRain,scales};
 }
 
-function pitchRanges(sources, initial = []) {
-  return VOICES.map((_, voice) => {
-    let [low, high] = initial[voice] ?? [255, 0];
-    for (const source of sources) for (const frame of source) {
-      const sample = frame.voices[voice];
-      if (!sample?.duty || sample.volume === 0) continue;
-      low = Math.min(low, sample.pitch);
-      high = Math.max(high, sample.pitch);
-    }
-    return [low, high];
-  });
-}
-
 function pitchScales(view, compareView,initial=previewRanges) {
   const ranges=pitchRanges([view,compareView],initial);
   return (unifiedRain?[unifiedPitchRange(ranges)]:ranges).map(([low, high]) => {
@@ -1772,7 +1760,7 @@ function paintRainNotes(context,tile,{lane,laneIndex,laneCount,scale}){
 function drawRainAxis(context,width,height,dpr,lane,laneCount,scales){
   const canvas=$('rainfall');
   const pixelWidth=Math.round(width*dpr),pixelHeight=Math.round(height*dpr);
-  const axisKey=JSON.stringify([width,height,dpr,laneCount,scales.map(([low,high])=>[Math.max(0,Math.floor(low)),Math.min(255,Math.ceil(high))])]);
+  const axisKey=JSON.stringify([width,height,dpr,laneCount,scales.map(([low,high])=>[Math.max(MIN_EFFECTIVE_PITCH,Math.floor(low)),Math.min(MAX_EFFECTIVE_PITCH,Math.ceil(high))])]);
   if(axisKey===rainAxisKey&&canvas.width===pixelWidth&&canvas.height===pixelHeight)return;
   rainAxisKey=axisKey;
   if(canvas.width!==pixelWidth)canvas.width=pixelWidth;
@@ -1796,9 +1784,9 @@ function drawRainAxis(context,width,height,dpr,lane,laneCount,scales){
     context.font = '12px "SFMono-Regular", Consolas, monospace';
     context.fillStyle = '#a5b0c3';
     context.textAlign = 'left';
-    context.fillText(pitchLabel(Math.max(0, Math.floor(low))), left + 7, 40);
+    context.fillText(pitchLabel(Math.max(MIN_EFFECTIVE_PITCH, Math.floor(low))), left + 7, 40);
     context.textAlign = 'right';
-    context.fillText(pitchLabel(Math.min(255, Math.ceil(high))), left + lane - 7, 40);
+    context.fillText(pitchLabel(Math.min(MAX_EFFECTIVE_PITCH, Math.ceil(high))), left + lane - 7, 40);
   }
   context.fillStyle = '#354050';
   context.fillRect(0, 30, width, 1);
@@ -2142,7 +2130,7 @@ function updateScopeRegisters() {
     value('volume', sample?.volume == null ? 'V–' : 'V' + sample.volume);
     setAttr(card,'data-muted',muted);
     setValue(card,'title','Click to mute/unmute · Double-click to solo/unsolo · Voice ' + (voice+1) + (muted ? ' (muted)' : '') + (sample
-      ? ' · pitch ' + pitchLabel(sample.pitch) + ' (byte ' + sample.pitch + ') · macro ' + macroId(sample.macro) +
+      ? ' · pitch ' + pitchLabel(sample.pitch) + ' (effective ' + sample.pitch + ') · macro ' + macroId(sample.macro) +
         ' · step ' + sample.step + ' · duty ' + sample.duty + '/255 · volume ' + (sample.volume ?? 255) + '/255' : ' · idle'));
   });
 }
@@ -2699,7 +2687,7 @@ function showGuide() {
     <p><strong>Song order.</strong> Song plays the full arrangement (P01, P02, … by default), continuously carrying active macros into the next pattern. Edit Order to rearrange or repeat patterns; Loop song wraps the order. Each entry plays once, from row 0 to loop end when the pattern loop is enabled, otherwise its full length. Pattern mode auditions only the selected pattern and respects its individual loop start/end. Comparing patterns switches to Pattern mode. Shift+Space starts at the selected order occurrence in Song mode. Drag the transport seek bar to jump to another position. First/Last jump to row 000 of the first or last sequence occurrence; Previous/Next jump to row 000 of adjacent occurrences. In Pattern mode these buttons use the pattern bank. Speed and Tempo live together in Song order.</p>
     <p><strong>Volume.</strong> The inline sequence V column accepts hexadecimal 0–F in Edit mode. Blank leaves the volume unchanged, and volume-only edits never retrigger a macro. Macro Volume is 0–255 per frame. Output amplitude = macro volume × inline volume / 15; PWM duty remains independent. Hardware needs separate amplitude control to reproduce this.</p>
     <p><strong>Tempo.</strong> At tempo 150, Speed is frames/row. Other tempos distribute Speed × 150 / tempo across whole 60 Hz frames; macro timing is unchanged.</p>
-    <p><strong>Macros.</strong> Edit <code>pitches[256]</code> and <code>duties[256]</code> with ABS or REL on each step. A byte spans 64 semitones in four fine steps each. REL adds the offset to the current base and wraps at 256. Enter a pitch byte (0–255), or use a signed REL offset (−128 to +127). Sequence pitch also accepts notes such as C4+1.</p>
+    <p><strong>Macros.</strong> Edit <code>pitches[256]</code> and <code>duties[256]</code> with ABS or REL on each step. A byte spans 64 semitones in four fine steps each. ABS is an unsigned byte (0–255). REL is a signed byte (−128 to +127) added to the unsigned base, yielding effective pitch −128 to 382 without wrapping. Existing files keep their two’s-complement byte encoding. Sequence pitch also accepts notes such as C4+1.</p>
     <p><strong>Timing.</strong> Macros advance every 60 Hz frame; the sequence advances once per Speed frames (6 = 10 rows/second). Changing Speed during playback takes effect at the next row. Loop end is exclusive. In a macro it also sets the active length. Duty 0 mutes that step while its macro clock advances. When a finite sequence ends, the macros keep looping. Stop resets all voices to muted.</p>
     <p><strong>Follow-mode.</strong> In Sequence, keep the audible row and the selection centered, with Rainfall aligned beside it. Turn Follow-mode off to browse and edit without moving the cursor automatically.</p>
     <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Voice color mode uses voice hue, duty saturation (white at extremes) and volume opacity; Duty hue mode maps duty directly to hue, with volume opacity. Four individual scopes appear above the editor; the summed mix and live registers are always visible above Rainfall. Click a voice scope or its register to mute/unmute it; double-click to solo/unsolo it, restoring prior mutes. Unified overlays the four voices on one pitch axis. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>

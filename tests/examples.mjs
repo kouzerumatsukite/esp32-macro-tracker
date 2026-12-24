@@ -30,7 +30,7 @@ for (const example of examples) {
       const frame = advance(clock, pattern, project.macros, project.framesPerRow);
       frame.voices.forEach((sample, voice) => {
         if (!sample) return;
-        assert(sample.pitch >= 0 && sample.pitch <= 255);
+        assert(sample.pitch >= -128 && sample.pitch <= 382);
         assert(sample.duty >= 0 && sample.duty <= 255);
         if (sample.duty > 0 && sample.duty < 255) heard.add(voice);
       });
@@ -52,7 +52,7 @@ const rainFrames=Array.from({length:257},()=>advance(rainClock,rain.patterns[0],
 assert.equal(rainFrames[127].voices[0].duty,255);
 assert.equal(rainFrames[255].voices[0].duty,0);
 assert.equal(rainFrames[256].voices[0].step,32);
-assert.deepEqual(rainFrames.slice(0,5).map(f=>f.voices[3].pitch),[253,254,255,0,1]);
+assert.deepEqual(rainFrames.slice(0,5).map(f=>f.voices[3].pitch),[253,254,255,256,257]);
 assert.equal(rainFrames[4].voices[2].pitch,parsePitch('A3'));
 assert.equal(rainFrames[96].voices[1].trigger,false);
 assert.equal(rainFrames[96].voices[1].base,parsePitch('G4'));
@@ -78,4 +78,4 @@ auditionRelease(audition,'KeyZ',lab.macros);
 const release=lab.macros[lab.macros[0].releaseMacro];
 for(let step=0;step<release.loopend;step++) assert.equal(auditionSample(audition,0,lab.macros).step,step);
 assert.equal(auditionSample(audition,0,lab.macros),null);
-console.log('PASS: demo pitch wrapping, duty sweep, ABS/REL, nonzero loop starts, pitch-only events and finite tail, one-shot release');
+console.log('PASS: demo extended pitch, duty sweep, ABS/REL, nonzero loop starts, pitch-only events and finite tail, one-shot release');

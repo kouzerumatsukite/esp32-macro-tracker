@@ -179,11 +179,11 @@ function rainfallLab() {
     macro('Quarter-step vibrato', 2, [0,0,1,2,3,2,1,0,-1,-2,-3,-2,-1,0], Array(14).fill(104)),
     macro('ABS / REL alternation', 0, [0,4,8,12,0,0,0,0], [100,90,80,70,100,90,80,70],
       {4:'A3',5:'A#3+1',6:'B3',7:'C4'}),
-    macro('Wrap at 255', 0, [0,1,2,3,4,5,6,7], [76,70,64,58,52,46,40,34]),
+    macro('Beyond pitch 255', 0, [0,1,2,3,4,5,6,7], [76,70,64,58,52,46,40,34]),
     blankMacro('Mute',1), releasePreset('Lab release')
   ];
   for (let i=0;i<4;i++) bank[i].releaseMacro=5;
-  const a = blankPattern('Duty, fine pitch, ABS & wrap',64);
+  const a = blankPattern('Duty, fine pitch, ABS & extended pitch',64);
   track(a,0,0,[[0,'C4']]);
   track(a,1,1,[[0,'E4'],[16,'G4',null],[32,'A4',null],[48,'G4',null]]);
   track(a,2,2,[[0,'A3'],[16,'D4',null],[32,'F3',null],[48,'A3',null]]);
@@ -311,6 +311,6 @@ export const examples = Object.freeze([
   {id:'star-halo', title:'Star Halo', kind:'Music', description:'Gentle bell arpeggios, warm bass and a soft, shimmering lead.', create:starHalo},
   {id:'fox-trot', title:'Fox Trot', kind:'Music', description:'Syncopated bass, percussion, offbeat plucks and pitch-only slides.', create:foxTrot},
   {id:'pixel-quest', title:'Pixel Quest', kind:'Music', description:'A lively adventure loop with fast major/minor arpeggio macros.', create:pixelQuest},
-  {id:'rainfall-lab', title:'Rainfall Lab', kind:'Experiment', description:'256-step duty sweep, quarter-step vibrato, ABS/REL switching and byte wrap.', create:rainfallLab},
+  {id:'rainfall-lab', title:'Rainfall Lab', kind:'Experiment', description:'256-step duty sweep, quarter-step vibrato, ABS/REL switching and extended pitch.', create:rainfallLab},
   {id:'loop-legato-lab', title:'Loop & Legato Lab', kind:'Experiment', description:'Independent loop bounds, pitch-only notes, retriggers and a finite sequence tail.', create:loopAndLegato}
 ]);

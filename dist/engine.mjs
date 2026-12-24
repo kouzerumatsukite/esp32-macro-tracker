@@ -28,13 +28,24 @@ export function macroKeySlot(code) {
 }
 export const wrap = n => ((n % 256) + 256) % 256;
 export const signed = n => n >= 128 ? n - 256 : n;
+export const MIN_EFFECTIVE_PITCH = -128;
+export const MAX_EFFECTIVE_PITCH = 382;
+// The macro field is still one byte. Only REL interprets it as signed;
+// widening before addition makes underflow/overflow audible in its true octave.
+export function effectivePitch(base, byte, relative) {
+  return relative ? base + signed(byte) : byte;
+}
+export function macroPitchByte(value, relative) {
+  if(!Number.isInteger(value) || value < (relative ? -128 : 0) || value > (relative ? 127 : 255)) return null;
+  return relative ? wrap(value) : value;
+}
 
 const notes = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
 export function pitchLabel(value) {
   const note = Math.floor(value / 4);
-  const fine = value % 4;
-  return notes[note % 12] + (Math.floor(note / 12) + 1) + (fine ? '+' + fine : '');
+  const fine = value - note * 4;
+  return notes[((note % 12) + 12) % 12] + (Math.floor(note / 12) + 1) + (fine ? '+' + fine : '');
 }
 
 // Tracker-style note notation retains the same byte encoding.
@@ -191,7 +202,7 @@ export function advance(clock, pattern, macros, framesPerRow = DEFAULT_FRAMES_PE
 
     const macro = macros[voice.macro];
     const step = voice.step < macro.loopend ? voice.step : macro.loopstart;
-    const pitch = wrap(macro.pitches[step] + (macro.relative[step] ? voice.base : 0));
+    const pitch = effectivePitch(voice.base, macro.pitches[step], macro.relative[step]);
     const duty = macro.duties[step];
     voice.step = step + 1 < macro.loopend ? step + 1 : macro.loopstart;
     const macroVolume = macro.volumes?.[step] ?? 255;
@@ -259,6 +270,19 @@ export function clockAtRow(pattern, macros, speed, row, tempo = DEFAULT_TEMPO) {
   }
   return clock;
 }
+// Empty lanes use a truly empty interval; 0 and 255 are now valid interior
+// positions, not range sentinels. This also handles high-only/low-only lanes.
+export function pitchRanges(sources, initial = []) {
+  return VOICES.map((_, voice)=>{
+    let [low,high] = initial[voice] ?? [Infinity,-Infinity];
+    for(const source of sources)for(const frame of source){
+      const sample=frame.voices[voice];
+      if(!sample?.duty || sample.volume===0)continue;
+      low=Math.min(low,sample.pitch);high=Math.max(high,sample.pitch);
+    }
+    return [low,high];
+  });
+}
 export function unifiedPitchRange(ranges) {
   const valid = ranges.filter(([low,high]) => low <= high);
   return valid.length ? [Math.min(...valid.map(r=>r[0])), Math.max(...valid.map(r=>r[1]))] : [0,255];
@@ -316,7 +340,7 @@ export function auditionSample(state, voice, macros) {
     return null;
   }
   const step = v.step < m.loopend ? v.step : m.loopstart;
-  const sample = {pitch:wrap(m.pitches[step] + (m.relative[step] ? v.base : 0)), duty:m.duties[step], volume:m.volumes?.[step] ?? 255, step, macro:v.macro, phase:v.phase};
+  const sample = {pitch:effectivePitch(v.base, m.pitches[step], m.relative[step]), duty:m.duties[step], volume:m.volumes?.[step] ?? 255, step, macro:v.macro, phase:v.phase};
   v.step = v.phase === 'release' ? step + 1 : step + 1 < m.loopend ? step + 1 : m.loopstart;
   return sample;
 }
@@ -346,9 +370,10 @@ export function projectFromJSON(raw) {
   if (typeof autoMacro !== 'boolean') throw new Error('Auto Macro must be on or off.');
   for (const [index, macro] of raw.macros.entries()) {
     if (!macro || !name(macro.name) || !bounds(macro, STEPS)
-      || !vector(macro.pitches, n => int(n, 0, 255)) || !vector(macro.duties, n => int(n, 0, 255))
+      || !vector(macro.pitches, (n) => int(n, -128, 255)) || !vector(macro.duties, n => int(n, 0, 255))
       || (macro.volumes !== undefined && !vector(macro.volumes, n => int(n, 0, 255)))
       || !vector(macro.relative, value => typeof value === 'boolean')
+      || !macro.pitches.every((n,step)=>n>=0||macro.relative[step])
       || (macro.releaseMacro != null && (!int(macro.releaseMacro, 0, raw.macros.length - 1) || macro.releaseMacro === index))) {
       throw new Error('Each macro needs valid loop bounds and 256 pitch, duty, and relative-mode entries.');
     }
@@ -376,7 +401,7 @@ export function projectFromJSON(raw) {
   const result = {
     schema: 1, timingHz: HZ, framesPerRow, tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), songOrder: [...songOrder], songLoop, playMode, macroKeys: [...macroKeys], name: raw.name,
     macros: raw.macros.map(({name, loopstart, loopend, pitches, duties, volumes, relative, releaseMacro}) => (
-      {name, loopstart, loopend, pitches, duties, volumes: volumes ?? Array(STEPS).fill(255), relative, releaseMacro: releaseMacro ?? null}
+      {name, loopstart, loopend, pitches:pitches.map(n=>n<0?wrap(n):n), duties, volumes: volumes ?? Array(STEPS).fill(255), relative, releaseMacro: releaseMacro ?? null}
     )),
     patterns: raw.patterns.map(({name, loop, loopstart, loopend, rows}) => (
       {name, loop, loopstart, loopend, rows: rows.map(row => row.map(cell => cell && {base: cell.base, macro: cell.macro, ...(cell.volume != null ? {volume:cell.volume} : {})}))}
@@ -417,6 +442,8 @@ export function cHeader(project) {
 #include <stdint.h>
 
 #define TRACKER_HZ 60
+#define TRACKER_PITCH_MIN (-128)
+#define TRACKER_PITCH_MAX 382
 #define TRACKER_TEMPO ${project.tempo ?? DEFAULT_TEMPO}
 #define TRACKER_VOLUME_CONTINUE 255U
 #define TRACKER_FRAMES_PER_ROW ${project.framesPerRow ?? DEFAULT_FRAMES_PER_ROW}
@@ -445,8 +472,10 @@ export function cHeader(project) {
  * After the last order entry, wrap if TRACKER_SONG_LOOP, else enter macro tail.
  * In single-pattern mode, respect the pattern's loopstart/loopend.
  * After a finite sequence, active macros keep running. Start voices muted.
- * Treat pitch math as uint8_t to wrap. Each semitone is four byte units.
- * A set relative flag adds pitches[step] to the current base.
+ * Each semitone is four pitch units. Base and ABS are uint8_t (0..255).
+ * REL interprets the stored byte as signed two's complement (-128..127).
+ * Compute the effective pitch in int16_t (-128..382), never wrap or clamp.
+ * Use tracker_effective_pitch(base, pitches[step], relative[step]).
  * Duty 0 mutes the output for that step. The macro clock keeps advancing.
  */
 typedef struct {
@@ -458,6 +487,14 @@ typedef struct {
   uint16_t loopend;
   uint16_t release_macro; /* TRACKER_NO_RELEASE or macro index */
 } TrackerMacro;
+
+/* Portable signed decode without relying on an out-of-range int8_t cast. */
+static inline int16_t tracker_effective_pitch(uint8_t base, uint8_t pitch, uint8_t relative) {
+  int16_t value = (int16_t)pitch;
+  if (!relative) return value;
+  if (pitch >= 128U) value -= 256;
+  return (int16_t)base + value;
+}
 
 typedef struct {
   const uint8_t *sequence;     /* [row][voice][base pitch, macro index] */
