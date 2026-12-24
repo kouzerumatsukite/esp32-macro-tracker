@@ -16,8 +16,8 @@ assert.equal(rainfallOpacity(255,0,'default'),.35);
 assert.equal(rainfallOpacity(255,255,'default'),1);
 assert.equal(rainfallOpacity(1,127.5,'default'),.675);
 assert.equal(rainfallOpacity(0,255,'default'),0);
-for (const mode of ['default','voice','duty']) {
-  const color=rainfallColor(1,120,mode);
+for (const mode of ['default','voice','duty','macro']) {
+  const color=rainfallColor(1,120,mode,42);
   assert.deepEqual(rainfallShade(color),[color+'ff',color+'8c']);
 }
 const mutes=[true,false,true,false];
@@ -34,3 +34,13 @@ g.click(2);[...tasks.values()].forEach(f=>f());assert.deepEqual(actions,[['solo'
 tasks.clear();g.click(3,0);assert.deepEqual(actions.at(-1),['mute',3]);
 g.click(0);g.clear();assert.equal(tasks.size,0);
 console.log('PASS: classic duty brightness, shared gradient shading, triangular duty saturation, duty hue independent of voice, linear volume opacity, preserved solo mutes, click vs double click');
+
+const palette=Array.from({length:256},(_,i)=>rainfallColor(0,128,'macro',i));
+assert.equal(new Set(palette).size,256);
+for(let id=0;id<256;id++){
+ assert.match(palette[id],/^#[0-9a-f]{6}$/);
+ for(let voice=0;voice<4;voice++)for(const duty of [0,1,128,254,255])assert.equal(rainfallColor(voice,duty,'macro',id),palette[id]);
+}
+assert.equal(rainfallOpacity(128,1,'macro'),128/255);
+assert.equal(rainfallColor(2,0,'macro',null),VOICE_COLORS[2]);
+console.log('PASS: 256 stable unique macro hues, independent of voice/duty, volume opacity preserved');

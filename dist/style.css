@@ -461,6 +461,7 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .rain-voice .pitch-meter b { background:linear-gradient(180deg,#ffffff50,transparent 45%,#00000022),var(--note-color,var(--voice)); box-shadow:0 0 6px color-mix(in srgb,var(--note-color,var(--voice)) 55%,transparent),inset 0 1px #ffffff70; }
 
 .duty-key.sat-key {background:linear-gradient(90deg,#fff,var(--mint),#fff);}
+.duty-key.macro-key {background:linear-gradient(90deg,#e68240 0 20%,#40e6b3 20% 40%,#e640e6 40% 60%,#82e640 60% 80%,#406be6 80% 100%);}
 .duty-key.hue-key {background:linear-gradient(90deg,#db3838,#dada38,#38db38,#38dbdb,#3838db,#db38db);}
 .rain-key {min-width:0;flex-wrap:wrap;}
 #legend-text {white-space:normal;}

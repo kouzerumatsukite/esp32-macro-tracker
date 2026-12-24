@@ -24,6 +24,8 @@ assert.equal(produced,1);
 const next=range.acquire([0,16],produce,rowOf);assert.equal(next[0],first[1]);assert.equal(produced,2);
 assert.equal(next[1].view[0].tick,96);
 assert.equal(rainFrameEqual(frame(15,5),structuredClone(frame(15,5))),true);
+const switched=structuredClone(frame(15,5));switched.voices[0].macro=2;
+assert.equal(rainFrameEqual(frame(15,5),switched),false);
 assert.equal(range.accept({...frame(15,5),voices:[{pitch:255,duty:100,volume:200,trigger:false},null,null,null]},rowOf),false);
 assert.equal(range.tiles.size,0);
 assert.notEqual(range.acquire([0,16],produce,rowOf)[0],next[0]);

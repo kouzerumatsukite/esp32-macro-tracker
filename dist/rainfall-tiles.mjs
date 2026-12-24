@@ -17,7 +17,7 @@ export function rainFrameEqual(a,b) {
   return a.voices.every((v,i)=>{
     const other=b.voices[i];
     if(!v||!other)return v===other;
-    return ['pitch','duty','volume','trigger'].every(field=>v[field]===other[field]);
+    return ['pitch','duty','volume','trigger','macro'].every(field=>v[field]===other[field]);
   });
 }
 export class RainFrameTiles {
