@@ -1,4 +1,5 @@
-import {macroPitchPreview,macroPitchRect,macroPlayheads,macroRainLanes} from './macro-pitch-preview.mjs';
+import {COMPONENT_NAMES,componentUsers,linkComponent,makeComponentUnique,packProject,commitComponentValues} from './macro-components.mjs';
+import {macroPitchPreview,macroPitchRect,macroPlayheads,macroRainLanes,macroModeColor} from './macro-pitch-preview.mjs';
 import {createProjectLibrary,projectEntry,libraryId} from './project-library.mjs';
 import {EXAMPLE_CATALOG} from './example-catalog.mjs';
 import {macroBankHue,macroBankColor,macroUsage,bankOrder,remapBank,deleteMacro,bankPayload,singlePayload,parseBankPayload,pasteMacro,appendBank,replaceBank} from './macro-bank.mjs';
@@ -93,6 +94,8 @@ let project;
 let snapshots = [];
 let tab = 'sequence';
 let noteEdit = false;
+let macroEdit = false, macroField = 'pitch';
+const macroCursorFields=['mode','pitch','duty','volume','noise'];
 let followMode = true;
 let patternIndex = 0;
 let selectedOrderIndex = 0;
@@ -107,6 +110,11 @@ let base = 144;
 let macroRainNotes=[],macroRainExtent=0;
 const rainVoiceCount=()=>tab==='macro'?Math.max(VOICES.length,macroRainExtent):VOICES.length;
 const rainMuted=voice=>tab==='macro'&&macroRainNotes.length?false:voiceMuted(voice);
+const macroRainIdle=()=>tab==='macro'&&!macroRainNotes.length;
+function rainVisualColor(voice,sample){
+  if(macroRainIdle()&&sample?.macro!=null)return macroModeColor(project.macros[sample.macro]?.relative[sample.step]);
+  return rainfallColor(voice,sample?.duty??0,rainfallMode,sample?.macro);
+}
 let compareIndex = null;
 let rainfallMode = 'default';
 let rainPitchView='smooth';
@@ -285,13 +293,13 @@ function writeDraft(markDirty=!loadingProject) {
   if(markDirty){draftMeta.dirty=true;draftMeta.time=new Date().toISOString();}
   try {
     if(damagedDraft)throw new Error('Unreadable original draft remains protected.');
-    localStorage.setItem(autosaveKey,JSON.stringify(project));
+    localStorage.setItem(autosaveKey,JSON.stringify(packProject(project)));
     localStorage.setItem(draftMetaKey,JSON.stringify(draftMeta));
     storageOK=true;
   }catch{
     storageOK=false;
     const time=draftMeta.time;
-    projectLibrary.put(projectEntry('recovery',project,{id:'recovery:current',source:'Autosave fallback',time}),clone(project))
+    projectLibrary.put(projectEntry('recovery',project,{id:'recovery:current',source:'Autosave fallback',time}),packProject(project))
       .then(()=>{if(draftMeta.time===time){storageOK=true;showStorage();}}).catch(()=>{});
   }
   showStorage();
@@ -303,10 +311,10 @@ function showStorage() {
 async function saveSnapshot() {
   const savedProject=clone(project),time=new Date().toISOString(),before=draftMeta.time;
   try {
-    await projectLibrary.put(projectEntry('saved',savedProject,{id:'saved:'+libraryId(),source:'Manual save',time}),savedProject);
+    await projectLibrary.put(projectEntry('saved',savedProject,{id:'saved:'+libraryId(),source:'Manual save',time}),packProject(savedProject));
   }catch{
     const next=[{time,project:savedProject},...snapshots];
-    try{localStorage.setItem(snapshotsKey,JSON.stringify(next));snapshots=next;}
+    try{localStorage.setItem(snapshotsKey,JSON.stringify(next.map(item=>({...item,project:packProject(item.project)}))));snapshots=next;}
     catch{note('Browser storage is full or unavailable. Export JSON for a project copy.');return;}
   }
   if(draftMeta.time===before){draftMeta.dirty=false;writeDraft(false);}
@@ -360,13 +368,14 @@ function setTab(next) {
   if (next === 'sequence' && currentFrame?.patternIndex != null && followMode) patternIndex = currentFrame.patternIndex;
   lastPlayingRow = null;
   if (tab !== 'sequence') noteEdit = false;
+  if (tab !== 'macro') macroEdit = false;
   selected = 0;
   chartStart = 0;
   chartOffset = 0;
   compareIndex = null;
   $('grid-scroll').scrollTop = 0;
   render();
-  if (tab === 'macro') $('piano-audition')?.focus({preventScroll:true});
+  if (tab === 'macro') {if(macroEdit)focusMacroCell(selected,macroField);else $('piano-audition')?.focus({preventScroll:true});}
 }
 
 function selectItem(index) {
@@ -379,7 +388,7 @@ function selectItem(index) {
   $('grid-scroll').scrollTop = 0;
   clampSelection();
   render();
-  if (tab === 'macro') $('piano-audition')?.focus({preventScroll:true});
+  if (tab === 'macro') {if(macroEdit)focusMacroCell(selected,macroField);else $('piano-audition')?.focus({preventScroll:true});}
 }
 
 function changeBank(copy) {
@@ -408,6 +417,10 @@ function changeBank(copy) {
 }
 
 function renderControls() {
+  // The previous macro toolbar was moved outside editor-controls. Remove its
+  // bank before rebuilding so the selector IDs and handlers remain unique.
+  $('song-controls').querySelector('.macro-bank-actions > .bank')?.remove();
+  const headerSelector=$('macro-header-selector');headerSelector.replaceChildren();headerSelector.hidden=tab!=='macro';
   const items = bankItems();
   const current = items[itemIndex()];
   const seq = tab === 'sequence';
@@ -469,7 +482,10 @@ function renderControls() {
     update(() => { const entry=currentPattern();entry.loop=!entry.loop; });
     $('loop').focus();
   });
-  if (seq) renderSongControls(); else renderMacroBank();
+  if (seq) renderSongControls(); else {
+    headerSelector.append($('bank'));
+    renderMacroBank();
+  }
   renderEditorFooter();
   renderNoteOptions();
 }
@@ -577,13 +593,15 @@ function renderMacroBank() {
       <div class="order-strip" id="macro-bank-strip" role="group" aria-label="Available macros" title="Drag onto a macro to swap, or between macros to reorder. All song references follow.">
         ${project.macros.map((macro,i)=>`<button type="button" class="order-cell macro-bank-cell" draggable="false" data-macro-index="${i}" style="--order-hue:${macroBankHue(macro,i).toFixed(1)}${macro.bankColor?';--order-custom:'+macro.bankColor:''}" title="${macroId(i)} · ${escape(macro.name)}" aria-label="${macroId(i)} · ${escape(macro.name)}" aria-pressed="${i===macroIndex}" tabindex="${i===macroIndex?0:-1}"><span>${macroId(i)}</span><small>${macro.loopend} stp</small></button>`).join('')}
       </div>
-      <div class="macro-bank-actions"></div>
-      <div class="macro-tools" aria-label="Macro bank tools">
-        <div class="macro-tool-group"><button class="button" id="copy-current-macro">Copy macro</button><button class="button" id="paste-current-macro">Paste macro</button><button class="button" id="delete-current-macro" ${project.macros.length<=1?'disabled':''}>Delete</button><button class="button" id="macro-move-left" title="Move selected macro left" ${macroIndex===0?'disabled':''}>‹</button><button class="button" id="macro-move-right" title="Move selected macro right" ${macroIndex===project.macros.length-1?'disabled':''}>›</button><button class="button" id="macro-swap" ${project.macros.length<2?'disabled':''}>Swap…</button><details class="order-palette" id="macro-palette"><summary class="button" aria-label="Macro color palette"><span class="order-swatch" style="background:${macroBankColor(project.macros[macroIndex],macroIndex)}"></span> Color</summary><div class="order-palette-popover" role="group" aria-label="Choose macro color">${ORDER_PALETTE.map(color=>'<button type="button" class="palette-swatch" data-color="'+color+'" style="--swatch:'+color+'" aria-label="Color '+color+'"></button>').join('')}<button type="button" class="button" id="macro-color-auto">Auto</button><label class="order-custom-color">Custom <input type="color" id="macro-color-custom" aria-label="Custom macro color" value="${macroBankColor(project.macros[macroIndex],macroIndex)}"></label></div></details></div>
-
+      <div class="macro-bank-actions order-actions" aria-label="Macro bank tools">
+        <button class="button" id="copy-current-macro" title="Copy macro">Copy</button><button class="button" id="paste-current-macro" title="Paste macro">Paste</button>
+        <div class="order-actions-right"><details class="order-palette" id="macro-palette"><summary class="button" aria-label="Macro color palette"><span class="order-swatch" style="background:${macroBankColor(project.macros[macroIndex],macroIndex)}"></span> Color</summary><div class="order-palette-popover" role="group" aria-label="Choose macro color">${ORDER_PALETTE.map(color=>'<button type="button" class="palette-swatch" data-color="'+color+'" style="--swatch:'+color+'" aria-label="Color '+color+'"></button>').join('')}<button type="button" class="button" id="macro-color-auto">Auto</button><label class="order-custom-color">Custom <input type="color" id="macro-color-custom" aria-label="Custom macro color" value="${macroBankColor(project.macros[macroIndex],macroIndex)}"></label></div></details><button class="icon order-arrow" id="macro-move-left" title="Move selected macro left" aria-label="Move selected macro left" ${macroIndex===0?'disabled':''}>‹</button><button class="icon order-arrow" id="macro-move-right" title="Move selected macro right" aria-label="Move selected macro right" ${macroIndex===project.macros.length-1?'disabled':''}>›</button><button class="button" id="macro-swap" ${project.macros.length<2?'disabled':''}>Swap…</button><button class="button" id="delete-current-macro" ${project.macros.length<=1?'disabled':''}>Delete</button></div>
       </div>
     </div>`;
-  bar.querySelector('.macro-bank-actions').append(bank);
+  bar.querySelector('.macro-bank-actions').prepend(bank);
+  for(const [id,label] of [['new-item','+ New'],['copy-item','Duplicate']]){
+    const button=$(id);button.className='button';button.textContent=label;
+  }
   const strip = $('macro-bank-strip');
   $('copy-current-macro').onclick=()=>copyMacroData('macro');
   $('paste-current-macro').onclick=()=>pasteMacroData('macro');
@@ -835,6 +853,7 @@ function orderEditorMarkup() {
     <button type="button" id="order-duplicate" class="button" title="Repeat the selected pattern and color after it">Duplicate</button>
     <button type="button" id="order-copy" class="button" title="Copy the selected occurrence and color">Copy</button>
     <button type="button" id="order-paste" class="button" title="Replace the selected occurrence with the copied pattern and color">Paste</button>
+    <div class="order-actions-right">
     <details class="order-palette" id="order-palette"><summary class="button" aria-label="Occurrence color palette"><span id="order-color-swatch" class="order-swatch"></span> Color</summary>
       <div class="order-palette-popover" role="group" aria-label="Choose occurrence color">
         ${ORDER_PALETTE.map(color=>'<button type="button" class="palette-swatch" data-color="'+color+'" style="--swatch:'+color+'" aria-label="Color '+color+'" title="'+color+'"></button>').join('')}
@@ -845,6 +864,7 @@ function orderEditorMarkup() {
     <button type="button" id="order-remove" class="icon order-remove" aria-label="Remove occurrence" title="Remove occurrence">×</button>
     <button type="button" id="order-all" class="button" title="Use every pattern once, in bank order">All</button>
     <button type="button" id="order-clear" class="button" title="Clear arrangement (keeps pattern bank); click twice to confirm">Clear</button>
+    </div>
   </div>`;
 }
 
@@ -1110,7 +1130,7 @@ function renderEditorFooter() {
   const current = bankItems()[itemIndex()];
   $('editor-footer').innerHTML = tab === 'sequence'
     ? `<span>${current.rows.length} rows <span class="footer-dot">·</span> Empty note continues · pitch-only changes base</span>`
-    : `<span>${current.loopend} / 256 steps <span class="footer-dot">·</span> ${Number((engineHz(project)*macroRate(current)).toFixed(5))} steps/s <span class="footer-dot">·</span> Duty 0 mutes <span class="footer-dot">·</span> ←/→ switch macro</span><button id="piano-audition" class="button" title="Focus polyphonic keyboard audition">Piano keys</button><div class="base-preview"><label>Preview base<input id="preview-base" type="text" value="${pitchLabel(base)}" aria-label="Preview base pitch"></label></div>`;
+    : `<span>${current.loopend} / 256 steps <span class="footer-dot">·</span> ${Number((engineHz(project)*macroRate(current)).toFixed(5))} steps/s <span class="footer-dot">·</span> Duty 0 mutes <span class="footer-dot">·</span> Space: edit · ←/→ macro or component · ↑/↓ step</span><button id="piano-audition" class="button" title="Focus polyphonic keyboard audition">Piano keys</button><div class="base-preview"><label>Preview base<input id="preview-base" type="text" value="${pitchLabel(base)}" aria-label="Preview base pitch"></label></div>`;
   if (tab === 'macro') {
     $('piano-audition').addEventListener('click', () => note('Hold several piano keys to audition the selected macro without interrupting the song. Shift changes octave.'));
     const baseInput = $('preview-base');
@@ -1133,11 +1153,17 @@ function renderEditorFooter() {
 
 function updateNoteEditButton() {
   const button = $('note-edit');
-  button.hidden = tab !== 'sequence';
+  button.hidden = false;
   $('follow-mode').hidden = tab !== 'sequence';
   $('follow-mode').setAttribute('aria-pressed', String(followMode));
-  button.setAttribute('aria-pressed', String(noteEdit));
-  button.textContent = 'Edit mode: ' + (noteEdit ? 'On' : 'Off');
+  const enabled=tab==='macro'?macroEdit:noteEdit;
+  button.setAttribute('aria-pressed', String(enabled));
+  button.textContent = 'Edit mode: ' + (enabled ? 'On' : 'Off');
+  button.title=tab==='macro'?'Toggle macro editing (Space)':'Toggle tracker-style piano keyboard entry';
+  const hints=$('keyboard-hints');
+  if(hints)hints.innerHTML=tab==='macro'?'<kbd>Space</kbd> Edit mode <kbd>←</kbd><kbd>→</kbd> '+(macroEdit?'Components':'Macros')+' <kbd>↑</kbd><kbd>↓</kbd> Move steps':'<kbd>Space</kbd> Play / pause <kbd>Shift+Space</kbd> From cursor <kbd>↑</kbd><kbd>↓</kbd> Move rows';
+  $('tracker').classList.toggle('macro-editing',tab==='macro'&&macroEdit);
+  if(tab==='macro')$('tracker').querySelectorAll('input.cell-input').forEach(input=>input.readOnly=!macroEdit);
   $('tracker').classList.toggle('note-editing', noteEdit && tab === 'sequence');
 }
 
@@ -1159,6 +1185,7 @@ function renderNoteOptions() {
     ${tab === 'macro' ? '<label>Preview voice <select id="preview-voice" class="field-control" aria-label="Preview voice">' + VOICES.map((_,i)=>'<option value="'+i+'">Voice '+(i+1)+'</option>').join('') + '</select></label>' : ''}
     </div><div class="note-actions">
     <button id="new-release" class="button" title="Create and pair a new release macro">+ Release</button>
+    ${tab==='macro'?'<button id="macro-components" class="button" title="Link pitch, duty, volume or noise arrays to other macros">Components'+(Object.keys(COMPONENT_NAMES).filter(k=>componentUsers(project.macros,macroIndex,k).length>1).length?' · '+Object.keys(COMPONENT_NAMES).filter(k=>componentUsers(project.macros,macroIndex,k).length>1).length+' linked':'')+'</button>':''}
     ${tab === 'sequence' ? '<button id="macro-keys" class="button" title="Configure macro key assignments">Keys</button>' : ''}
     ${tab === 'sequence' ? '<button id="auto-macro" class="button" aria-pressed="' + project.autoMacro + '">Auto Macro</button>' : ''}
     </div>
@@ -1213,7 +1240,27 @@ function renderNoteOptions() {
     });
   }
   $('macro-keys')?.addEventListener('click', macroKeysDialog);
+  $('macro-components')?.addEventListener('click',macroComponentsDialog);
   updateAuditionStatus();
+}
+
+function macroComponentsDialog(){
+  const id=macroIndex,macros=project.macros;
+  const rows=Object.entries(COMPONENT_NAMES).map(([kind,label])=>{
+    const users=componentUsers(macros,id,kind),shared=users.length>1;
+    const options=macros.map((m,i)=>users.includes(i)?'':'<option value="'+i+'">'+macroId(i)+' · '+escape(m.name)+'</option>').join('');
+    return '<div class="component-row"><div><strong>'+label+'</strong><small>'+ (shared?'Shared with '+users.filter(i=>i!==id).map(macroId).join(', '):'Unique to '+macroId(id))+'</small></div><select aria-label="'+label+' component" data-component="'+kind+'"><option value="">Keep current array</option>'+(shared?'<option value="unique">Make unique (copy)</option>':'')+options+'</select></div>';
+  }).join('');
+  openDialog('Macro components · '+macroId(id),'<p>Link an array to another macro. Edits affect every macro sharing that array. Pitch bytes and ABS/REL are linked together; loop, rate, and release remain independent.</p><div class="component-rows">'+rows+'</div><div class="dialog-actions"><button class="button" id="unique-all-components">Make all unique</button><button class="button play" id="apply-components">Apply</button></div>');
+  const apply=all=>{
+    const edits=[...$('dialog-content').querySelectorAll('[data-component]')].map(el=>[el.dataset.component,all?'unique':el.value]).filter(([kind,value])=>value!==''&&(value!=='unique'||componentUsers(macros,id,kind).length>1));
+    if(!edits.length){$('dialog').close();return;}
+    $('dialog').close();stopAuditions();
+    update(()=>{for(const [kind,value] of edits){if(value==='unique')makeComponentUnique(project.macros,id,kind);else linkComponent(project.macros,id,Number(value),kind);}});
+    note('Macro component references updated. Undo is available.');
+  };
+  $('apply-components').onclick=()=>apply(false);
+  $('unique-all-components').onclick=()=>apply(true);
 }
 
 function macroKeysDialog() {
@@ -1260,7 +1307,25 @@ function selectMacroByKey(slot, target, write) {
   }
 }
 
+function focusMacroCell(row,field=macroField){
+  macroField=macroCursorFields.includes(field)?field:'pitch';
+  selectRow(row,undefined,true);
+  const cell=playingRow(row)?.querySelector('[data-field="'+macroField+'"]');
+  cell?.focus({preventScroll:true});
+  if(cell?.tagName==='INPUT'&&macroEdit)cell.select();
+}
+function toggleMacroEdit(){
+  if(tab!=='macro')return;
+  const focused=document.activeElement;
+  if(macroEdit&&focused?.matches('#tracker .cell-input'))commitCell(focused);
+  if(focused?.matches('#tracker [data-field]'))macroField=focused.dataset.field;
+  macroEdit=!macroEdit;
+  updateNoteEditButton();
+  if(macroEdit)focusMacroCell(selected,macroField);
+  else $('piano-audition')?.focus({preventScroll:true});
+}
 function toggleNoteEdit() {
+  if (tab === 'macro') {toggleMacroEdit();return;}
   if (tab !== 'sequence') return;
   noteEdit = !noteEdit;
   updateNoteEditButton();
@@ -1412,6 +1477,7 @@ function bindGridRow(node,key,force=false) {
   for(const input of inputs){
     if(active)setAttr(input,'data-row',rowKey);else input.removeAttribute('data-row');
     setValue(input,'disabled',!active);setValue(input,'tabIndex',active?0:-1);
+    if(!seq)setValue(input,'readOnly',!macroEdit);
     const {field,voice}=input.dataset;
     setAttr(input,'aria-label',(active?'':'Neighbor '+patternId(patternIndex)+' · ')+(seq?'Voice '+(Number(voice)+1)+', ':'')+field+', step '+row);
   }
@@ -1514,7 +1580,7 @@ function renderGrid(force=true) {
   const seq = tab === 'sequence';
   const entry = bankItems()[itemIndex()];
   const table = $('tracker');
-  table.className = 'tracker' + (seq ? (noteEdit ? ' note-editing' : '') : ' macro');
+  table.className = 'tracker' + (seq ? (noteEdit ? ' note-editing' : '') : ' macro'+(macroEdit?' macro-editing':''));
   table.setAttribute('aria-label', seq ? 'Sequence trigger spreadsheet' : 'Macro step spreadsheet');
 
   const modeKey=tab+(seq?':'+VOICES.length:'');
@@ -1749,7 +1815,7 @@ function pasteGrid(input, text) {
         }
       }
     }
-    update(() => { Object.assign(entry, staged); }, false);
+    update(() => { if(seq)Object.assign(entry,staged);else commitComponentValues(entry,staged); }, false);
     renderGrid();
     keepRowVisible(start);
     const nextInput = playingRow(start)?.querySelector('[data-field="' + pastedField + '"][data-voice="' + voiceStart + '"]');
@@ -1969,7 +2035,7 @@ function updateVoiceMeters(shown=meterFrame) {
     drawMeterTrail(geometry[voice],voice,history,slot<0,low,high,muted);
     setStyle(button,'--pitch-position',(position*100)+'%');
     setStyle(button,'--brightness',audible?rainfallOpacity(sample.volume,sample.duty,rainfallMode):0);
-    setStyle(button,'--note-color',rainfallColor(voice,sample?.duty??0,rainfallMode,sample?.macro));
+    setStyle(button,'--note-color',rainVisualColor(voice,sample));
     setStyle(button,'--volume-level',(audible?(sample.volume??255)/255*100:0)+'%');
     setClass(button,'meter-idle',!audible);
     const detail=audible?pitchLabel(pitch)+' · duty '+sample.duty+'/255 · volume '+(sample.volume??255)+'/255':!chord&&voiceMuted(voice)?'Muted':'Idle';
@@ -2068,18 +2134,22 @@ function simulate(pattern, length) {
 }
 
 
-let macroPreviewRequest=0, macroPreviewGeometry=null, macroHeadsSignature=null;
+let macroPreviewZoom=10, macroPreviewSelection=null;
+let macroPreviewRequest=0, macroPreviewGeometry=null, macroHeadsSignature=null, macroRainLastStepSignature='';
 function requestMacroPreview(){
   if(tab==='macro'&&!macroPreviewRequest)macroPreviewRequest=requestAnimationFrame(drawMacroPreview);
 }
 function drawMacroPreview(){
   macroPreviewRequest=0;if(tab!=='macro')return;
-  const canvas=$('macro-preview-canvas'),w=canvas.clientWidth,h=canvas.clientHeight;
+  const canvas=$('macro-preview-canvas'),stage=$('macro-preview-scroll'),inner=$('macro-preview-inner');
+  const preview=macroPitchPreview(currentMacro()),{range,values,count,loopstart}=preview;
+  const width=count*macroPreviewZoom;
+  if(inner.style.width!==width+'px')inner.style.width=width+'px';
+  const w=canvas.clientWidth,h=canvas.clientHeight;
   if(!w||!h)return;
   const dpr=window.devicePixelRatio||1,rw=Math.round(w*dpr),rh=Math.round(h*dpr);
   if(canvas.width!==rw||canvas.height!==rh){canvas.width=rw;canvas.height=rh;}
   const ctx=canvas.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
-  const preview=macroPitchPreview(currentMacro()),{range,values,count,loopstart}=preview;
   setText($('macro-preview-range'),'±'+range+' · '+count+' steps');
   setAttr(canvas,'aria-label','Macro pitch preview; '+count+' steps, centered zero, range ±'+range+' pitch bytes');
   ctx.fillStyle='#1b2430';ctx.fillRect(0,0,w,h);
@@ -2093,6 +2163,13 @@ function drawMacroPreview(){
   ctx.fillStyle='#f8b86a';ctx.fillRect(0,h/2-.5,w,1);
   if(loopstart>0){ctx.strokeStyle='#d2dbea';ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(loopstart*w/count+.5,0);ctx.lineTo(loopstart*w/count+.5,h);ctx.stroke();ctx.setLineDash([]);}
   if(selected>=0&&selected<count){ctx.strokeStyle='#e2e8f0';ctx.lineWidth=1;ctx.strokeRect(selected*w/count+.5,.5,Math.max(1,w/count-1),h-1);}
+  const selectionKey=macroIndex+':'+selected+':'+macroPreviewZoom;
+  if(macroPreviewSelection!==selectionKey){
+    macroPreviewSelection=selectionKey;
+    const x=selected*w/count;
+    if(x<stage.scrollLeft)stage.scrollLeft=x;
+    else if(x+w/count>stage.scrollLeft+stage.clientWidth)stage.scrollLeft=x+w/count-stage.clientWidth;
+  }
   macroPreviewGeometry={w,h,dpr,rw,rh,count,index:macroIndex};
   drawMacroHeads(true);
 }
@@ -2124,8 +2201,18 @@ function drawMacroHeads(force=false){
 $('macro-preview-canvas').addEventListener('click',e=>{
   if(tab!=='macro')return;
   const canvas=e.currentTarget,step=Math.floor(e.offsetX/canvas.clientWidth*currentMacro().loopend);
-  selectRow(Math.max(0,Math.min(currentMacro().loopend-1,step)),undefined,true);
+  const row=Math.max(0,Math.min(currentMacro().loopend-1,step));
+  if(macroEdit)focusMacroCell(row,macroField);else{selectRow(row,undefined,true);$('piano-audition')?.focus({preventScroll:true});}
 });
+for(const [id,mul] of [['macro-preview-minus',.8],['macro-preview-plus',1.25]]){
+  $(id).addEventListener('click',()=>{
+    macroPreviewZoom=Math.max(2,Math.min(80,Math.round(macroPreviewZoom*mul)));
+    setText($('macro-preview-zoom'),macroPreviewZoom+' px');
+    $('macro-preview-minus').disabled=macroPreviewZoom===2;
+    $('macro-preview-plus').disabled=macroPreviewZoom===80;
+    requestMacroPreview();
+  });
+}
 new ResizeObserver(requestMacroPreview).observe($('macro-preview-canvas'));
 
 function refreshPlot() {
@@ -2326,7 +2413,7 @@ function paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection,styleK
           const {sample,y}=run;
           const h=Math.max(1,run.height);
           const alpha=laneOpacity*rainfallOpacity(sample.volume,sample.duty,rainfallMode);
-          const color=rainfallColor(voice,sample.duty,rainfallMode,sample.macro);
+          const color=rainVisualColor(voice,sample);
           const extent=rainGlyphExtent(lane,sample.trigger,isComparison);
           let fade=null;
           if(!isComparison){
@@ -2454,6 +2541,33 @@ function displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey,ca
   return visualScales;
 }
 
+function liveMacroRainHeads(){
+  if(tab!=='macro'||!macroRainNotes.length)return [];
+  const result=[];
+  for(const note of macroRainNotes){
+    const sample=auditionMeters[note.slot];
+    if(auditionState[note.slot]?.macro===macroIndex&&sample?.macro===macroIndex&&sample.step>=0&&sample.step<rowCount())
+      result.push({lane:note.lane,step:sample.step,pitch:sample.pitch});
+  }
+  return result;
+}
+function drawMacroRainHeads(heads,start,offset,scales,lane,height){
+  const root=$('macro-rain-heads');
+  setValue(root,'hidden',!heads.length);
+  if(!heads.length)return;
+  // Fixed pool: a dot follows each note, independent of the primary row marker.
+  if(!root.children.length){
+    for(let v=0;v<MAX_VOICES;v++){const dot=document.createElement('i');dot.style.background=colors[v];root.append(dot);}
+  }
+  for(let v=0;v<root.children.length;v++){
+    const dot=root.children[v],head=heads.find(h=>h.lane===v);
+    const y=head?(head.step-start)*stepHeight-offset+stepHeight/2:-1;
+    const scale=scales[unifiedRain?0:v];
+    if(!head||!scale||y<0||y>height-chartAxis||head.pitch<scale[0]||head.pitch>scale[1]){setValue(dot,'hidden',true);continue;}
+    const x=chartGutter+(unifiedRain?0:v*lane)+rainGlyphCenter(pitchProjection(scale,lane),head.pitch);
+    setValue(dot,'hidden',false);setStyle(dot,'transform','translate3d('+Math.round(x-4)+'px,'+Math.round(y-4)+'px,0)');
+  }
+}
 function drawChart(){
   requestScope();
   updateGridVisualOffset();
@@ -2463,8 +2577,10 @@ function drawChart(){
   const dpr=window.devicePixelRatio||1,width=rect.width,height=rect.height;
   const live=tab==='sequence'&&currentFrame!==null;
   const staticRows=Math.ceil((height-chartAxis+chartOffset)/stepHeight);
+  const macroHeads=liveMacroRainHeads(),primary=macroHeads[0]?.step;
+  const auditionStart=primary===undefined?chartStart:Math.max(0,primary-Math.floor(staticRows/3));
   const {start,offset,localBase,localEnd,end}=live?liveWindow():{
-    start:chartStart,offset:chartOffset,localBase:null,localEnd:null,end:chartStart+staticRows+1
+    start:auditionStart,offset:primary===undefined?chartOffset:0,localBase:null,localEnd:null,end:auditionStart+staticRows+1
   };
   const {tiles,view,compareView}=acquireRainWindow(live,start,end,localBase,localEnd);
   const laneCount=unifiedRain?1:rainVoiceCount(),lane=(width-chartGutter)/laneCount;
@@ -2478,7 +2594,7 @@ function drawChart(){
   const styleKey=JSON.stringify([width,dpr,laneCount,live,songMode(),localBase,localEnd]);
   rainCanvasTiles??=new RainCanvasTiles($('rain-tile-track'));
   rainCanvasTiles.display(tiles,{width,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey,capacity},(context,tile)=>paintRainGrid(context,tile,{width,lane,laneCount,live,localBase,localEnd}));
-  const traceStyleKey=JSON.stringify([styleKey,rainfallMode,Array.from({length:rainVoiceCount()},(_,voice)=>rainMuted(voice))]);
+  const traceStyleKey=JSON.stringify([styleKey,rainfallMode,macroRainIdle(),Array.from({length:rainVoiceCount()},(_,voice)=>rainMuted(voice))]);
   const visualScales=displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey:traceStyleKey,capacity});
   const clipHeight=height-chartAxis;
   const dimBefore=$('rain-dim-before'),dimAfter=$('rain-dim-after');
@@ -2491,7 +2607,7 @@ function drawChart(){
     setStyle(dimAfter,'transform','scaleY('+(clipHeight>0?((clipHeight-bottom)/clipHeight).toFixed(6):0)+')');
   }
   drawRainAxis(canvas.getContext('2d'),width,height,dpr,lane,laneCount,visualScales);
-  const marker=live?plotRow(currentFrame):selected;
+  const marker=live?plotRow(currentFrame):primary??selected;
   const rows=Math.ceil((height-chartAxis+offset)/stepHeight);
   const markerEl=$('rain-marker');
   setValue(markerEl,'hidden',marker<start||marker>=start+rows);
@@ -2499,6 +2615,7 @@ function drawChart(){
     setValue(markerEl.style,'transform','translate3d(0px, '+((marker-start)*stepHeight-offset)+'px, 0px)');
     setText(markerEl.firstElementChild,live&&songMode()&&currentFrame.row!=null?formatStepNumber(currentFrame.row):formatStepNumber(marker));
   }
+  drawMacroRainHeads(macroHeads,start,offset,visualScales,lane,height);
   const active=source=>source.some(frame=>frame.voices.some(sample=>sample?.duty&&sample.volume!==0));
   if(rainVisibleCache.hasActive===undefined)rainVisibleCache.hasActive=active(view)||active(compareView);
   setValue($('chart-empty'),'hidden',rainVisibleCache.hasActive);
@@ -2507,10 +2624,10 @@ function drawChart(){
   meterScales = visualScales;
   setClass($('rain-voices'),'unified-meters',unifiedRain);
   updateVoiceMeters(shown);
-  setValue($('legend-key'),'className','duty-key '+(rainfallMode==='default'?(compareIndex!==null?'compare':''):rainfallMode==='voice'?'sat-key':rainfallMode==='macro'?'macro-key':'hue-key'));
-  const mapping = rainfallMode === 'default' ? 'Brightness = duty' : (rainfallMode === 'voice' ? 'Voice = color · Duty = saturation' : rainfallMode==='macro'?'Macro index = hue':'Duty = hue') + ' · Volume = opacity';
+  setValue($('legend-key'),'className','duty-key '+(macroRainIdle()?'macro-mode-key':rainfallMode==='default'?(compareIndex!==null?'compare':''):rainfallMode==='voice'?'sat-key':rainfallMode==='macro'?'macro-key':'hue-key'));
+  const mapping = macroRainIdle()?'ABS green · REL purple':rainfallMode === 'default' ? 'Brightness = duty' : (rainfallMode === 'voice' ? 'Voice = color · Duty = saturation' : rainfallMode==='macro'?'Macro index = hue':'Duty = hue') + ' · Volume = opacity';
   setText($('legend-text'),mapping+(compareIndex!==null?' · Outline = comparison':''));
-  setText($('rain-position'),live
+  setText($('rain-position'),primary!==undefined?'Keyboard audition · '+macroHeads.length+' voice'+(macroHeads.length===1?'':'s')+' · step '+formatStepNumber(primary):live
     ? tab === 'macro' ? 'Macro step ' + formatStepNumber(chartCursor(shown) ?? 0) : (songMode() && shown.patternIndex != null ? patternId(shown.patternIndex) + ' · ' : '') + 'Tick ' + digits(shown.tick, 4)
     : (tab === 'macro' ? 'Macro' : 'Sequence') + ' preview · ' + formatStepNumber(start) + '–' + formatStepNumber(start + Math.max(0, (view.length ? plotRow(view.at(-1)) - start : 0))));
 }
@@ -2847,7 +2964,13 @@ function drawScope() {
   const live = !audioMuted && audioContext?.state === 'running'
     && (playing || auditionState.some(Boolean));
   updateVoiceTitleGlow(live);
-  if(tab==='macro'&&!offscreen.has(voiceScopePanel))drawMacroHeads();
+  if(tab==='macro'){
+    if(!offscreen.has(voiceScopePanel))drawMacroHeads();
+    if(!offscreen.has(rainPanel)){
+      const sig=liveMacroRainHeads().map(h=>h.lane+':'+h.step+':'+h.pitch).join('|');
+      if(sig!==macroRainLastStepSignature){macroRainLastStepSignature=sig;requestPlot();}
+    }
+  }
   if(!offscreen.has(rainPanel)){
     updateScopeRegisters();
     plotScope($('audio-scope'), mixAnalyser, '#d2e2ed', true, live, 'Summed audio waveform');
@@ -3272,7 +3395,7 @@ async function loadProject(incoming,{source='Imported project',key=null,exampleI
     if(draftMeta.dirty){
       // Do not overwrite any unsaved working draft until its recovery copy
       // has been committed to browser storage.
-      try{await projectLibrary.put(projectEntry('recovery',project,{id:'recovery:'+draftMeta.id+':'+draftMeta.time,source:draftMeta.source,time:draftMeta.time}),clone(project));}
+      try{await projectLibrary.put(projectEntry('recovery',project,{id:'recovery:'+draftMeta.id+':'+draftMeta.time,source:draftMeta.source,time:draftMeta.time}),packProject(project));}
       catch{throw new Error('Could not preserve this draft. Save or export it before opening another project.');}
     }
     if(!guard())return false;
@@ -3280,11 +3403,11 @@ async function loadProject(incoming,{source='Imported project',key=null,exampleI
     draftMeta={id:libraryId(),source,time:new Date().toISOString(),dirty:false};
     update(()=>{
       project=next;orderClipboard=null;patternIndex=0;selectedOrderIndex=0;orderScrollLeft=0;macroIndex=0;
-      compareIndex=null;tab='sequence';noteEdit=false;selected=0;chartStart=0;chartOffset=0;
+      compareIndex=null;tab='sequence';noteEdit=false;macroEdit=false;selected=0;chartStart=0;chartOffset=0;
       $('grid-scroll').scrollTop=0;
     });
     const id='recent:'+(key??libraryId());
-    try{await projectLibrary.put(projectEntry('recent',project,{id,source,exampleId}),exampleId?null:clone(project));}
+    try{await projectLibrary.put(projectEntry('recent',project,{id,source,exampleId}),exampleId?null:packProject(project));}
     catch{note('Opened, but recent history could not be saved.');}
     return true;
   } finally {loadingProject=false;}
@@ -3391,13 +3514,17 @@ function download(text, suffix, type) {
 
 function exportDialog() {
   openDialog('Export project', `<div class="options-list">
-    <button class="button" id="export-json"><span>Project JSON</span><span class="option-note">Editable project and backup</span></button>
-    <button class="button" id="export-h"><span>ESP32 C header</span><span class="option-note">Macro arrays and sequence bytes</span></button>
+    <button class="button" id="export-json"><span>Project JSON</span><span class="option-note">Shared component arrays and editable project</span></button>
+    <button class="button" id="export-legacy-json"><span>Legacy JSON</span><span class="option-note">Flattened macro arrays for older trackers</span></button>
+    <button class="button" id="export-shared-h"><span>Shared C header</span><span class="option-note">Macro component pointers and sequence bytes</span></button>
+    <button class="button" id="export-h"><span>Legacy C header</span><span class="option-note">Inline macro arrays and sequence bytes</span></button>
   </div><p>The C header contains the data, the engine clock, per-macro rate divisors and frames-per-row settings, and the loop and trigger conventions.</p>`);
   $('export-json').addEventListener('click', () => {
-    download(JSON.stringify(project, null, 2) + '\n', '.json', 'application/json');
+    download(JSON.stringify(packProject(project), null, 2) + '\n', '.json', 'application/json');
     $('dialog').close();
   });
+  $('export-legacy-json').addEventListener('click',()=>{download(JSON.stringify(project,null,2)+'\n','-legacy.json','application/json');$('dialog').close();});
+  $('export-shared-h').addEventListener('click',()=>{download(cHeader(project,{shared:true}),'_tracker_shared.h','text/plain');$('dialog').close();});
   $('export-h').addEventListener('click', () => {
     download(cHeader(project), '_tracker.h', 'text/plain');
     $('dialog').close();
@@ -3425,6 +3552,7 @@ $('tracker').addEventListener('focusin', event => {
   const target = event.target.closest('[data-row]');
   if (!target) return;
   const voice = target.dataset.voice === undefined ? undefined : Number(target.dataset.voice);
+  if(tab==='macro'&&macroCursorFields.includes(target.dataset.field))macroField=target.dataset.field;
   selectRow(Number(target.dataset.row), voice, true);
 });
 
@@ -3437,6 +3565,8 @@ $('tracker').addEventListener('click', event => {
   const row = Number(target.dataset.row);
   selectRow(row);
   if (target.dataset.field === 'mode') {
+    macroField='mode';
+    if(!macroEdit)return;
     update(() => { currentMacro().relative[row] = !currentMacro().relative[row]; }, false);
     syncRow(row, 0);
     const pitch = playingRow(row).querySelector('[data-field=pitch]');
@@ -3462,13 +3592,32 @@ $('tracker').addEventListener('change', event => {
 document.addEventListener('paste', event => {
   const target = document.activeElement;
   if (!target?.matches('#tracker-rows .cell-input')) return;
-  if (tab === 'sequence' && !noteEdit) {event.preventDefault();return;}
+  if ((tab === 'sequence' && !noteEdit)||(tab==='macro'&&!macroEdit)) {event.preventDefault();return;}
   if (pasteGrid(target, event.clipboardData.getData('text/plain'))) event.preventDefault();
 });
 
 $('tracker').addEventListener('keydown', event => {
   const target = event.target;
   const seq = tab === 'sequence';
+  if(!seq&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.isComposing&&target.matches('[data-row]')){
+    if(event.code==='Space'){event.preventDefault();if(!event.repeat)toggleMacroEdit();return;}
+    if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){
+      event.preventDefault();
+      if(macroEdit&&target.matches('.cell-input'))commitCell(target);
+      const row=Math.max(0,Math.min(rowCount()-1,selected+(event.key==='ArrowUp'?-1:event.key==='ArrowDown'?1:0)));
+      if(event.key==='ArrowUp'||event.key==='ArrowDown'){
+        if(macroEdit)focusMacroCell(row,target.dataset.field||macroField);
+        else selectRow(row,undefined,true);
+      }else if(macroEdit){
+        const index=macroCursorFields.indexOf(target.dataset.field||macroField);
+        focusMacroCell(row,macroCursorFields[Math.max(0,Math.min(macroCursorFields.length-1,index+(event.key==='ArrowLeft'?-1:1)))]);
+      }else{
+        const next=Math.max(0,Math.min(project.macros.length-1,macroIndex+(event.key==='ArrowLeft'?-1:1)));
+        if(next!==macroIndex)selectItem(next);
+      }
+      return;
+    }
+  }
   if (seq && !event.ctrlKey && !event.metaKey && !event.isComposing && target.matches('[data-row]')) {
     const slot=macroKeySlot(event.code);
     if (slot !== null && !event.shiftKey && (event.altKey || target.matches('[data-field=macro]'))) {
@@ -3518,7 +3667,8 @@ $('tracker').addEventListener('keydown', event => {
   const row=Math.max(0,Math.min(activeGridCount()-1,Number(target.dataset.row)+direction));
   const selector=target.dataset.field?'[data-field="'+target.dataset.field+'"]':'.row-select';
   const voice=target.dataset.voice===undefined?'':'[data-voice="'+target.dataset.voice+'"]';
-  keepRowVisible(row);
+  if(!seq) selectRow(row,undefined,true);
+  else keepRowVisible(row);
   const next=playingRow(row)?.querySelector(selector+voice);
   next?.focus({preventScroll:true});if (!seq && next?.tagName==='INPUT') next.select();
 });
@@ -3719,12 +3869,24 @@ document.addEventListener('keydown', event => {
   if (event.defaultPrevented || $('dialog').open || event.altKey || event.target.closest('.panel-divider')) return;
   const editing = event.target.matches('input:not([readonly]), textarea, select, [contenteditable=true]');
   const key = event.key.toLowerCase();
+  if(tab==='macro'&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.isComposing&&event.code==='Space'&&
+    (!editing&&!event.target.closest('button,input,textarea,select,.tabs,[contenteditable]')||event.target.id==='piano-audition')){
+    event.preventDefault();if(!event.repeat)toggleMacroEdit();return;
+  }
   if(tab==='macro'&&!editing&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.isComposing&&
     !event.target.closest('input,textarea,select,[contenteditable],.tabs,#macro-rate')&&
-    ['ArrowLeft','ArrowRight'].includes(event.key)){
+    ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){
     event.preventDefault();
-    const next=Math.max(0,Math.min(project.macros.length-1,macroIndex+(event.key==='ArrowLeft'?-1:1)));
-    if(next!==macroIndex)selectItem(next);
+    if(event.key==='ArrowUp'||event.key==='ArrowDown'){
+      const next=Math.max(0,Math.min(rowCount()-1,selected+(event.key==='ArrowUp'?-1:1)));
+      if(macroEdit)focusMacroCell(next,macroField);else selectRow(next,undefined,true);
+    }else if(macroEdit){
+      const next=Math.max(0,Math.min(macroCursorFields.length-1,macroCursorFields.indexOf(macroField)+(event.key==='ArrowLeft'?-1:1)));
+      focusMacroCell(selected,macroCursorFields[next]);
+    }else{
+      const next=Math.max(0,Math.min(project.macros.length-1,macroIndex+(event.key==='ArrowLeft'?-1:1)));
+      if(next!==macroIndex)selectItem(next);
+    }
     return;
   }
   if (tab === 'macro' && !editing && !event.ctrlKey && !event.metaKey && !event.isComposing) {

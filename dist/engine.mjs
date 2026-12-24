@@ -1,3 +1,4 @@
+import {expandMacroComponents,restoreComponentLinks,packMacroComponents} from './macro-components.mjs';
 export const formatStepNumber = n => n.toString(16).toUpperCase().padStart(3, '0');
 export const HZ = 60; // legacy/default rate
 export const MIN_ENGINE_HZ = 12;
@@ -400,6 +401,7 @@ export function auditionSample(state, voice, macros) {
 export function auditionStop(state) { state.fill(null); }
 
 export function projectFromJSON(raw) {
+  raw=expandMacroComponents(raw);
   const int = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
   const name = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 80;
   const bank = list => Array.isArray(list) && list.length >= 1 && list.length <= MAX_BANK;
@@ -471,19 +473,29 @@ export function projectFromJSON(raw) {
       {name, loop, loopstart, loopend, rows: rows.map(row => row.map(cell => cell && {base: cell.base, macro: cell.macro, ...(cell.volume != null ? {volume:cell.volume} : {})}))}
     ))
   };
+  restoreComponentLinks(raw.macros,result.macros);
   if (legacyRelease) addDefaultRelease(result.macros);
   return result;
 }
 
-export function cHeader(project) {
+export function cHeader(project,{shared=false}={}) {
   const count=voiceCount(project),maskType=count>8?'uint16_t':'uint8_t';
   const array = (values, indent = '  ') => '{\n' + Array.from(
     {length: Math.ceil(values.length / 16)},
     (_, i) => indent + values.slice(i * 16, i * 16 + 16).join(', ')
   ).join(',\n') + '\n' + indent.slice(2) + '}';
   const hasNoise = project.macros.some(m => m.noiseFreq?.some(Boolean));
-  const noiseData = hasNoise ? project.macros.map((m,i)=>m.noiseFreq?.some(Boolean) ? "static const uint8_t tracker_noise_"+i+"[] = "+array(m.noiseFreq.slice(0,m.loopend))+";\n" : "").join("") : "";
-  const macros = project.macros.map((macro,index) => [
+  const packed=shared?packMacroComponents(project.macros):null;
+  const noiseData = hasNoise&&!shared ? project.macros.map((m,i)=>m.noiseFreq?.some(Boolean) ? "static const uint8_t tracker_noise_"+i+"[] = "+array(m.noiseFreq.slice(0,m.loopend))+";\n" : "").join("") : "";
+  const componentData=shared?Object.entries(packed.macroComponents).flatMap(([kind,list])=>list.flatMap((entry,i)=>{
+    if(kind==='noise'&&!hasNoise)return [];
+    if(kind==='pitch')return ['static const uint8_t tracker_pitch_'+i+'[256] = '+array(entry.pitches)+';','static const uint8_t tracker_relative_'+i+'[256] = '+array(entry.relative.map(Number))+';'];
+    return ['static const uint8_t tracker_component_'+kind+'_'+i+'[256] = '+array(entry)+';'];
+  })).join('\n\n')+'\n\n':'';
+  const macros = project.macros.map((macro,index) => shared ? (()=> {
+    const c=packed.macros[index].components;
+    return '  {tracker_pitch_'+c.pitch+', tracker_component_duty_'+c.duty+', tracker_component_volume_'+c.volume+', tracker_relative_'+c.pitch+', '+macro.loopstart+', '+macro.loopend+', '+(macro.releaseMacro??65535)+', '+macroDivisor(macro)+(hasNoise?', '+(c.noise===null?'0':'tracker_component_noise_'+c.noise):'')+'}';
+  })() : [
     '  {', '    ' + array(macro.pitches, '      ') + ',',
     '    ' + array(macro.duties, '      ') + ',',
     '    ' + array(macro.volumes ?? Array(STEPS).fill(255), '      ') + ',',
@@ -561,10 +573,7 @@ export function cHeader(project) {
  * Retain the nonzero LFSR and noise phase when the noise clock is disabled.
  */
 typedef struct {
-  uint8_t pitches[256];
-  uint8_t duties[256];
-  uint8_t volumes[256];
-  uint8_t relative[256];
+  ${shared?'const uint8_t *pitches;\n  const uint8_t *duties;\n  const uint8_t *volumes;\n  const uint8_t *relative;':'uint8_t pitches[256];\n  uint8_t duties[256];\n  uint8_t volumes[256];\n  uint8_t relative[256];'}
   uint16_t loopstart;
   uint16_t loopend;
   uint16_t release_macro; /* TRACKER_NO_RELEASE or macro index */
@@ -603,7 +612,7 @@ typedef struct {
   const uint8_t *volume; /* [row][voice]; 0..15 or TRACKER_VOLUME_CONTINUE */
 } TrackerPattern;
 
-${noiseData}static const TrackerMacro tracker_macros[TRACKER_MACRO_COUNT] = {
+${componentData}${noiseData}static const TrackerMacro tracker_macros[TRACKER_MACRO_COUNT] = {
 ${macros}
 };
 

@@ -59,3 +59,5 @@ export function macroRainLanes(states,first,preferred,previous=[]){
   }
   return mapped;
 }
+
+export const macroModeColor=relative=>relative?'#bd9bfa':'#9bdf9a';

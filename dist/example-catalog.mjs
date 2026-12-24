@@ -225,6 +225,16 @@ export const EXAMPLE_CATALOG = Object.freeze({
       "13 gated macros"
     ]
   },
+  "small-warm-room": {
+    "creator": "Claude",
+    "added": "2026-12-25T02:51:05+08:00",
+    "meta": [
+      "240 Hz",
+      "48 patterns",
+      "11 voices",
+      "Loops to 33"
+    ]
+  },
   "sea-glass": {
     "creator": "Claude",
     "added": "2026-12-25T00:26:42+07:00",

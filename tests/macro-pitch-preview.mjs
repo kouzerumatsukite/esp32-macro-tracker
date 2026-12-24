@@ -22,3 +22,5 @@ assert.deepEqual(nextLanes.map(n=>[n.slot,n.lane,n.base]),[[3,0,96],[4,1,144]]);
 states[2]={base:192,key:'new'};nextLanes=macroRainLanes(states,2,3,nextLanes);
 assert.deepEqual(nextLanes.map(n=>[n.slot,n.lane,n.base]),[[2,2,192],[3,0,96],[4,1,144]]);
 console.log('PASS: distinct stable preview lanes preserve each key base and do not renumber other held notes');
+const {macroModeColor}=await import('../dist/macro-pitch-preview.mjs');
+assert.equal(macroModeColor(true),'#bd9bfa');assert.equal(macroModeColor(false),'#9bdf9a');

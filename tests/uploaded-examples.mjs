@@ -15,6 +15,7 @@ const expected=[
  ['small-fox-overture','Overture for a Small Fox','smallFoxOverture','6ea31b9155e6f0062523d446f5e80f59864ab42d520bb31d7c13d1ff91745a76'],
  ['small-fox-overture-60','Overture for a Small Fox (60 Hz)','smallFoxOvertureLight','8b77faa54123e4bacb6019d4f456478223a564dd00aad8205d98247d71e719d3'],
  ['afterglow','Afterglow','afterglow','923a7b7f90a1b88eaba226dfe86496ace6ccee4b70df96c8f3f26c4ed317181d'],
+ ['small-warm-room','Small Warm Room','smallWarmRoom','8fb4e59f6654d817beb7d00a929ac2cb37516a3059296086d6e9e4267a64ebbb'],
  ['sea-glass','Sea Glass','seaGlass','2d523376b6fdc21df79b3d07584ca0193d2a601ffd4138585c50817dd84a1aa6']
 ];
 assert.equal(uploadedExamples.length,expected.length+6);

@@ -95,7 +95,7 @@
       <div class="panels">
     <section class="editor surface" id="editor-panel" aria-label="Tracker editor">
       <div class="panel-head editor-head">
-        <div class="panel-title"><svg><use href="#i-grid"/></svg><h2 id="editor-title">Pattern editor</h2></div>
+        <div class="panel-title"><svg><use href="#i-grid"/></svg><h2 id="editor-title">Pattern editor</h2><div id="macro-header-selector" class="macro-header-selector" hidden></div></div>
         <div class="pattern-mode-controls" aria-label="Pattern editing modes">
           <button id="follow-mode" class="button note-edit" aria-pressed="true" title="Follow audible playback and center the playing row">Follow-mode</button>
           <button id="note-edit" class="button note-edit" aria-pressed="false" title="Toggle tracker-style piano keyboard entry">Edit mode: Off</button>
@@ -107,8 +107,8 @@
         <div class="voice-scope-panel" id="voice-scope-panel" aria-label="Individual voice oscilloscopes">
           <div class="voice-scope-viewport" id="voice-scope-viewport"><div class="scope-traces" id="scope-traces"></div></div>
           <div id="macro-pitch-overview" class="macro-pitch-overview" hidden>
-            <div class="macro-preview-legend"><strong>Macro pitch</strong><span class="preview-abs">ABS</span><span class="preview-rel">REL</span><span class="preview-zero">0</span><span id="macro-preview-active"></span><span id="macro-preview-range"></span></div>
-            <div class="macro-preview-stage"><canvas id="macro-preview-canvas" role="img" aria-label="Macro pitch byte overview" title="Pitch bytes by macro step. Green = absolute, purple = signed relative; orange = zero. Click to inspect a step."></canvas><canvas id="macro-preview-heads" aria-hidden="true"></canvas></div>
+            <div class="macro-preview-legend"><strong>Macro pitch</strong><span class="preview-abs">ABS</span><span class="preview-rel">REL</span><span class="preview-zero">0</span><span id="macro-preview-active"></span><span id="macro-preview-range"></span><div class="macro-preview-zoom" aria-label="Macro preview zoom"><button type="button" id="macro-preview-minus" class="button" aria-label="Zoom out macro pitch">−</button><span id="macro-preview-zoom">10 px</span><button type="button" id="macro-preview-plus" class="button" aria-label="Zoom in macro pitch">+</button></div></div>
+            <div class="macro-preview-stage" id="macro-preview-scroll"><div class="macro-preview-inner" id="macro-preview-inner"><canvas id="macro-preview-canvas" role="img" aria-label="Macro pitch byte overview" title="Pitch bytes by macro step. Green = absolute, purple = signed relative; orange = zero. Click to inspect a step."></canvas><canvas id="macro-preview-heads" aria-hidden="true"></canvas></div></div>
           </div>
         </div>
         <div class="grid-scroll" id="grid-scroll"><table class="tracker" id="tracker"></table></div>
@@ -133,7 +133,7 @@
       <div id="rain-scroll" class="rain-scroll"><div id="rain-content" class="rain-content">
       <div class="rain-voices" id="rain-voices"></div>
       <div class="chart-shell" id="chart-shell">
-        <div id="rain-tile-viewport" aria-hidden="true"><div id="rain-tile-track"></div><div id="rain-pitch-lanes"></div><div id="rain-dim-before" class="rain-context-dim" hidden></div><div id="rain-dim-after" class="rain-context-dim" hidden></div><div id="rain-marker" hidden><span></span></div></div>
+        <div id="rain-tile-viewport" aria-hidden="true"><div id="rain-tile-track"></div><div id="rain-pitch-lanes"></div><div id="rain-dim-before" class="rain-context-dim" hidden></div><div id="rain-dim-after" class="rain-context-dim" hidden></div><div id="rain-marker" hidden><span></span></div><div id="macro-rain-heads" hidden></div></div>
         <div id="rain-axis-voices" class="rain-axis-voices" aria-label="Rainfall voice controls"></div>
         <canvas id="rainfall" tabindex="0" aria-label="Rainfall pitch and duty by voice. Use the up and down arrow keys to inspect steps."></canvas>
         <div id="chart-empty" hidden>No active steps in this view</div>
@@ -147,7 +147,7 @@
 
   <footer class="workspace-footer">
     <span id="storage-status" class="storage-status"><svg><use href="#i-check"/></svg><span>Saved in this browser</span></span>
-    <span class="keyboard-hints"><kbd>Space</kbd> Play / pause <kbd>Shift+Space</kbd> From cursor <kbd>↑</kbd><kbd>↓</kbd> Move rows</span>
+    <span class="keyboard-hints" id="keyboard-hints"><kbd>Space</kbd> Play / pause <kbd>Shift+Space</kbd> From cursor <kbd>↑</kbd><kbd>↓</kbd> Move rows</span>
   </footer>
 </main>
 
