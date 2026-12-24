@@ -529,3 +529,15 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
   .macro-bank-actions .bank select { max-width: none; }
   .macro-bank-actions .bank .icon { flex: 0 0 34px; min-height: 34px; }
 }
+
+/* Keep the macro selector and its row-inspection shortcut inseparable.
+   The fixed-width button cannot change the layout as the cursor advances. */
+.note-selects:has(.macro-pick) { flex-wrap:wrap; }
+.note-selects .macro-pick { display:flex; align-items:center; flex: 1.6 1 220px; gap:5px; min-width:0; flex-wrap:nowrap; }
+.note-selects .macro-pick label {flex:1 1 0; min-width:0;}
+.note-selects .macro-pick #inspect-macro { flex:0 0 78px; width:78px; white-space:nowrap; padding-inline:4px; }
+.note-selects:has(.macro-pick) > label {flex:1 1 110px;}
+@media(max-width:580px) {
+  .note-selects .macro-pick { flex:1 1 100%; }
+  .note-selects .macro-pick #inspect-macro { flex-basis:82px; width:82px; }
+}

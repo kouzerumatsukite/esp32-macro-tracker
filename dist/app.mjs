@@ -31,7 +31,36 @@ const colors = VOICE_COLORS;
 const chartGutter = 42;
 const chartAxis = 55;
 const stepHeight = 28;
-const visibleRows = () => Math.max(1, Math.ceil(($('rainfall').clientHeight - chartAxis) / stepHeight));
+// Canvas geometry is cached between actual size changes, not queried per frame.
+const canvasDimensions = new WeakMap();
+function measureCanvas(canvas) {
+  // The rainfall uses the fractional border-box width for its CSS coordinate axis;
+  // the scopes and meters have always used integer client sizes.
+  const rect=canvas.id==='rainfall'?canvas.getBoundingClientRect():null;
+  return {width:rect?.width??canvas.clientWidth,height:rect?.height??canvas.clientHeight};
+}
+const canvasSizeObserver = new ResizeObserver(entries=>{
+  let chartChanged=false,scopeChanged=false;
+  for(const {target} of entries){
+    const size=measureCanvas(target),previous=canvasDimensions.get(target);
+    if(previous&&previous.width===size.width&&previous.height===size.height)continue;
+    canvasDimensions.set(target,size);
+    if(target.id==='rainfall'||target.classList.contains('meter-trail'))chartChanged=true;
+    else scopeChanged=true;
+  }
+  if(chartChanged)requestPlot();
+  if(scopeChanged)requestScope();
+});
+function canvasSize(canvas){
+  let size=canvasDimensions.get(canvas);
+  if(!size){
+    size=measureCanvas(canvas);
+    canvasDimensions.set(canvas,size);
+    canvasSizeObserver.observe(canvas,{box:'border-box'});
+  }
+  return size;
+}
+const visibleRows = () => Math.max(1, Math.ceil((canvasSize($('rainfall')).height - chartAxis) / stepHeight));
 const period = 1000 / HZ;
 
 let project;
@@ -83,6 +112,7 @@ let timer;
 let playOrigin = 0;
 let playOriginTick = 0;
 let lastPlayingRow = null;
+let markerGeometry=null;
 let audioMuted = false;
 let audioMode = 'buffer';
 let audioContext;
@@ -686,18 +716,9 @@ function changeBound(input) {
 function renderEditorFooter() {
   const current = bankItems()[itemIndex()];
   $('editor-footer').innerHTML = tab === 'sequence'
-    ? `<span>${current.rows.length} rows <span class="footer-dot">·</span> Empty note continues · pitch-only changes base</span><button id="inspect-macro" class="button">Edit macro</button>`
+    ? `<span>${current.rows.length} rows <span class="footer-dot">·</span> Empty note continues · pitch-only changes base</span>`
     : `<span>${current.loopend} / 256 steps <span class="footer-dot">·</span> Duty 0 mutes</span><button id="piano-audition" class="button" title="Focus polyphonic keyboard audition">Piano keys</button><div class="base-preview"><label>Preview base<input id="preview-base" type="text" value="${pitchLabel(base)}" aria-label="Preview base pitch"></label></div>`;
-  const inspect = $('inspect-macro');
-  if (inspect) {
-    inspect.addEventListener('click', () => {
-      const trigger = currentPattern().rows[selected]?.[selectedVoice];
-      if (trigger?.macro == null) return;
-      macroIndex = trigger.macro;
-      base = trigger.base;
-      setTab('macro');
-    });
-  } else {
+  if (tab === 'macro') {
     $('piano-audition').addEventListener('click', () => note('Hold several piano keys to audition the selected macro without interrupting the song. Shift changes octave.'));
     const baseInput = $('preview-base');
     baseInput.addEventListener('change', () => {
@@ -745,7 +766,7 @@ function renderNoteOptions() {
     '<option value="' + i + '">' + macroId(i) + ' · ' + escape(macro.name) + '</option>').join('');
   target.innerHTML = `
     <div class="note-selects">
-    ${tab === 'sequence' ? '<label>Macro <select id="entry-macro" class="field-control" aria-label="Selected macro">' + options + '</select></label>' : ''}
+    ${tab === 'sequence' ? '<div class="macro-pick"><label>Macro <select id="entry-macro" class="field-control" aria-label="Selected macro">' + options + '</select></label><button id="inspect-macro" class="button" title="Edit the macro under the sequence cursor">Edit macro</button></div>' : ''}
     <label>Release <select id="release-macro" class="field-control" aria-label="Release macro"><option value="">None / mute</option>${releaseOptions}</select></label>
     ${tab === 'macro' ? '<label>Preview voice <select id="preview-voice" class="field-control" aria-label="Preview voice">' + VOICES.map((_,i)=>'<option value="'+i+'">Voice '+(i+1)+'</option>').join('') + '</select></label>' : ''}
     </div><div class="note-actions">
@@ -755,6 +776,14 @@ function renderNoteOptions() {
     </div>
     `;
   if ($('entry-macro')) {
+    $('inspect-macro').addEventListener('click', () => {
+      const trigger = currentPattern().rows[selected]?.[selectedVoice];
+      if (trigger?.macro == null) return;
+      macroIndex = trigger.macro;
+      if(trigger.base != null)base = trigger.base;
+      setTab('macro');
+    });
+    updateInspect();
     $('entry-macro').value = String(macroIndex);
     $('entry-macro').addEventListener('change', e => {
       stopAuditions();
@@ -865,8 +894,8 @@ function updateInspect() {
   const button = $('inspect-macro');
   if (!button) return;
   const trigger = currentPattern().rows[selected]?.[selectedVoice];
-  button.disabled = trigger?.macro == null;
-  button.textContent = trigger?.macro != null ? 'Edit ' + macroId(trigger.macro) : 'Edit macro';
+  setValue(button,'disabled',trigger?.macro == null);
+  setText(button,trigger?.macro != null ? 'Edit ' + macroId(trigger.macro) : 'Edit macro');
 }
 
 function voiceStyle(voice) {
@@ -919,6 +948,7 @@ function renderGrid() {
   }
   const columns = '<col style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(4).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col><col><col><col>');
   const spacer = seq ? '<tbody class="follow-spacer" aria-hidden="true"><tr><td colspan="13"></td></tr></tbody>' : '';
+  markerGeometry=null;
   table.innerHTML = '<colgroup>' + columns + '</colgroup><thead>' + head + '</thead>' + spacer + '<tbody id="tracker-rows">' + body + '</tbody>' + spacer;
   alignVoiceScopes();
   lastPlayingRow = null;
@@ -948,6 +978,7 @@ function followingRow() {
 
 function setFollowPadding(active) {
   const box = $('grid-scroll');
+  markerGeometry=null;
   const wasActive = box.classList.contains('follow-active');
   setClass(box,'follow-active',active);
   if (active) {
@@ -984,6 +1015,7 @@ function centerFollowRow(row, moveSelection = true) {
       item.querySelector('.row-select')?.focus({preventScroll:true});
     }
   }
+  markerGeometry=null;
   box.scrollTop = item.offsetTop + item.offsetHeight / 2 - (header + (box.clientHeight-header) / 2);
 }
 
@@ -1243,7 +1275,7 @@ function drawMeterTrail({canvas,width,height},voice,history,liveHistory,low,high
 function updateVoiceMeters(shown=meterFrame) {
   const buttons=$('rain-voices').children;
   // Batch geometry reads before any style writes to avoid forced layout per voice.
-  const geometry=Array.from(buttons,button=>{const canvas=button.querySelector('.meter-trail');return {canvas,width:canvas.clientWidth,height:canvas.clientHeight};});
+  const geometry=Array.from(buttons,button=>{const canvas=button.querySelector('.meter-trail');return {canvas,...canvasSize(canvas)};});
   for(let voice=0;voice<buttons.length;voice++){
     const button=buttons[voice], slot=visualAuditionSlot(voice);
     const sample=slot>=0?auditionMeters[slot]:meterFrame?.voices[voice];
@@ -1367,8 +1399,13 @@ function liveWindow() {
   let start = Math.max(0, plotRow(currentFrame) - Math.floor(visibleRows() / 3));
   let offset = 0, localBase = null, localEnd = null;
   if (centered) {
-    const grid = $('grid-scroll'), header = $('tracker').tHead.offsetHeight;
-    const markerTop = playingRow(currentFrame.row).getBoundingClientRect().top - grid.getBoundingClientRect().top - header;
+    // Between row changes the marker is stationary. Geometry is invalidated
+    // by scroll/resize, rebuilding the grid, and the follow-mode centering code.
+    if(!markerGeometry||markerGeometry.row!==currentFrame.row){
+      const grid=$('grid-scroll'),header=$('tracker').tHead.offsetHeight;
+      markerGeometry={row:currentFrame.row,top:playingRow(currentFrame.row).getBoundingClientRect().top-grid.getBoundingClientRect().top-header};
+    }
+    const markerTop=markerGeometry.top;
     const preceding = Math.ceil(markerTop / stepHeight);
     start = plotRow(currentFrame) - preceding;
     offset = preceding * stepHeight - markerTop;
@@ -1419,7 +1456,7 @@ function pitchScales(view, compareView) {
 function drawChart() {
   requestScope();
   const canvas = $('rainfall');
-  const rect = canvas.getBoundingClientRect();
+  const rect = canvasSize(canvas);
   if (!rect.width || !rect.height) return;
   const dpr = window.devicePixelRatio || 1;
   const width = rect.width;
@@ -1845,9 +1882,10 @@ function plotScope(canvas, analyser, color, mixed, live, label) {
   const state = audioMuted ? 'muted' : peak > .0001 ? 'active' : 'idle';
   const aria = label + ' · 20 ms · ' + state;
   if (canvas.getAttribute('aria-label') !== aria) canvas.setAttribute('aria-label', aria);
-  if (canvas.clientWidth <= 0 || canvas.clientHeight <= 0) return;
+  const size=canvasSize(canvas);
+  if (size.width <= 0 || size.height <= 0) return;
   const dpr = window.devicePixelRatio || 1;
-  const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  const w = Math.round(size.width * dpr), h = Math.round(size.height * dpr);
   if (canvas.width !== w || canvas.height !== h) {canvas.width = w; canvas.height = h;}
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, w, h);
@@ -2490,6 +2528,7 @@ function syncChartScroll() {
 }
 
 $('grid-scroll').addEventListener('scroll', () => {
+  markerGeometry=null;
   syncChartScroll();
   if ($('grid-scroll').scrollLeft !== lastScopeScrollLeft) alignVoiceScopes();
 });
@@ -2683,6 +2722,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) { followSongPattern(); updatePlayingRow(); updateTransport(); requestPlot(); }
 });
 new ResizeObserver(() => {
+  markerGeometry=null;
   if (followingRow()) { setFollowPadding(true); centerFollowRow(currentFrame.row); }
   syncChartScroll(); requestPlot();
 }).observe($('grid-scroll'));
@@ -2718,6 +2758,7 @@ function alignVoiceScopes() {
   set('--scope-offset', (rects[0].left - left) + 'px');
 }
 function alignSideBySide() {
+  markerGeometry=null;
   alignVoiceScopes();
   if (!matchMedia('(min-width:1000px)').matches || !$('tracker').tHead) return;
   const bar = $('scope-panel');
