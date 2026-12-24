@@ -55,6 +55,17 @@ const canvasSizeObserver = new ResizeObserver(entries=>{
   if(chartChanged)requestPlot();
   if(scopeChanged)requestScope();
 });
+// Panels scrolled out of view are not painted. Playback state still advances;
+// they repaint from it as soon as they come within reach.
+const offscreen=new Set();
+const panelObserver=new IntersectionObserver(entries=>{
+  for(const {target,isIntersecting} of entries){
+    if(isIntersecting)offscreen.delete(target);else offscreen.add(target);
+  }
+  requestPlot();requestScope();
+},{rootMargin:'120px'});
+const rainPanel=document.querySelector('.rain'), voiceScopePanel=$('voice-scope-panel');
+panelObserver.observe(rainPanel);panelObserver.observe(voiceScopePanel);
 function canvasSize(canvas){
   let size=canvasDimensions.get(canvas);
   if(!size){
@@ -789,7 +800,6 @@ function updateNoteEditButton() {
   button.setAttribute('aria-pressed', String(noteEdit));
   button.textContent = 'Edit mode: ' + (noteEdit ? 'On' : 'Off');
   $('tracker').classList.toggle('note-editing', noteEdit && tab === 'sequence');
-  $('tracker').querySelectorAll('input[data-field=base]').forEach(input => {input.readOnly = true;});
 }
 
 function focusPitch(row, voice) {
@@ -930,7 +940,7 @@ function enterPianoNote(row, voice, pitch) {
   }
   syncRow(row, voice);
   for (const cell of playingRow(row).querySelectorAll('[data-voice="' + voice + '"]')) {
-    if (cell.tagName === 'INPUT') cell.defaultValue = cell.value;
+    if (cell.matches('.cell-input')) cell.defaultValue = cell.value;
   }
   updateInspect();
   focusPitch(pitch === null ? row : Math.min(row + 1, rowCount() - 1), voice);
@@ -946,6 +956,39 @@ function updateInspect() {
 
 function voiceStyle(voice) {
   return '--voice:'+colors[voice];
+}
+
+// Sequence cells never accept native text entry: the grid's keydown and paste
+// handlers do all the editing. A real <input> brings its own shadow tree and
+// layout boxes, so 48 per row made every scroll step costly. The table cell
+// itself is focusable instead, with the same value/defaultValue surface.
+// Macro cells, which do accept typing, remain real inputs.
+const SEQUENCE_PLACEHOLDER={base:'···',macro:'··',volume:'·'};
+const sequenceCellProperties={
+  value:{
+    get(){return this.cellValue;},
+    set(next){
+      next=String(next);
+      if(next===this.cellValue)return;
+      if(!next!==!this.cellValue)this.classList.toggle('empty',!next);
+      this.cellValue=next;
+      this.firstChild.data=next||SEQUENCE_PLACEHOLDER[this.dataset.field];
+    }
+  }
+};
+// One rule per voice keeps the cells free of inline styles. The custom
+// property is only needed by the single focused cell.
+document.head.append(Object.assign(document.createElement('style'),{textContent:colors.map((color,voice)=>{
+  const cell='#tracker-rows td.cell-input[data-voice="'+voice+'"]';
+  return cell+'{color:'+color+'}'
+    +cell+'[data-field=macro]{color:color-mix(in srgb,'+color+' 63%,#c2c9d6)}'
+    +cell+'[data-field=volume]{color:color-mix(in srgb,'+color+' 65%,#a7afbd)}'
+    +cell+':focus{--voice:'+color+'}';
+}).join('')}));
+// Column widths are shared the same way; rewritten only when they change.
+const gridColumnRule=document.head.appendChild(document.createElement('style'));
+function sequenceCell(field,voice){
+  return '<td class="cell-input empty'+(field==='volume'?' voice-end':'')+'" role="gridcell" aria-readonly="true" tabindex="-1" data-row="0" data-field="'+field+'" data-voice="'+voice+'">'+SEQUENCE_PLACEHOLDER[field]+'</td>';
 }
 
 function inputCell(row, field, value, voice = 0) {
@@ -964,10 +1007,7 @@ function makeGridRow() {
   let body = '<th scope="row"><button class="row-select" data-row="0">000</button></th>';
   if(seq) {
     for(let voice=0;voice<VOICES.length;voice++){
-      const style=voiceStyle(voice);
-      body += '<td style="' + style + '">' + inputCell(0,'base','',voice) + '</td>'
-        + '<td style="' + style + '">' + inputCell(0,'macro','',voice) + '</td>'
-        + '<td class="voice-end" style="' + style + '">' + inputCell(0,'volume','',voice) + '</td>';
+      body += sequenceCell('base',voice)+sequenceCell('macro',voice)+sequenceCell('volume',voice);
     }
   } else {
     body += '<td><button class="mode" data-row="0" data-field="mode">ABS</button></td>'
@@ -976,9 +1016,13 @@ function makeGridRow() {
       + '<td>'+inputCell(0,'volume',0)+'</td>';
   }
   node.innerHTML=body;
+  if(seq)for(const cell of node.querySelectorAll('.cell-input')){
+    cell.cellValue=cell.defaultValue='';
+    Object.defineProperties(cell,sequenceCellProperties);
+  }
   gridRowParts.set(node,{
     step:node.querySelector('.row-select'),
-    inputs:[...node.querySelectorAll('input')],
+    inputs:[...node.querySelectorAll('.cell-input')],
     mode:node.querySelector('.mode'),
     duty:node.querySelector('.duty-meter i')
   });
@@ -1068,6 +1112,16 @@ function gridMarkerTop(row) {
   return rowTop(activeGridIndex(row),stepHeight,gridFollowPad,$('grid-scroll').scrollTop);
 }
 
+let gridRowOffset=null;
+// The header keeps the real table column widths. Copy them to the sequence rows.
+function alignGridColumns(){
+  const table=$('tracker'),head=table.tHead;
+  if(tab!=='sequence'||!head)return;
+  const cells=[head.rows[0].cells[0],...head.rows[1].cells];
+  setText(gridColumnRule,'#tracker-rows > tr{grid-template-columns:'+cells.map(cell=>cell.getBoundingClientRect().width+'px').join(' ')
+    +'}#tracker-rows{--head-height:'+head.offsetHeight+'px}');
+}
+
 function updateGridWindow(force=false,scrollOverride=null) {
   if(gridUpdating||!gridEntry||!$('tracker-rows'))return;
   const box=$('grid-scroll'),body=$('tracker-rows'),base=gridSpanStart(),count=gridSpanCount();
@@ -1082,6 +1136,14 @@ function updateGridWindow(force=false,scrollOverride=null) {
       if(node.contains(focused))focused.blur();
       node.remove();gridRows.delete(key);gridPool.push(node);
     }
+    // One offset on the row group, never a style per row: in Chrome,
+    // unique inline offsets on rows made their style updates many times slower.
+    // The group itself stays put, so mounted rows keep their painted pixels.
+    const grouped=tab==='sequence';
+    if(grouped){
+      const offset=range.start*stepHeight+'px';
+      if(gridRowOffset!==offset){gridRowOffset=offset;body.style.paddingTop=offset;}
+    }
     let next=null;
     for(let key=end-1;key>=first;key--){
       let node=gridRows.get(key);
@@ -1092,7 +1154,7 @@ function updateGridWindow(force=false,scrollOverride=null) {
       }else bindGridRow(node,key,force);
       next=node;
     }
-    for(const [id,n] of [['grid-before',range.start],['grid-after',count-range.end]]){
+    for(const [id,n] of [['grid-before',grouped?count:range.start],['grid-after',grouped?0:count-range.end]]){
       const spacer=$(id),height=n*stepHeight;
       setValue(spacer,'hidden',!height);setStyle(spacer,'--virtual-height',height+'px');
     }
@@ -1125,13 +1187,14 @@ function renderGrid(force=true) {
     // pool when switching tabs, not when changing the pattern within a tab.
     table.innerHTML='<colgroup>'+columns+'</colgroup><thead>'+head+'</thead>'+spacer+virtual('grid-before')
       +'<tbody id="tracker-rows"></tbody>'+virtual('grid-after')+spacer;
-    gridMode=modeKey;gridRows.clear();gridPool=[];gridRange=null;
+    gridMode=modeKey;gridRows.clear();gridPool=[];gridRange=null;gridRowOffset=null;
+    alignGridColumns();
   }
   if(gridEntry!==entry){
     const focused=document.activeElement;
     if(table.contains(focused)&&focused.closest('#tracker-rows')){
       // The old pattern is no longer selected; do not commit a stale edit to the new one.
-      if(focused.matches('input'))focused.defaultValue=focused.value;
+      if(focused.matches('.cell-input'))focused.defaultValue=focused.value;
       focused.blur();
     }
   }
@@ -1656,6 +1719,9 @@ function maxChartStart() {
 
 function requestPlot() {
   if (!chartRequest) chartRequest = requestAnimationFrame(() => {
+    // Read the clock in the frame that draws it. Waiting for the 6 ms timer to
+    // request a frame left about a third of the frames showing an old tick.
+    if(playing)runClock();
     chartRequest = 0;
     if(transportPaintPending){
       transportPaintPending=false;
@@ -1959,6 +2025,7 @@ function displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey,ca
 function drawChart(){
   requestScope();
   updateGridVisualOffset();
+  if(offscreen.has(rainPanel))return;
   const canvas=$('rainfall'),rect=canvasSize(canvas);
   if(!rect.width||!rect.height)return;
   const dpr=window.devicePixelRatio||1,width=rect.width,height=rect.height;
@@ -2328,11 +2395,13 @@ function drawScope() {
   scopeRequest = 0;
   const mix = $('scope-mix'), traces = $('scope-traces');
   if (!mix || !traces) return;
-  updateScopeRegisters();
   const live = !audioMuted && audioContext?.state === 'running'
     && (playing || auditionState.some(Boolean));
-  plotScope($('audio-scope'), mixAnalyser, '#d2e2ed', true, live, 'Summed audio waveform');
-  for (let voice = 0; voice < VOICES.length; voice++) {
+  if(!offscreen.has(rainPanel)){
+    updateScopeRegisters();
+    plotScope($('audio-scope'), mixAnalyser, '#d2e2ed', true, live, 'Summed audio waveform');
+  }
+  if(!offscreen.has(voiceScopePanel))for (let voice = 0; voice < VOICES.length; voice++) {
     const preview = visualAuditionSlot(voice) >= SEQUENCE_AUDITIONS;
     plotScope($('voice-scope-' + voice), preview ? previewAnalyser : voiceAnalysers[voice], colors[voice], preview, live,
       preview ? 'Preview chord waveform' : 'Voice ' + (voice+1) + ' waveform');
@@ -2888,10 +2957,12 @@ $('tracker').addEventListener('change', event => {
   if (event.target.matches('.cell-input')) commitCell(event.target);
 });
 
-$('tracker').addEventListener('paste', event => {
-  if (!event.target.matches('.cell-input')) return;
+// Browsers may send paste to the document rather than to a focused table cell.
+document.addEventListener('paste', event => {
+  const target = document.activeElement;
+  if (!target?.matches('#tracker-rows .cell-input')) return;
   if (tab === 'sequence' && !noteEdit) {event.preventDefault();return;}
-  if (pasteGrid(event.target, event.clipboardData.getData('text/plain'))) event.preventDefault();
+  if (pasteGrid(target, event.clipboardData.getData('text/plain'))) event.preventDefault();
 });
 
 $('tracker').addEventListener('keydown', event => {
@@ -3212,6 +3283,7 @@ function alignVoiceScopes() {
 }
 function alignSideBySide() {
   markerGeometry=null;
+  alignGridColumns();
   alignVoiceScopes();
   const panels = document.querySelector('.panels');
   // Wide arrangements can wrap to a full-width editor when side-by-side

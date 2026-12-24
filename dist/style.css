@@ -108,7 +108,6 @@ select.field-control {
 .voice-head span, .rain-voice span { color: var(--voice); }
 .tracker .sub-head { color: #a5afc1; font-size: .75rem; font-weight: 500; }
 .tracker tbody tr { height: 28px; }
-.tracker tbody tr:nth-child(4n+1) { background: #191f29; }
 .tracker tbody tr.selected { background: #273445; }
 .tracker tbody tr.playing { background: #2a3b30; }
 .tracker tbody th { position: relative; color: #acb7ca; font-weight: 500; border-left: 2px solid transparent; }
@@ -369,7 +368,7 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .tracker:not(.macro) .voice-end:not(:last-child) { border-right: 3px solid #536279; }
 .tracker:not(.macro) thead tr:first-child > th:first-child,
 .tracker:not(.macro) tbody th { border-right: 2px solid #536279; }
-.tracker:not(.macro) input[data-field=volume]{color:color-mix(in srgb,var(--voice) 65%,#a7afbd);font-weight:600;}
+.tracker:not(.macro) .cell-input[data-field=volume]{color:color-mix(in srgb,var(--voice) 65%,#a7afbd);font-weight:600;}
 .tracker.macro{min-width:430px;}
 .tempo-control{display:flex;align-items:center;gap:4px;color:var(--muted);font: .75rem var(--mono);}
 .tempo-control input{width:45px;height:30px;border:1px solid var(--line);border-radius:5px;background:var(--inset);text-align:center;font: .8125rem var(--mono);}
@@ -557,7 +556,6 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 
 /* Spreadsheet rows are a fixed-height, recyclable viewport, not a full pattern. */
 .grid-scroll { overflow-anchor:none; }
-.tracker #tracker-rows tr:nth-child(4n+1):not(.stripe):not(.selected):not(.playing) { background:transparent; }
 .tracker #tracker-rows tr.stripe:not(.selected):not(.playing) { background:#191f29; }
 .tracker .virtual-spacer tr, .tracker .virtual-spacer td {
   height:var(--virtual-height,0px); padding:0; border:0; background:transparent;
@@ -661,3 +659,12 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
   .wide-voices[data-tab=sequence] .rain-options{flex-wrap:wrap;justify-content:flex-end;}
   .wide-voices[data-tab=sequence] .rain-options select{max-width:100px;}
 }
+
+/* Sequence rows form one positioned group over the table's own spacer. Each row
+   is an isolated layout, so replacing one never resizes its neighbors. */
+.tracker:not(.macro) { position:relative; }
+.tracker:not(.macro) #tracker-rows { display:block; position:absolute; left:0; right:0; top:var(--head-height,56px); }
+.grid-scroll.follow-active .tracker:not(.macro) #tracker-rows { top:calc(var(--head-height,56px) + var(--follow-pad,0px)); }
+.tracker:not(.macro) #tracker-rows > tr { display:grid; height:28px; contain:strict; }
+.tracker:not(.macro) td.cell-input { width:auto; height:28px; line-height:28px; overflow:hidden; white-space:nowrap; }
+.tracker:not(.macro) #tracker-rows td.cell-input.empty[data-field] { color:#74829a; }
