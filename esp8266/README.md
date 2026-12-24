@@ -8,7 +8,8 @@ Sound comes out of **GPIO3**, the pin marked **RX** (D9 on some NodeMCU boards).
 
 | To listen with | Connect |
 | --- | --- |
-| Passive piezo buzzer | GPIO3 and GND, directly |
+| Piezo buzzer | GPIO3 and GND, directly |
+| Magnetic buzzer (has a coil: a multimeter shows 10 to 100 Ω) | GPIO3 → 100 Ω → capacitor 10 to 100 µF (+ side towards the ESP) → buzzer → GND. The capacitor keeps the constant 1.65 V out of the coil |
 | Amplifier module, line-in | GPIO3 → 1 kΩ → signal. 10 nF from signal to GND. Then 10 µF in series to the input (+ side towards the ESP) |
 | Bare speaker or headphones | Not directly: the pin can only give about 12 mA. Use an amplifier |
 | I2S DAC (MAX98357A, PCM5102) | Build with `OUTPUT_DAC=1`. GPIO3 = DIN, GPIO2 = LRC/WS, GPIO15 = BCLK |
@@ -42,7 +43,7 @@ pip install esptool
 esptool --chip esp8266 --port /dev/ttyUSB0 --baud 460800 write-flash 0x0 build/tracker8266.bin
 ```
 
-(`write_flash` in esptool before version 5.) Options go in front: `OUTPUT_DAC=1`, `VOLUME=60`, `OLED=0`, `FLASH_MHZ=40` if a board does not start at the default 80 MHz.
+(`write_flash` in esptool before version 5.) Options go in front: `OUTPUT_DAC=1`, `VOLUME=60`, `VOLUME=250` (about 7 dB louder with rounded peaks, for small buzzers), `OLED=0`, `FLASH_MHZ=40` if a board does not start at the default 80 MHz.
 
 ## How it works
 
@@ -57,4 +58,4 @@ esptool --chip esp8266 --port /dev/ttyUSB0 --baud 460800 write-flash 0x0 build/t
 
 `node tests/player.mjs` (needs `gcc`) plays every example through the C engine and through the tracker, and checks that pitch, duty and volume are identical on every tick and that the audio matches. It also runs the OLED code against a simulated panel, pixel by pixel.
 
-Checked in [espemu](https://github.com/kouzerumatsukite/espemu), 2026-12-24: all 26 examples, button, song changes, both OLED wirings and the DAC build, with no gaps and at most 19 % CPU. The D7/D6 wiring needs an espemu with the "HSPI-owned I2C pins" fix. **Not yet run on a real board.** Real hardware may show a higher CPU load.
+Checked in [espemu](https://github.com/kouzerumatsukite/espemu), 2026-12-24: all 26 examples, button, song changes, both OLED wirings and the DAC build, with no gaps and at most 19 % CPU. The D7/D6 wiring needs an espemu with the "HSPI-owned I2C pins" fix. Run on a real Wemos D1 mini with the OLED and a buzzer by the owner on 2026-12-24: the 16-voice overture at 1920 Hz plays in time with the falling notes. CPU load on hardware has not been read yet.

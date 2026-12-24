@@ -111,11 +111,21 @@ void audio_encode(uint32_t *out, const int32_t *mix) {
     if (want >= 0) { bits |= 1u; e1 = want - FULL_SCALE; } else e1 = want + FULL_SCALE; }
 #define EIGHT_BITS ONE_BIT ONE_BIT ONE_BIT ONE_BIT ONE_BIT ONE_BIT ONE_BIT ONE_BIT
 #define LIMIT (FULL_SCALE / 4 * 3)
+#define ROUND_END (FULL_SCALE / 100 * 87)
 __attribute__((section(".iram.text"), optimize("O2"))) void audio_encode(uint32_t *out, const int32_t *mix) {
   static int32_t keep1, keep2;
   int32_t e1 = keep1, e2 = keep2;
   for (const int32_t *end = mix + AUDIO_BLOCK; mix < end; ++mix) {
     int32_t x = *mix;
+#if VOLUME > 100
+    // Louder than the songs' own level: round the peaks off (x - x^3 / 2.27) instead of cutting them.
+    // The curve levels out at 0.58 of full scale. With more, dense songs make the loop below lose
+    // track now and then, which clicks; at 0.58 none of the examples does so from start to end.
+    if (x > ROUND_END) x = ROUND_END;
+    if (x < -ROUND_END) x = -ROUND_END;
+    const int32_t t = x >> 12, square = (t * t) >> 14;
+    x -= ((t * square) >> 12) * 451;
+#endif
     if (x > LIMIT) x = LIMIT;                          // louder than this the loop stops tracking
     if (x < -LIMIT) x = -LIMIT;
     for (uint32_t w = 0; w < 2u; ++w) {

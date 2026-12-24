@@ -24,6 +24,7 @@ void player_start(Player *p, const Song *song, uint32_t rate_num, uint32_t rate_
   p->tick_samples = (uint32_t)(num / p->hz_milli);
   p->tick_rem = (uint32_t)(num % p->hz_milli);
   p->unit = (int32_t)(song->unit * volume_percent / 100u);
+  if (p->unit > (1 << 27) / 256) p->unit = (1 << 27) / 256;      // what render_voice() can hold
   for (uint32_t i = 0; i < MAX_VOICES; ++i) {
     p->v[i].inline_volume = 15;
     p->v[i].osc_pitch = PITCH_MIN - 1;

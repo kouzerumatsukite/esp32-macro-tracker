@@ -8,7 +8,7 @@
 #define OUTPUT_DAC 0          // 0 = 1-bit audio on GPIO3, 1 = 16-bit I2S for an external DAC
 #endif
 #ifndef VOLUME
-#define VOLUME 100            // percent; above 100 loud passages may be clipped
+#define VOLUME 100            // percent; above 100 the peaks are rounded off, 250 suits small buzzers
 #endif
 
 #ifdef __XTENSA__
