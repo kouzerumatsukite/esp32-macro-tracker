@@ -1,0 +1,60 @@
+# Tracker songs on a bare ESP8266
+
+Plays Macro Tracker songs on an ESP8266 with no SDK, no Arduino core and no Wi-Fi: up to 16 PWM voices, engine clocks up to 1920 Hz, sound from one pin, and falling notes on an optional OLED. The boot code comes from [Minespclone](https://github.com/kouzerumatsukite/Minespclone)'s `nosdk8266` target.
+
+## Wiring
+
+Sound comes out of **GPIO3**, the pin marked **RX** (D9 on some NodeMCU boards).
+
+| To listen with | Connect |
+| --- | --- |
+| Passive piezo buzzer | GPIO3 and GND, directly |
+| Amplifier module, line-in | GPIO3 → 1 kΩ → signal. 10 nF from signal to GND. Then 10 µF in series to the input (+ side towards the ESP) |
+| Bare speaker or headphones | Not directly: the pin can only give about 12 mA. Use an amplifier |
+| I2S DAC (MAX98357A, PCM5102) | Build with `OUTPUT_DAC=1`. GPIO3 = DIN, GPIO2 = LRC/WS, GPIO15 = BCLK |
+
+The resistor and capacitor remove the 3 MHz bit stream and leave the music. Start with the amplifier turned down.
+
+### Falling notes on an SSD1306 (128×64, I2C)
+
+| | SDA | SCL | CPU load |
+| --- | --- | --- | --- |
+| Best | D7 (GPIO13) | D6 (GPIO12) | about 0.5 % |
+| Also works | D2 (GPIO4) | D1 (GPIO5) | about 5 % |
+
+The player finds the panel by itself at power-up. Left to right is pitch 0 to 255, two steps per pixel; louder notes are wider, and a new note has a wide head. New notes appear at the top and fall for 1.3 seconds.
+
+### Other pins
+
+- **GPIO0** to GND, for example the FLASH button on a NodeMCU: tap for the next song, hold for the previous one.
+- **GPIO2**: the blue LED blinks with the notes (not in the DAC build).
+- **TX, 115200 baud**: song names, CPU load, and `gaps`, which counts sound dropouts and should stay 0.
+
+## Build and flash
+
+```sh
+sudo apt-get install gcc-xtensa-lx106 binutils-xtensa-lx106
+pip install esptool
+
+./build.sh                       # all built-in examples
+./build.sh my-song.json          # or your own songs, exported as JSON from the tracker
+
+esptool --chip esp8266 --port /dev/ttyUSB0 --baud 460800 write-flash 0x0 build/tracker8266.bin
+```
+
+(`write_flash` in esptool before version 5.) Options go in front: `OUTPUT_DAC=1`, `VOLUME=60`, `OLED=0`, `FLASH_MHZ=40` if a board does not start at the default 80 MHz.
+
+## How it works
+
+- `tools/songs-to-c.mjs` packs songs into flash as 32-bit words: only real events are stored, and equal macros and patterns once. All 26 examples take about 590 KB of the 960 KB available. It also levels the songs so they are equally loud.
+- `src/player.c` is the engine: the same song clock as `dist/engine.mjs` and the same band-limited PWM as `dist/audio-buffer.mjs`, in integer math.
+- `src/audio.c` turns each sample into 64 bits (second-order delta-sigma, 3.08 MHz) and lets the DMA feed them to the I2S pin. There are no interrupts; about 70 ms is buffered.
+- `src/oled.c` draws one new line every 20 ms. The panel's start-line command moves the whole picture down, so only the changed pixels of that line are sent. On D7/D6 the bytes go out through the SPI transmitter in dual-line mode, MOSI as SDA and MISO as SCL (the trick from Minespclone's grey OLED modes). Each line waits until its sound is heard, not until it is rendered.
+- `src/font.c` is Kouzerumatsukite's kouzuNx7 font.
+- `src/boot.c` sets the CPU to 160 MHz and maps the flash.
+
+## Tests
+
+`node tests/player.mjs` (needs `gcc`) plays every example through the C engine and through the tracker, and checks that pitch, duty and volume are identical on every tick and that the audio matches. It also runs the OLED code against a simulated panel, pixel by pixel.
+
+Checked in [espemu](https://github.com/kouzerumatsukite/espemu), 2026-12-24: all 26 examples, button, song changes, both OLED wirings and the DAC build, with no gaps and at most 19 % CPU. The D7/D6 wiring needs an espemu with the "HSPI-owned I2C pins" fix. **Not yet run on a real board.** Real hardware may show a higher CPU load.
