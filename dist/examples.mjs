@@ -341,6 +341,13 @@ export const uploadedExamples=Object.freeze([
     if(!response.ok)throw new Error('Hat Lab v3 data could not be loaded.');
     return await response.json();
   }},
+  {id:'hat-lab-v3-lfsr',title:'Hat Lab v3 — LFSR comparison',kind:'Experiment',description:'By Claude · CutieDot’s timbre-only edit of the existing Hat Lab v3. The Noise family now uses 16 kHz LFSR gating; other families, notes, duties, volumes and timing are untouched. Not loudness-matched.',meta:['1920 Hz','16 kHz noise','13 gated macros'],load:async()=>{
+    const response=await fetch(new URL('./hat-lab-v3.json',import.meta.url));
+    if(!response.ok)throw new Error('Hat Lab v3 data could not be loaded.');
+    const original=await response.json();
+    return {...original,name:'Hat Lab v3 — LFSR comparison',subtitle:'Claude · Noise-family timbre edit by CutieDot; original timing and notes preserved.',macros:original.macros.map(m=>
+      m.name.startsWith('Noise ') ? {...m,noiseFreq:Array.from({length:256},(_,i)=>m.duties[i]&&((m.volumes?.[i]??255)>0)?255:0)} : m)};
+  }},
   {id:'rain-cafe',title:'Rainy Café',kind:'Music',description:'By Claude · a song using the adjustable engine clock and macro dividers.',meta:['960 Hz','18 patterns','Variable macro rates'],load:async()=> (await import('./rain-cafe.mjs')).rainyCafe()},
   {id:'rain-cafe-v2',title:'Rainy Café v2',kind:'Music',description:'By Claude · second edition, with 1920 Hz rain and chained noise macros.',meta:['1920 Hz','18 patterns','Variable macro rates'],load:async()=> (await import('./rain-cafe-v2.mjs')).rainyCafe()}
 ]);

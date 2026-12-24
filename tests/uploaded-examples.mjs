@@ -16,7 +16,7 @@ const expected=[
  ['small-fox-overture-60','Overture for a Small Fox (60 Hz)','smallFoxOvertureLight','8b77faa54123e4bacb6019d4f456478223a564dd00aad8205d98247d71e719d3'],
  ['afterglow','Afterglow','afterglow','923a7b7f90a1b88eaba226dfe86496ace6ccee4b70df96c8f3f26c4ed317181d']
 ];
-assert.equal(uploadedExamples.length,expected.length+5);
+assert.equal(uploadedExamples.length,expected.length+6);
 assert.equal(new Set([...examples,...uploadedExamples].map(e=>e.id)).size,examples.length+uploadedExamples.length);
 for(const [id,title,fn,digest] of expected){
  const item=uploadedExamples.find(e=>e.id===id);
@@ -64,6 +64,27 @@ assert.equal(valid3.timingHz,1920);assert.equal(valid3.framesPerRow,64);
 assert.equal(valid3.patterns.length,20);assert.equal(valid3.macros.length,89);
 assert.deepEqual(valid3.macros.map(m=>m.rate),v3.macros.map(m=>m.rate??1));
 assert.equal(valid3.patterns.filter(p=>p.name.startsWith('Blind test')).length,6);
+// A timbre-only variant from the user-supplied JSON: no new notes or timing.
+const lfsr=uploadedExamples.find(e=>e.id==='hat-lab-v3-lfsr');
+const savedFetch=globalThis.fetch;
+try{
+ globalThis.fetch=async url=>new Response(readFileSync(url));
+ const raw=await lfsr.load(), comparison=projectFromJSON(raw);
+ assert.equal(comparison.artist,'Claude');assert.equal(comparison.timingHz,1920);
+ assert.deepEqual(comparison.patterns,valid3.patterns);
+ assert.deepEqual(comparison.songOrder,valid3.songOrder);
+ assert.equal(comparison.framesPerRow,valid3.framesPerRow);
+ assert.equal(comparison.macros.filter(m=>m.noiseFreq).length,13);
+ comparison.macros.forEach((m,index)=>{
+   const {noiseFreq,...rest}=m;
+   assert.deepEqual(rest,valid3.macros[index]);
+   if(valid3.macros[index].name.startsWith('Noise ')){
+     assert.deepEqual(noiseFreq,Array.from({length:256},(_,i)=>m.duties[i]&&m.volumes[i]?255:0));
+   }else assert.equal(noiseFreq,undefined);
+ });
+ assert.deepEqual(projectFromJSON(JSON.parse(JSON.stringify(comparison))),comparison);
+}finally{globalThis.fetch=savedFetch;}
+
 const rain=uploadedExamples.find(e=>e.id==='rain-cafe');
 assert.equal(rain.title,'Rainy Café');assert.equal(rain.kind,'Music');
 assert.match(rain.description,/By Claude/);
