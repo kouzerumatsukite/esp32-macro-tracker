@@ -83,3 +83,60 @@ Unit tests verify the affine mapping, fractional widths, rapid retargeting,
 completion and reduced motion. All existing tests remain in the suite.
 Browser preview could not be opened in this run (cloud browser unavailable);
 visual performance on a physical phone remains unmeasured.
+
+## Recycled canvas backing stores and pitch reprojection (v54)
+
+Previously the tile pool detached/re-appended canvases as their logical row
+keys changed; a pitch fit change invalidated the raster key of every foreground
+tile. Now canvas slots and their 2D contexts remain mounted, with inactive slots
+hidden instead of discarded. The bounded high-water capacity depends on actual
+viewport dimensions (visible tile count plus edge/spare capacity), not row
+position. A fixed-size playback viewport never explicitly rewrites backing
+dimensions after warm-up. Frame-list containers are reused on eviction; exact
+forecast data still gets regenerated as needed. Unchanged tile sets take a
+constant fast path that only updates the time-strip transform.
+
+Each foreground tile records the source pitch projection of its raster.
+A new horizontal camera projection is an affine CSS transform of the existing
+pixels; note centers remain exact even if tiles have different raster bases.
+Sources include the whole tile (including overscan), so clips can reveal
+previously off-axis notes. If zoom stretches glyphs by more than 20–25%,
+after the 220 ms motion settles the renderer refreshes at most **one** such
+retained tile per animation frame across all four voices. New/edited tiles
+remain synchronous; a pure horizontal pan needs no rerasterization.
+Actual resize and mode switches preserve correct dimensions and clipping.
+Audio buffering is untouched.
+
+### Instrumented 360px iframe, muted, Separate, Default color
+
+Same pre-existing project The Long Way Home, 6 frames/row, tempo 150; 1.5 s
+warm-up and approximately 10 s measured playback (around 600 tracker ticks).
+Cloud Chromium only, one run each; this is not hardware/GC profiling on the
+reported M4 or an Android device.
+
+| Metric | v53 | Recycled pool |
+| --- | ---: | ---: |
+| Elapsed | 10,007 ms | 10,046 ms |
+| Tracker ticks | 598 | 602 |
+| rAF callbacks/s | 41.0 | 48.4 |
+| P95 frame interval | 50.0 ms | 33.4 ms |
+| Frame intervals >25 ms | 118 | 75 |
+| Rainfall note tile paints | 48 | 36 |
+| Rainfall grid tile paints | 6 | 6 |
+| Rainfall canvas DOM insertions | 30 | 0 |
+| Rainfall canvas DOM removals | 30 | 0 |
+| Rainfall backing dimension writes | 0 | 0 |
+| Gradient creations (all canvases) | 3,719 | 2,830 |
+| DOM mutations (all) | 12,313 | 14,629 |
+| Mounted sheet rows / inputs | 23 / 276 | 23 / 276 |
+
+Note paints fell 25%, gradient creations fell 23.9%, and intervals >25 ms
+fell 36.4%. Existing v53 was already retaining its pixel dimensions in this
+steady scene; the new benefit is eliminating detach/reattach and reducing
+repaints, not claiming a measured reduction in dimension writes from zero.
+More animation frames and row recycling account for higher total DOM mutation
+counts. The UI remains capped only by display/transport; no frame throttle.
+A browser test also exercised Separate/Unified and comparison, with zero
+horizontal overflow at 360 px. Synthetic regression crosses 100 alternating
+2/3-tile windows: exactly three canvas allocations and three initial resizes,
+no additional allocation or resize. All 21 tests pass.

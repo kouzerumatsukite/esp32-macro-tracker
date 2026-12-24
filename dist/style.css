@@ -592,3 +592,7 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .rain-pitch-strip {position:absolute;inset:0;transform-origin:0 0;will-change:transform;}
 .rain-pitch-track {position:absolute;inset:0 0 auto;will-change:transform;}
 .rain-pitch-track canvas {position:absolute;left:0;top:0;display:block;pointer-events:none;}
+
+/* Inactive high-water pool slots stay mounted with their backing memory intact. */
+#rain-tile-track canvas[hidden], .rain-pitch-track canvas[hidden] {display:none;}
+.rain-pitch-track canvas {transform-origin:0 0;}

@@ -35,7 +35,7 @@ export class RainPitchMotion {
     const {scale,translate}=pitchTransform(from,to);
     if(Math.abs(scale-1)<1e-7&&Math.abs(translate)<1e-5)return;
     this.from=from;
-    // Repaint at the final projection once, then FLIP from the actual
+    // Reproject retained tiles to the target, then FLIP from the actual
     // in-flight projection. Transform-only Web Animations run on the CSS
     // compositor; rapid target changes do not restart from stale endpoints.
     this.animation=this.element.animate([

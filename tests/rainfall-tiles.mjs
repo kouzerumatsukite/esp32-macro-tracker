@@ -49,3 +49,42 @@ pool.display(newTiles,{...base,top:16,width:720,styleKey:'resized'},()=>painted+
 assert.equal(painted,7);
 assert.equal(track.children[0].width,1440);
 console.log('rainfall tiles: exact forecast validation, no repaint during transport translation, bounded pool reuse, style/resize invalidation');
+
+// Stable high-water backing stores: a viewport alternates 2/3 visible
+// tiles for 100 boundary crossings. No detach, shrink, alloc or resize
+// after the third canvas has been created.
+const track2={style:{},children:[],append(c){this.children.push(c);c.remove=()=>{this.children=this.children.filter(item=>item!==c)}}};
+const pool2=new RainCanvasTiles(track2,()=>({style:{},dataset:{},getContext:()=>({setTransform(){},clearRect(){}})}));
+const allOptions={...base,capacity:3};
+for(let k=0;k<100;k++){
+  const starts=k%2===0?[k*16,(k+1)*16,(k+2)*16]:[k*16,(k+1)*16];
+  const tiles=range.acquire(starts,produce,rowOf);
+  assert.equal(range.acquire(starts,produce,rowOf),tiles);
+  pool2.display(tiles,{...allOptions,top:k*16},()=>{});
+  assert.equal(track2.children.length,3);
+  assert.equal(track2.children.filter(c=>!c.hidden).length,starts.length);
+  assert(track2.children.every(c=>c.width===720&&c.height===896));
+}
+assert.equal(pool2.allocations,3);assert.equal(pool2.resizes,3);
+
+// Pitch motion uses retained pixels. Verify exact centers and defer expensive
+// width normalization to at most one raster per frame, shared across pools.
+const {pitchProjection,pitchTransform}=await import('../dist/rainfall-pitch.mjs');
+const p3=new RainCanvasTiles(track2,()=>({style:{},dataset:{},getContext:()=>({setTransform(){},clearRect(){}})}));
+const ts=range.acquire([0,16,32],produce,rowOf);
+const a=pitchProjection([0,100],80),b=pitchProjection([30,60],80);
+let paints=0;
+const draw=(projection,settled,budget)=>p3.display(ts,{...allOptions,width:80,top:0,projection:{target:projection,basis:()=>projection,settled,budget}},()=>paints++);
+draw(a,true,{remaining:1});assert.equal(paints,3);
+draw(b,false,{remaining:1});assert.equal(paints,3);
+for(const slot of p3.slots.values()){
+  const transform=pitchTransform(b,slot.basis);
+  for(const pitch of [30,40,60])assert(Math.abs((slot.basis.offset+slot.basis.slope*pitch)*transform.scale+transform.translate-(b.offset+b.slope*pitch))<1e-8);
+}
+assert.equal(draw(b,true,{remaining:1}),true);assert.equal(paints,4);
+assert.equal(draw(b,true,{remaining:1}),true);assert.equal(paints,5);
+assert.equal(draw(b,true,{remaining:1}),false);assert.equal(paints,6);
+const actual=p3.slots.get(0).canvas;
+draw(b,true,{remaining:1});assert.equal(paints,6);assert.equal(p3.slots.get(0).canvas,actual);
+assert.equal(p3.allocations,3);assert.equal(p3.resizes,3);
+console.log('high-water pool: 100 crossings, no reallocations after warm-up; exact reprojection and one-tile reraster budget');

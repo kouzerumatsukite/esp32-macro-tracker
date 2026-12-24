@@ -1,3 +1,5 @@
+import {pitchTransform} from './rainfall-pitch.mjs';
+
 // Row-aligned tiles make the expensive paint independent of viewport motion.
 // A fixed-size pool retains only the visible span and its adjacent tiles.
 export const RAIN_TILE_ROWS = 16;
@@ -19,8 +21,13 @@ export function rainFrameEqual(a,b) {
   });
 }
 export class RainFrameTiles {
-  constructor(tileRows=RAIN_TILE_ROWS) { this.tileRows=tileRows; this.tiles=new Map(); this.revision=0; }
-  clear(){this.tiles.clear();this.revision++;}
+  constructor(tileRows=RAIN_TILE_ROWS) { this.tileRows=tileRows; this.tiles=new Map(); this.revision=0;this.lastStarts=null;this.lastTiles=null;this.free=[]; }
+  retire(tile){
+    // Reuse the frame-list containers, not stale tile identities.
+    tile.view.length=0;tile.compareView.length=0;
+    this.free.push({view:tile.view,compareView:tile.compareView});
+  }
+  clear(){for(const tile of this.tiles.values())this.retire(tile);this.tiles.clear();this.lastStarts=null;this.lastTiles=null;this.revision++;}
   get(row) {return this.tiles.get(Math.floor(row/this.tileRows)*this.tileRows);}
   // Check the actual accepted tick against the forecast before keeping its pixels.
   // Edits/seeks explicitly clear the cache too.
@@ -34,62 +41,101 @@ export class RainFrameTiles {
     return true;
   }
   acquire(starts,produce,rowOf) {
+    if(this.lastStarts&&starts.length===this.lastStarts.length&&starts.every((key,i)=>key===this.lastStarts[i]))return this.lastTiles;
     const keep=new Set(starts);
-    for(const key of this.tiles.keys())if(!keep.has(key))this.tiles.delete(key);
+    for(const [key,tile] of this.tiles)if(!keep.has(key)){this.tiles.delete(key);this.retire(tile);}
     const missing=starts.filter(start=>!this.tiles.has(start));
     if(missing.length){
       const first=missing[0],last=missing.at(-1)+this.tileRows;
       const produced=produce(first,last);
-      for(const start of missing)this.tiles.set(start,{start,view:[],compareView:[]});
+      for(const start of missing)this.tiles.set(start,{start,...(this.free.pop()??{view:[],compareView:[]})});
       const missingSet=new Set(missing);
       for(const field of ['view','compareView'])for(const frame of produced[field]){
         const key=Math.floor(rowOf(frame)/this.tileRows)*this.tileRows;
         if(missingSet.has(key))this.tiles.get(key)[field].push(frame);
       }
     }
-    return starts.map(start=>this.tiles.get(start));
+    this.lastStarts=starts;this.lastTiles=starts.map(start=>this.tiles.get(start));
+    return this.lastTiles;
   }
 }
-// This pool never needs geometry reads. Caller provides cached CSS dimensions;
-// only newly visible / invalidated tiles repaint, and the strip translates.
+// Slots remain mounted with their backing stores intact at the viewport's
+// high-water mark. Scrolling only changes logical ownership and transforms.
 export class RainCanvasTiles {
   constructor(track,createCanvas=()=>document.createElement('canvas')) {
     this.track=track;this.createCanvas=createCanvas;this.slots=new Map();this.free=[];this.origin=null;
-    this.paints=0;
+    this.paints=0;this.allocations=0;this.resizes=0;this.pending=false;
+    this.lastTiles=null;this.lastKey=null;this.lastWidth=null;this.lastDpr=null;this.lastTileHeight=null;this.lastProjection=null;this.lastSettled=null;this.lastCapacity=null;
   }
-  display(tiles,{width,dpr,tileHeight,stepHeight,top,styleKey},paint){
-    const wanted=new Set(tiles.map(t=>t.start));
-    for(const [key,slot] of this.slots)if(!wanted.has(key)){
-      this.slots.delete(key);slot.canvas.remove();this.free.push(slot);
-    }
+  display(tiles,{width,dpr,tileHeight,stepHeight,top,styleKey,capacity=tiles.length+1,projection=null},paint){
     const origin=tiles[0]?.start??0;
+    const translate=(origin-top)*stepHeight;
+    if(this.origin!==translate){this.track.style.transform='translate3d(0,'+translate+'px,0)';this.origin=translate;}
+    const target=projection?.target??null,settled=!!projection?.settled,oldTarget=this.lastProjection;
+    const sameProjection=!target&&!oldTarget||target&&oldTarget&&target.slope===oldTarget.slope&&target.offset===oldTarget.offset;
+    const sameTiles=this.lastTiles===tiles;
+    const geometryChanged=this.lastWidth!==width||this.lastDpr!==dpr||this.lastTileHeight!==tileHeight;
+    if(sameTiles&&!geometryChanged&&this.lastKey===styleKey&&sameProjection&&this.lastSettled===settled&&this.lastCapacity===capacity&&!this.pending)return false;
+    if(!sameTiles){
+      const wanted=new Set(tiles.map(t=>t.start));
+      for(const [key,slot] of this.slots)if(!wanted.has(key)){
+        this.slots.delete(key);slot.canvas.hidden=true;
+        if(slot.canvas.dataset)delete slot.canvas.dataset.tileStart;
+        slot.tile=null;slot.basis=null;slot.styleKey=null;this.free.push(slot);
+      }
+    }
+    // Capacity depends on real viewport geometry, not how a tile boundary
+    // happens to intersect it. Only shrink after a real layout contraction.
+    const limit=Math.max(capacity,tiles.length);
+    while(this.slots.size+this.free.length>limit&&this.free.length){
+      const slot=this.free.pop();slot.canvas.remove();slot.canvas.width=1;slot.canvas.height=1;
+    }
+    let pending=false;
     for(const tile of tiles){
       let slot=this.slots.get(tile.start);
       if(!slot){
-        slot=this.free.pop()??{canvas:this.createCanvas()};
-        this.slots.set(tile.start,slot);this.track.append(slot.canvas);
-        slot.tile=null;slot.styleKey=null;slot.position=null;
+        slot=this.free.pop();
+        if(!slot){const canvas=this.createCanvas();slot={canvas,context:canvas.getContext('2d')};this.track.append(canvas);this.allocations++;}
+        this.slots.set(tile.start,slot);slot.canvas.hidden=false;
+        slot.tile=null;slot.styleKey=null;slot.transform=null;slot.basis=null;
         if(slot.canvas.dataset)slot.canvas.dataset.tileStart=String(tile.start);
       }
-      const x=0,y=(tile.start-origin)*stepHeight;
-      if(slot.position!==y){slot.canvas.style.transform='translate('+x+'px,'+y+'px)';slot.position=y;}
-      if(slot.tile!==tile||slot.styleKey!==styleKey){
-        const w=Math.max(1,Math.round(width*dpr)),h=Math.max(1,Math.round(tileHeight*dpr));
-        if(slot.canvas.width!==w)slot.canvas.width=w;
-        if(slot.canvas.height!==h)slot.canvas.height=h;
-        const canvasStyle=slot.canvas.style;
-        const wCss=width+'px',hCss=tileHeight+'px';
-        if(canvasStyle.width!==wCss)canvasStyle.width=wCss;
-        if(canvasStyle.height!==hCss)canvasStyle.height=hCss;
-        const context=slot.canvas.getContext('2d');
-        context.setTransform(dpr,0,0,dpr,0,0);context.clearRect(0,0,width,tileHeight);
-        paint(context,tile);
-        slot.tile=tile;slot.styleKey=styleKey;this.paints++;
+      const w=Math.max(1,Math.round(width*dpr)),h=Math.max(1,Math.round(tileHeight*dpr));
+      const resized=slot.canvas.width!==w||slot.canvas.height!==h;
+      const mustPaint=slot.tile!==tile||slot.styleKey!==styleKey||geometryChanged||resized;
+      let repaint=mustPaint,basis=slot.basis;
+      if(projection){
+        if(mustPaint)basis=projection.basis(tile);
+        // Existing pixels are projected to the new axis by CSS. Refresh
+        // very stretched glyphs only after motion has settled, with a shared
+        // one-tile budget per visual frame across all voices.
+        else if(settled){
+          const ratio=target.slope/basis.slope;
+          if(ratio<.8||ratio>1.25){
+            const desired=projection.basis(tile);
+            if(Math.abs(desired.slope/basis.slope-1)>1e-6){
+              if(projection.budget.remaining>0){projection.budget.remaining--;basis=desired;repaint=true;}
+              else pending=true;
+            }
+          }
+        }
       }
+      if(repaint){
+        if(resized){this.resizes++;if(slot.canvas.width!==w)slot.canvas.width=w;if(slot.canvas.height!==h)slot.canvas.height=h;}
+        const cs=slot.canvas.style,wCss=width+'px',hCss=tileHeight+'px';
+        if(cs.width!==wCss)cs.width=wCss;if(cs.height!==hCss)cs.height=hCss;
+        const context=slot.context;
+        context.setTransform(dpr,0,0,dpr,0,0);context.clearRect(0,0,width,tileHeight);
+        paint(context,tile,basis);
+        slot.tile=tile;slot.styleKey=styleKey;slot.basis=basis;this.paints++;
+      }
+      const y=(tile.start-origin)*stepHeight;
+      const xform=projection?pitchTransform(target,slot.basis):null;
+      const transform=xform?'translate3d('+xform.translate+'px,'+y+'px,0) scaleX('+xform.scale+')':'translate3d(0,'+y+'px,0)';
+      if(slot.transform!==transform){slot.canvas.style.transform=transform;slot.transform=transform;}
     }
-    // Keep only a tiny free list, release large backing stores otherwise.
-    while(this.free.length>1){const slot=this.free.pop();slot.canvas.width=1;slot.canvas.height=1;}
-    const translate=(origin-top)*stepHeight;
-    if(this.origin!==translate){this.track.style.transform='translate3d(0,'+translate+'px,0)';this.origin=translate;}
+    this.lastTiles=tiles;this.lastKey=styleKey;this.lastWidth=width;this.lastDpr=dpr;this.lastTileHeight=tileHeight;
+    this.lastProjection=target;this.lastSettled=settled;this.lastCapacity=capacity;this.pending=pending;
+    return pending;
   }
 }

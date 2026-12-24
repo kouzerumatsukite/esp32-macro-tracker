@@ -1702,10 +1702,9 @@ function paintRainGrid(context,tile,options){
 
 }
 
-function paintRainNotes(context,tile,{lane,laneIndex,laneCount,scale}){
+function paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection}){
   const start=tile.start,view=tile.view;
   const rowAt=row=>(row-start)*stepHeight;
-  const projection=pitchProjection(scale,lane);
   const position=(_voice,pitch)=>projection.offset+projection.slope*pitch;
   function traces(source, isComparison) {
     const count = [0, 0, 0, 0];
@@ -1793,30 +1792,42 @@ function drawRainAxis(context,width,height,dpr,lane,laneCount,scales){
   context.fillRect(0, chartAxis - 1, width, 1);
 }
 
-function displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey}){
-  const layout=JSON.stringify([width,dpr,laneCount]);
-  if(layout!==rainPitchLayout){
+function displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey,capacity}){
+  // Only a change in lane count needs new strips. Ordinary responsive
+  // resizing updates existing clips and reuses their canvas elements.
+  if(laneCount!==rainPitchLayout){
     for(const entry of rainPitchLanes)entry.motion.dispose();
     const root=$('rain-pitch-lanes');root.replaceChildren();
-    rainPitchLanes=Array.from({length:laneCount},(_,laneIndex)=>{
+    rainPitchLanes=Array.from({length:laneCount},()=>{
       const clip=document.createElement('div'),strip=document.createElement('div'),track=document.createElement('div');
       clip.className='rain-pitch-clip';strip.className='rain-pitch-strip';track.className='rain-pitch-track';
-      clip.style.left=(chartGutter+laneIndex*lane)+'px';clip.style.width=lane+'px';
       strip.append(track);clip.append(strip);root.append(clip);
-      return {motion:new RainPitchMotion(strip),pool:new RainCanvasTiles(track)};
+      return {clip,motion:new RainPitchMotion(strip),pool:new RainCanvasTiles(track),laneWidth:null};
     });
-    rainPitchLayout=layout;
+    rainPitchLayout=laneCount;
   }
-  let animating=false;
-  const visualScales=rainPitchLanes.map(({motion,pool},laneIndex)=>{
-    const scale=scales[laneIndex];
+  let animating=false,pending=false;
+  const budget={remaining:1};
+  const visualScales=rainPitchLanes.map((entry,laneIndex)=>{
+    const {clip,motion,pool}=entry,scale=scales[laneIndex];
+    if(entry.laneWidth!==lane){clip.style.left=(chartGutter+laneIndex*lane)+'px';clip.style.width=lane+'px';entry.laneWidth=lane;}
     motion.update(scale,lane,reducePitchMotion.matches);
-    pool.display(tiles,{width:lane,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey:JSON.stringify([styleKey,scale])},
-      (context,tile)=>paintRainNotes(context,tile,{lane,laneIndex,laneCount,scale}));
-    animating||=motion.active();
-    return motion.active()?projectionRange(motion.sample()):scale;
+    const moving=motion.active();animating||=moving;
+    const target=motion.to;
+    // A tile may include overscan pitches outside a static viewport's fit.
+    // Rasterize them once in a safe source range, then clip after mapping
+    // back to the animated target. No note is lost when the camera pans.
+    const basis=tile=>{
+      const ranges=tile.pitchRanges??=pitchRanges([tile.view,tile.compareView]);
+      const [low,high]=laneCount===1?(ranges.some(([lo,hi])=>hi>=lo)?unifiedPitchRange(ranges):[Infinity,-Infinity]):ranges[laneIndex];
+      const expanded=high>=low?[Math.min(scale[0],low-7),Math.max(scale[1],high+7)]:scale;
+      return pitchProjection(expanded,lane);
+    };
+    if(pool.display(tiles,{width:lane,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey,capacity,projection:{target,basis,settled:!moving,budget}},
+      (context,tile,projection)=>paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection})))pending=true;
+    return moving?projectionRange(motion.sample()):scale;
   });
-  if(animating)requestPlot();
+  if(animating||pending)requestPlot();
   return visualScales;
 }
 
@@ -1833,17 +1844,18 @@ function drawChart(){
   };
   const {tiles,view,compareView}=acquireRainWindow(live,start,end,localBase,localEnd);
   const laneCount=unifiedRain?1:4,lane=(width-chartGutter)/laneCount;
-  // Scale is derived from the actual visible window as before. If a new
-  // live pitch enlarges it, styleKey repaints the tile pool once.
+  // Pitch range changes now reproject retained pixels, not invalidate tile
+  // paint keys or allocate new backing stores.
   const scales=rainVisibleCache.unified===unifiedRain&&rainVisibleCache.scales?rainVisibleCache.scales:live&&songMode()?pitchScales(tiles.flatMap(t=>t.view),tiles.flatMap(t=>t.compareView),[]):pitchScales(view,compareView);
   rainVisibleCache.unified=unifiedRain;rainVisibleCache.scales=scales;
   chartGeometry={start,offset,lane,live,view,unified:unifiedRain};
   const top=start+offset/stepHeight;
+  const capacity=Math.ceil((height-chartAxis)/stepHeight/RAIN_TILE_ROWS)+2;
   const styleKey=JSON.stringify([width,dpr,laneCount,live,songMode(),localBase,localEnd]);
   rainCanvasTiles??=new RainCanvasTiles($('rain-tile-track'));
-  rainCanvasTiles.display(tiles,{width,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey},(context,tile)=>paintRainGrid(context,tile,{width,lane,laneCount,live,localBase,localEnd}));
+  rainCanvasTiles.display(tiles,{width,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey,capacity},(context,tile)=>paintRainGrid(context,tile,{width,lane,laneCount,live,localBase,localEnd}));
   const traceStyleKey=JSON.stringify([styleKey,rainfallMode,VOICES.map((_,voice)=>voiceMuted(voice))]);
-  const visualScales=displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey:traceStyleKey});
+  const visualScales=displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey:traceStyleKey,capacity});
   const clipHeight=height-chartAxis;
   const dimBefore=$('rain-dim-before'),dimAfter=$('rain-dim-after');
   const focused=live&&gridSongWindow;
