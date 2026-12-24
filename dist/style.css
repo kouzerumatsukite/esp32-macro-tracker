@@ -553,3 +553,25 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
   .workspace-head .tabs { gap:8px; }
   .workspace-head .tabs button { padding:0 4px; }
 }
+
+/* Spreadsheet rows are a fixed-height, recyclable viewport, not a full pattern. */
+.grid-scroll { overflow-anchor:none; }
+.tracker #tracker-rows tr:nth-child(4n+1):not(.stripe):not(.selected):not(.playing) { background:transparent; }
+.tracker #tracker-rows tr.stripe:not(.selected):not(.playing) { background:#191f29; }
+.tracker .virtual-spacer tr, .tracker .virtual-spacer td {
+  height:var(--virtual-height,0px); padding:0; border:0; background:transparent;
+}
+
+/* The rainfall's visible canvas tiles form one compositor-scrolled strip.
+   The transparent focus/axis canvas stays above them for exact hit testing. */
+#rain-tile-viewport {position:absolute;inset:55px 0 0;overflow:hidden;pointer-events:none;}
+#rain-tile-track {position:absolute;inset:0 0 auto;will-change:transform;}
+#rain-tile-track canvas {position:absolute;left:0;top:0;display:block;pointer-events:none;}
+#rainfall {position:relative;z-index:1;background:transparent;}
+#rain-marker {position:absolute;inset:0 0 auto;height:28px;background:#b8f49714;border-top:1px solid #a9e29396;will-change:transform;}
+#rain-marker span {position:absolute;inset:0 auto 0 2px;width:37px;background:#293d30;display:flex;align-items:center;justify-content:flex-end;padding-right:3px;font:12px "SFMono-Regular",Consolas,monospace;color:#c6f7af;}
+#chart-empty {z-index:2;}
+
+.tracker tbody.virtual-spacer tr {background:transparent;}
+
+.grid-scroll.follow-active #tracker-rows {will-change:transform;}

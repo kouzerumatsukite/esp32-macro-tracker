@@ -7,6 +7,8 @@ import {
 import {examples, initialProject} from './examples.mjs';
 import {BufferedStream} from './audio-buffer.mjs';
 import {occurrenceForPattern, editOrder, orderHue, transportJump} from './song-order-controls.mjs';
+import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
+import {RainFrameTiles,RainCanvasTiles,RAIN_TILE_ROWS,rainTileStarts} from './rainfall-tiles.mjs';
 
 const $ = id => document.getElementById(id);
 // Hot-path DOM updates must not invalidate style/layout for unchanged values.
@@ -92,6 +94,11 @@ let previewRowStarts = [];
 let compareRowStarts = [];
 let previewRanges = [];
 let chartGeometry;
+const rainFrames=new RainFrameTiles();
+let rainCanvasTiles=null,rainBoundsKey=null,rainAxisKey=null,rainVisibleCache=null;
+function invalidateRainTiles(){
+  rainFrames.clear();rainBoundsKey=null;rainVisibleCache=null;
+}
 let chartRequest;
 let transportPaintPending=false;
 let statusTimer;
@@ -113,6 +120,12 @@ let playOrigin = 0;
 let playOriginTick = 0;
 let lastPlayingRow = null;
 let markerGeometry=null;
+// Only the viewport plus six overscan rows is represented by real DOM cells.
+// The remaining rows are two fixed-height spacers; scrolling reuses a detached pool.
+let gridMode=null, gridEntry=null, gridRange=null;
+let gridRows=new Map(), gridPool=[], gridRowParts=new WeakMap();
+let gridViewportHeight=0, gridFollowPad=0, gridUpdating=false;
+let gridVisualOffset=0, gridVisualBody=null, appliedGridVisualOffset=NaN;
 let audioMuted = false;
 let audioMode = 'buffer';
 let audioContext;
@@ -750,11 +763,7 @@ function updateNoteEditButton() {
 }
 
 function focusPitch(row, voice) {
-  const input = playingRow(row)?.querySelector('[data-field="base"][data-voice="' + voice + '"]');
-  if (input) {
-    selectRow(row, voice, true);
-    input.focus({preventScroll: true});
-  }
+  focusSequenceCell(row, voice, 'base');
 }
 
 function renderNoteOptions() {
@@ -848,8 +857,9 @@ function macroKeysDialog() {
 }
 
 function focusSequenceCell(row, voice, field='base') {
-  const input=playingRow(row)?.querySelector('[data-field="'+field+'"][data-voice="'+voice+'"]');
-  if (input) {selectRow(row, voice, true);input.focus({preventScroll:true});}
+  if(!inRange(row,0,rowCount()-1))return;
+  selectRow(row,voice,true);
+  playingRow(row)?.querySelector('[data-field="'+field+'"][data-voice="'+voice+'"]')?.focus({preventScroll:true});
 }
 function selectMacroByKey(slot, target, write) {
   const index=project.macroKeys[slot];
@@ -911,64 +921,174 @@ function inputCell(row, field, value, voice = 0) {
     aria-label="${label}" autocomplete="off" spellcheck="false" maxlength="8" placeholder="${placeholder}" value="${value}">`;
 }
 
+function makeGridRow() {
+  const seq = tab === 'sequence';
+  const node = document.createElement('tr');
+  let body = '<th scope="row"><button class="row-select" data-row="0">000</button></th>';
+  if(seq) {
+    for(let voice=0;voice<VOICES.length;voice++){
+      const style=voiceStyle(voice);
+      body += '<td style="' + style + '">' + inputCell(0,'base','',voice) + '</td>'
+        + '<td style="' + style + '">' + inputCell(0,'macro','',voice) + '</td>'
+        + '<td class="voice-end" style="' + style + '">' + inputCell(0,'volume','',voice) + '</td>';
+    }
+  } else {
+    body += '<td><button class="mode" data-row="0" data-field="mode">ABS</button></td>'
+      + '<td>'+inputCell(0,'pitch',0)+'</td>'
+      + '<td><div class="macro-duty">'+inputCell(0,'duty',0)+'<span class="duty-meter"><i></i></span></div></td>'
+      + '<td>'+inputCell(0,'volume',0)+'</td>';
+  }
+  node.innerHTML=body;
+  gridRowParts.set(node,{
+    step:node.querySelector('.row-select'),
+    inputs:[...node.querySelectorAll('input')],
+    mode:node.querySelector('.mode'),
+    duty:node.querySelector('.duty-meter i')
+  });
+  return node;
+}
+
+function bindGridRow(node,row) {
+  const {step,inputs,mode,duty}=gridRowParts.get(node);
+  const seq=tab==='sequence', entry=gridEntry, looping=!seq||entry.loop;
+  const key=String(row);
+  if(node.dataset.row!==key){
+    node.dataset.row=key;
+    step.dataset.row=key;
+    setText(step,digits(row));
+    setAttr(step,'aria-label','Inspect step '+row);
+    setAttr(node,'aria-rowindex',row+3);
+    for(const input of inputs){
+      input.dataset.row=key;
+      const {field,voice}=input.dataset;
+      setAttr(input,'aria-label',(seq?'Voice '+(Number(voice)+1)+', ':'')+field+', step '+row);
+    }
+    if(mode){mode.dataset.row=key;setAttr(mode,'aria-label','Toggle pitch mode, step '+row);}
+  }
+  node.className=(row%4===0?'stripe ':'')+(row===selected?'selected ':'')+(row===lastPlayingRow?'playing ':'')
+    +(looping&&row===entry.loopstart?'loop-start ':'')+(looping&&row===entry.loopend-1?'loop-last':'');
+  function assign(input,value){
+    value=String(value);
+    setValue(input,'defaultValue',value);
+    setValue(input,'value',value);
+  }
+  if(seq){
+    for(let voice=0;voice<VOICES.length;voice++){
+      const trigger=entry.rows[row][voice],col=voice*3;
+      assign(inputs[col],trigger?.base!=null?trackerPitchLabel(trigger.base):'');
+      assign(inputs[col+1],trigger?.macro!=null?digits(trigger.macro,2):'');
+      assign(inputs[col+2],hexVolume(trigger?.volume));
+    }
+  }else{
+    const relative=entry.relative[row];
+    setText(mode,relative?'REL':'ABS');
+    setAttr(mode,'data-relative',relative);
+    assign(inputs[0],relative?signed(entry.pitches[row]):entry.pitches[row]);
+    assign(inputs[1],entry.duties[row]);
+    assign(inputs[2],entry.volumes[row]);
+    setStyle(duty,'--duty',entry.duties[row]/2.55+'%');
+  }
+}
+
+function refreshGridGeometry() {
+  const box=$('grid-scroll'),header=$('tracker').tHead;
+  gridViewportHeight=Math.max(stepHeight,box.clientHeight-(header?.offsetHeight||0));
+}
+
+function gridMarkerTop(row) {
+  return rowTop(row,stepHeight,gridFollowPad,$('grid-scroll').scrollTop);
+}
+
+function updateGridWindow(force=false) {
+  if(gridUpdating||!gridEntry||!$('tracker-rows'))return;
+  const box=$('grid-scroll'),body=$('tracker-rows');
+  const range=windowRows(rowCount(),stepHeight,gridFollowPad,box.scrollTop,gridViewportHeight,force?null:gridRange);
+  if(!force&&range===gridRange)return;
+  gridUpdating=true;
+  try {
+    // Keep existing nodes (and focus) for the overlapping portion, recycle the rest.
+    for(const [row,node] of gridRows){
+      if(row>=range.start&&row<range.end)continue;
+      const focused=document.activeElement;
+      if(node.contains(focused))focused.blur(); // commit the old logical row before retargeting
+      node.remove();gridRows.delete(row);gridPool.push(node);
+    }
+    let next=null;
+    for(let row=range.end-1;row>=range.start;row--){
+      let node=gridRows.get(row);
+      if(!node){
+        node=gridPool.pop()||makeGridRow();
+        bindGridRow(node,row);
+        body.insertBefore(node,next);
+        gridRows.set(row,node);
+      }else if(force)bindGridRow(node,row);
+      next=node;
+    }
+    for(const [id,count] of [['grid-before',range.start],['grid-after',rowCount()-range.end]]){
+      const spacer=$(id),height=count*stepHeight;
+      spacer.hidden=!height;
+      setStyle(spacer,'--virtual-height',height+'px');
+    }
+    // Detached pool stays bounded even if the viewport was reduced.
+    if(gridPool.length>4)gridPool.length=4;
+    gridRange=range;
+  } finally {gridUpdating=false;}
+}
+
 function renderGrid() {
   const seq = tab === 'sequence';
   const entry = bankItems()[itemIndex()];
   const table = $('tracker');
   table.className = 'tracker' + (seq ? (noteEdit ? ' note-editing' : '') : ' macro');
   table.setAttribute('aria-label', seq ? 'Sequence trigger spreadsheet' : 'Macro step spreadsheet');
+  table.setAttribute('aria-rowcount',String(rowCount()+2));
+  if(gridMode!==tab){
   const head = seq
     ? '<tr><th rowspan="2" scope="col">Step</th>' + VOICES.map((_, voice) =>
         '<th colspan="3" scope="colgroup" class="voice-head" style="' + voiceStyle(voice) + '"><button class="voice-toggle" data-header-voice="' + voice + '" aria-pressed="false">Voice ' + (voice + 1) + '</button></th>').join('')
       + '</tr><tr>' + VOICES.map(() => '<th scope="col" class="sub-head" title="Base pitch">Note</th><th scope="col" class="sub-head" title="Macro / sound effect">SFX</th><th scope="col" class="sub-head voice-end" title="Inline volume 0–F">V</th>').join('') + '</tr>'
     : '<tr><th scope="col" class="voice-head">Step</th><th scope="col">Mode</th><th scope="col">Pitch byte</th><th scope="col">Duty</th><th scope="col">Volume</th></tr>'
       + '<tr><th scope="col" class="sub-head">Index</th><th scope="col" class="sub-head">ABS / REL</th><th scope="col" class="sub-head">¼ semitone</th><th scope="col" class="sub-head">0–255</th><th scope="col" class="sub-head">0–255</th></tr>';
-  let body = '';
-  for (let row = 0; row < rowCount(); row++) {
-    const looping = !seq || entry.loop;
-    const classes = (row === selected ? ' selected' : '')
-      + (looping && row === entry.loopstart ? ' loop-start' : '')
-      + (looping && row === entry.loopend - 1 ? ' loop-last' : '');
-    body += `<tr data-row="${row}" class="${classes}"><th scope="row"><button class="row-select" data-row="${row}" aria-label="Inspect step ${row}">${digits(row)}</button></th>`;
-    if (seq) {
-      body += entry.rows[row].map((trigger, voice) => {
-        const style = voiceStyle(voice);
-        return '<td style="' + style + '">' + inputCell(row, 'base', trigger?.base != null ? trackerPitchLabel(trigger.base) : '', voice) + '</td>'
-          + '<td style="' + style + '">' + inputCell(row, 'macro', trigger?.macro != null ? digits(trigger.macro, 2) : '', voice) + '</td>'
-          + '<td class="voice-end" style="' + style + '">' + inputCell(row, 'volume', hexVolume(trigger?.volume), voice) + '</td>';
-      }).join('');
-    } else {
-      const relative = entry.relative[row];
-      body += `<td><button class="mode" data-row="${row}" data-field="mode" data-relative="${relative}" aria-label="Toggle pitch mode, step ${row}">${relative ? 'REL' : 'ABS'}</button></td>
-        <td>${inputCell(row, 'pitch', relative ? signed(entry.pitches[row]) : entry.pitches[row])}</td>
-        <td><div class="macro-duty">${inputCell(row, 'duty', entry.duties[row])}<span class="duty-meter"><i style="--duty:${entry.duties[row] / 2.55}%"></i></span></div></td>
-        <td>${inputCell(row,'volume',entry.volumes[row])}</td>`;
-    }
-    body += '</tr>';
-  }
   const columns = '<col style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(4).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col><col><col><col>');
   const spacer = seq ? '<tbody class="follow-spacer" aria-hidden="true"><tr><td colspan="13"></td></tr></tbody>' : '';
+
+    const virtual=(id)=>'<tbody class="virtual-spacer" id="'+id+'" aria-hidden="true" hidden><tr><td colspan="'+(seq?13:5)+'"></td></tr></tbody>';
+    // Macro and sequence rows use different structures; only switch the header and
+    // pool when switching tabs, not when changing the pattern within a tab.
+    table.innerHTML='<colgroup>'+columns+'</colgroup><thead>'+head+'</thead>'+spacer+virtual('grid-before')
+      +'<tbody id="tracker-rows"></tbody>'+virtual('grid-after')+spacer;
+    gridMode=tab;gridRows.clear();gridPool=[];gridRange=null;
+  }
+  if(gridEntry!==entry){
+    const focused=document.activeElement;
+    if(table.contains(focused)&&focused.closest('#tracker-rows')){
+      // The old pattern is no longer selected; do not commit a stale edit to the new one.
+      if(focused.matches('input'))focused.defaultValue=focused.value;
+      focused.blur();
+    }
+  }
+  gridEntry=entry;
   markerGeometry=null;
-  table.innerHTML = '<colgroup>' + columns + '</colgroup><thead>' + head + '</thead>' + spacer + '<tbody id="tracker-rows">' + body + '</tbody>' + spacer;
+  lastPlayingRow=null;
+  refreshGridGeometry();
+  setFollowPadding(followingRow());
+  updateGridWindow(true);
   alignVoiceScopes();
-  lastPlayingRow = null;
   updatePlayingRow(false);
+  if(followingRow())centerFollowRow(currentFrame.row,false);
   setVoiceHeads();
 }
 
 function playingRow(row) {
-  return $('tracker-rows')?.rows[row];
+  return gridRows.get(row);
 }
 
 function keepRowVisible(row) {
-  const item = playingRow(row);
-  if (!item) return;
-  const box = $('grid-scroll');
-  const header = $('tracker').tHead.offsetHeight;
-  if (item.offsetTop < box.scrollTop + header) box.scrollTop = item.offsetTop - header;
-  if (item.offsetTop + item.offsetHeight > box.scrollTop + box.clientHeight) {
-    box.scrollTop = item.offsetTop + item.offsetHeight - box.clientHeight;
-  }
+  if(!inRange(row,0,rowCount()-1))return;
+  const box=$('grid-scroll');
+  const target=ensureVisibleScroll(row,stepHeight,gridFollowPad,box.scrollTop,gridViewportHeight);
+  if(box.scrollTop!==target)box.scrollTop=target;
+  updateGridWindow();
 }
 
 function followingRow() {
@@ -981,42 +1101,41 @@ function setFollowPadding(active) {
   markerGeometry=null;
   const wasActive = box.classList.contains('follow-active');
   setClass(box,'follow-active',active);
-  if (active) {
-    const header = $('tracker').tHead.offsetHeight;
-    const pad = Math.max(0, (box.clientHeight - header - stepHeight) / 2);
-    const value = pad + 'px';
-    if (box.style.getPropertyValue('--follow-pad') !== value) box.style.setProperty('--follow-pad', value);
-  } else if (wasActive) {
+  gridFollowPad=active?Math.max(0,(gridViewportHeight-stepHeight)/2):0;
+  if(active)setStyle(box,'--follow-pad',gridFollowPad+'px');
+  else if(wasActive) {
     box.style.removeProperty('--follow-pad');
     keepRowVisible(selected);
   }
-  return wasActive !== active;
+  updateGridWindow();
+  return wasActive!==Boolean(active);
 }
 
 function centerFollowRow(row, moveSelection = true) {
-  const item = playingRow(row);
-  if (!item) return;
-  const box = $('grid-scroll');
-  const header = $('tracker').tHead.offsetHeight;
-  if (moveSelection && selected !== row) {
-    const focused = document.activeElement;
-    const field = focused?.dataset?.field;
-    const voice = focused?.dataset?.voice;
-    const wasGrid = $('tracker').contains(focused);
+  if(!inRange(row,0,rowCount()-1))return;
+  const box=$('grid-scroll');
+  const focused = document.activeElement;
+  const field = focused?.dataset?.field;
+  const voice = focused?.dataset?.voice;
+  const wasGrid = $('tracker').contains(focused);
+  const wasRowSelect=focused?.classList.contains('row-select');
+  const moved=moveSelection&&selected!==row;
+  if(moved){
     playingRow(selected)?.classList.remove('selected');
-    selected = row;
-    item.classList.add('selected');
+    selected=row;
     updateInspect();
-    // Preserve the active column for keyboard editing, but never steal focus
-    // from transport controls, dropdowns or dialogs.
-    if (wasGrid && field && voice !== undefined) {
-      item.querySelector('[data-field="' + field + '"][data-voice="' + voice + '"]')?.focus({preventScroll:true});
-    } else if (wasGrid && focused?.classList.contains('row-select')) {
-      item.querySelector('.row-select')?.focus({preventScroll:true});
-    }
   }
   markerGeometry=null;
-  box.scrollTop = item.offsetTop + item.offsetHeight / 2 - (header + (box.clientHeight-header) / 2);
+  const scroll=centerScroll(row,stepHeight,gridFollowPad,gridViewportHeight);
+  if(box.scrollTop!==scroll)box.scrollTop=scroll;
+  updateGridWindow();
+  const item=playingRow(row);
+  if(moved&&item){
+    item.classList.add('selected');
+    if(wasGrid&&field&&voice!==undefined)
+      item.querySelector('[data-field="'+field+'"][data-voice="'+voice+'"]')?.focus({preventScroll:true});
+    else if(wasGrid&&wasRowSelect)item.querySelector('.row-select')?.focus({preventScroll:true});
+  }
 }
 
 function selectRow(row, voice, follow = false) {
@@ -1102,7 +1221,7 @@ function commitCell(input) {
     note(error.message);
   }
   syncRow(row, voice);
-  for (const cell of playingRow(row).querySelectorAll(tab === 'sequence' ? '[data-voice="' + voice + '"]' : 'input')) {
+  for (const cell of playingRow(row)?.querySelectorAll(tab === 'sequence' ? '[data-voice="' + voice + '"]' : 'input') || []) {
     cell.defaultValue = cell.value;
   }
   updateInspect();
@@ -1113,6 +1232,7 @@ function pasteGrid(input, text) {
   if (lines.length < 2 && lines[0].length < 2) return false;
   const start = Number(input.dataset.row);
   const voiceStart = Number(input.dataset.voice);
+  const pastedField=input.dataset.field;
   const offset = tab === 'sequence' ? voiceStart * 3 + seqFields.indexOf(input.dataset.field) : macroFields.indexOf(input.dataset.field);
   const seq = tab === 'sequence';
   const entry = bankItems()[itemIndex()];
@@ -1144,7 +1264,8 @@ function pasteGrid(input, text) {
     }
     update(() => { Object.assign(entry, staged); }, false);
     renderGrid();
-    const nextInput = playingRow(start).querySelector('[data-field="' + input.dataset.field + '"][data-voice="' + voiceStart + '"]');
+    keepRowVisible(start);
+    const nextInput = playingRow(start)?.querySelector('[data-field="' + pastedField + '"][data-voice="' + voiceStart + '"]');
     nextInput?.focus({preventScroll: true});
     note('Pasted ' + lines.length + (lines.length === 1 ? ' row.' : ' rows.'));
   } catch (error) {
@@ -1365,6 +1486,7 @@ function simulate(pattern, length) {
 }
 
 function refreshPlot() {
+  invalidateRainTiles();
   const pattern = playbackPattern();
   const comparing = compareIndex === null ? null : playbackPattern(compareIndex);
   const length = tab === 'sequence'
@@ -1394,6 +1516,25 @@ function requestPlot() {
   });
 }
 
+// During follow-mode, move the mounted spreadsheet rows and the cached
+// Rainfall strip together using the real 60 Hz row phase. The physical
+// scrollbar still advances only once per row; no CSS timer can drift from
+// the music clock. A fractional visual offset is never used as an edit index.
+function updateGridVisualOffset() {
+  gridVisualOffset = followingRow() && currentFrame?.rowFrames > 0
+    ? stepHeight * currentFrame.frameInRow / currentFrame.rowFrames : 0;
+  const body=$('tracker-rows');
+  if(body){
+    const transform=gridVisualOffset?'translate3d(0px, '+(-gridVisualOffset)+'px, 0px)':'';
+    // CSSOM normalizes fractional precision: cache the input string instead
+    // of assigning the style over and over on repeated paints of one tick.
+    if(body!==gridVisualBody||appliedGridVisualOffset!==gridVisualOffset){
+      gridVisualBody=body;appliedGridVisualOffset=gridVisualOffset;
+      body.style.transform=transform;
+    }
+  }
+}
+
 function liveWindow() {
   const centered = followingRow();
   let start = Math.max(0, plotRow(currentFrame) - Math.floor(visibleRows() / 3));
@@ -1402,10 +1543,9 @@ function liveWindow() {
     // Between row changes the marker is stationary. Geometry is invalidated
     // by scroll/resize, rebuilding the grid, and the follow-mode centering code.
     if(!markerGeometry||markerGeometry.row!==currentFrame.row){
-      const grid=$('grid-scroll'),header=$('tracker').tHead.offsetHeight;
-      markerGeometry={row:currentFrame.row,top:playingRow(currentFrame.row).getBoundingClientRect().top-grid.getBoundingClientRect().top-header};
+      markerGeometry={row:currentFrame.row,top:gridMarkerTop(currentFrame.row)};
     }
-    const markerTop=markerGeometry.top;
+    const markerTop=markerGeometry.top-gridVisualOffset;
     const preceding = Math.ceil(markerTop / stepHeight);
     start = plotRow(currentFrame) - preceding;
     offset = preceding * stepHeight - markerTop;
@@ -1415,20 +1555,50 @@ function liveWindow() {
     localEnd = localBase + (songMode() ? songPatternEnd(currentPattern()) : rowCount());
   }
   const end = start + visibleRows() + 2;
-  const inView = frame => plotRow(frame) >= start && plotRow(frame) < end
-    && (localBase === null || (plotRow(frame) >= localBase && plotRow(frame) < localEnd));
-  const view = frames.filter(inView);
-  const compareView = compareFrames.filter(inView);
-  const futureClock = copyClock(clock);
-  const futureCompare = copyClock(compareClock);
-  const futureEnd = localEnd === null ? end : Math.min(end, localEnd);
-  while (futureClock.sequenceIndex < futureEnd && (tab === 'sequence' || futureClock.tick < futureEnd)) {
-    const frame = advancePlayback(futureClock);
-    if (inView(frame)) view.push(frame);
-    const other = advanceComparison(futureCompare);
-    if (other && inView(other)) compareView.push(other);
+  return {start,offset,localBase,localEnd,end};
+}
+
+function liveTileSource(first,last,localBase,localEnd){
+  const inRange=frame=>plotRow(frame)>=first&&plotRow(frame)<last&&
+    (localBase===null||(plotRow(frame)>=localBase&&plotRow(frame)<localEnd));
+  const view=frames.filter(inRange),compareView=compareFrames.filter(inRange);
+  // Simulate forward from the transport's actual macro state, never a fresh
+  // clock per tile or pattern. Background audio and held macros remain exact.
+  const futureClock=copyClock(clock),futureCompare=copyClock(compareClock);
+  const futureEnd=localEnd===null?last:Math.min(last,localEnd);
+  while(futureClock.sequenceIndex<futureEnd){
+    const frame=advancePlayback(futureClock);
+    if(inRange(frame))view.push(frame);
+    const other=advanceComparison(futureCompare);
+    if(other&&inRange(other))compareView.push(other);
   }
-  return {start, offset, localBase, localEnd, view, compareView};
+  return {view,compareView};
+}
+function previewTileSource(first,last){
+  const slice=(source,starts)=>source.slice(starts[Math.max(0,Math.min(first,starts.length-1))]??0,starts[Math.max(0,Math.min(last,starts.length-1))]??0);
+  return {view:slice(preview,previewRowStarts),compareView:slice(comparePreview,compareRowStarts)};
+}
+function acquireRainWindow(live,start,end,localBase,localEnd){
+  const boundsKey=JSON.stringify([live,tab,localBase,localEnd,transportPatternIndex,transportCompareIndex]);
+  if(boundsKey!==rainBoundsKey){rainFrames.clear();rainBoundsKey=boundsKey;rainVisibleCache=null;}
+  // A buffered audio tick may be newer than our forecast. Detect any mismatch
+  // (normally edits already invalidate via refreshPlot()) without painting.
+  if(live){
+    rainFrames.accept(frames.at(-1),plotRow);
+    rainFrames.accept(compareFrames.at(-1),plotRow,true);
+  }
+  const starts=rainTileStarts(start,end);
+  const tiles=rainFrames.acquire(starts,(first,last)=>live?liveTileSource(first,last,localBase,localEnd):previewTileSource(first,last),plotRow);
+  // Only form the visible row list / scales for a changed window, not every
+  // macro tick. Tile identity changes on seeks, edits and prediction mismatch.
+  const cache=rainVisibleCache;
+  if(cache&&cache.start===start&&cache.end===end&&tiles.length===cache.tiles.length&&tiles.every((tile,i)=>tile===cache.tiles[i]))return cache;
+  const view=[],compareView=[];
+  for(const tile of tiles){
+    for(const frame of tile.view)if(plotRow(frame)>=start&&plotRow(frame)<end)view.push(frame);
+    for(const frame of tile.compareView)if(plotRow(frame)>=start&&plotRow(frame)<end)compareView.push(frame);
+  }
+  return rainVisibleCache={start,end,tiles,view,compareView,unified:unifiedRain,scales:pitchScales(view,compareView)};
 }
 
 function pitchRanges(sources, initial = []) {
@@ -1453,43 +1623,16 @@ function pitchScales(view, compareView) {
   });
 }
 
-function drawChart() {
-  requestScope();
-  const canvas = $('rainfall');
-  const rect = canvasSize(canvas);
-  if (!rect.width || !rect.height) return;
-  const dpr = window.devicePixelRatio || 1;
-  const width = rect.width;
-  const height = rect.height;
-  if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-  }
-  const context = canvas.getContext('2d');
-  context.setTransform(dpr, 0, 0, dpr, 0, 0);
-  context.clearRect(0, 0, width, height);
-  const live = tab === 'sequence' && currentFrame !== null;
-  const staticRows = Math.ceil((height - chartAxis + chartOffset) / stepHeight);
-  const {start, offset, localBase, localEnd, view, compareView} = live ? liveWindow() : {
-    start: chartStart, offset:chartOffset, localBase:null, localEnd:null,
-    view: preview.slice(previewRowStarts[chartStart], previewRowStarts[Math.min(chartStart+staticRows,previewRowStarts.length-1)]),
-    compareView: comparePreview.slice(compareRowStarts[chartStart],compareRowStarts[Math.min(chartStart+staticRows,compareRowStarts.length-1)])
+function paintRainTile(context,tile,options){
+  const {width,lane,laneCount,scales,live,localBase,localEnd}=options;
+  const height=RAIN_TILE_ROWS*stepHeight, rows=RAIN_TILE_ROWS,start=tile.start,view=tile.view;
+  const rowAt=tick=>(tick-start)*stepHeight;
+  const position=(voice,pitch)=>{
+    const [low,high]=scales[unifiedRain?0:voice];
+    return chartGutter+lane*(unifiedRain?0:voice)+9+(lane-18)*(pitch-low)/(high-low);
   };
-  const rows = Math.ceil((height - chartAxis + offset) / stepHeight);
-  const laneCount=unifiedRain?1:4;
-  const lane = (width - chartGutter) / laneCount;
-  chartGeometry = {start, offset, lane, live, view, unified:unifiedRain};
-  const rowAt = tick => chartAxis + (tick - start) * stepHeight - offset;
-  const scales = pitchScales(view, compareView);
-  const position = (voice, pitch) => {
-    const [low, high] = scales[unifiedRain?0:voice];
-    return chartGutter + lane * (unifiedRain?0:voice) + 9 + (lane - 18) * (pitch - low) / (high - low);
-  };
-
-  context.save();
-  context.beginPath();
-  context.rect(0, chartAxis, width, height - chartAxis);
-  context.clip();
+  // Match the original dark lane/grid background and note shading.
+  context.fillStyle='#13171e';context.fillRect(0,0,width,height);
   for (let v = 0; v < laneCount; v++) {
     if (v % 2 === 0) {
       context.fillStyle = '#171c25';
@@ -1507,15 +1650,17 @@ function drawChart() {
   context.font = '12px "SFMono-Regular", Consolas, monospace';
   context.textAlign = 'right';
   context.textBaseline = 'middle';
+  const rowFrames=new Map();
+  if(live&&songMode())for(const frame of view)if(!rowFrames.has(plotRow(frame)))rowFrames.set(plotRow(frame),frame);
   for (let i = 0; i < rows; i++) {
     const tick = start + i;
     const y = Math.round(rowAt(tick)) + .5;
-    const songFrame = live && songMode() ? view.find(frame => plotRow(frame) === tick) : null;
+    const songFrame = live && songMode() ? rowFrames.get(tick) : null;
     if (localBase !== null && (tick < localBase || tick >= localEnd)) continue;
     const localRow = localBase !== null ? tick - localBase : songFrame?.row ?? tick;
     const patternBoundary = songFrame?.row === 0 && songFrame.patternIndex != null;
     const strong = patternBoundary || localRow % 4 === 0;
-    if (i > 0) {
+    {
       context.strokeStyle = patternBoundary ? '#8cc5ad' : strong ? '#354050' : '#252d3a';
       context.beginPath();
       context.moveTo(strong ? 0 : chartGutter, y);
@@ -1526,22 +1671,6 @@ function drawChart() {
       context.fillStyle = patternBoundary ? '#8cc5ad' : '#a5b0c3';
       context.fillText(patternBoundary ? patternId(songFrame.patternIndex) : digits(localRow), chartGutter - 8, y + stepHeight / 2);
     }
-  }
-
-  const marker = live ? plotRow(currentFrame) : selected;
-  if (marker >= start && marker < start + rows) {
-    const y = rowAt(marker);
-    context.fillStyle = '#b8f49714';
-    context.fillRect(0, y, width, stepHeight);
-    context.strokeStyle = '#a9e29396';
-    context.beginPath();
-    context.moveTo(chartGutter, Math.round(y) + .5);
-    context.lineTo(width, Math.round(y) + .5);
-    context.stroke();
-    context.fillStyle = '#293d30';
-    context.fillRect(2, y + 1, chartGutter - 5, stepHeight - 2);
-    context.fillStyle = '#c6f7af';
-    context.fillText(live && songMode() && currentFrame.row != null ? digits(currentFrame.row) : digits(marker), chartGutter - 8, y + stepHeight / 2);
   }
 
   function traces(source, isComparison) {
@@ -1590,9 +1719,18 @@ function drawChart() {
     return count.some(Boolean);
   }
 
-  const visible = traces(view, false);
-  const compared = traces(compareView, true);
-  context.restore();
+  traces(view,false);traces(tile.compareView,true);
+}
+
+function drawRainAxis(context,width,height,dpr,lane,laneCount,scales){
+  const canvas=$('rainfall');
+  const pixelWidth=Math.round(width*dpr),pixelHeight=Math.round(height*dpr);
+  const axisKey=JSON.stringify([width,height,dpr,laneCount,scales]);
+  if(axisKey===rainAxisKey&&canvas.width===pixelWidth&&canvas.height===pixelHeight)return;
+  rainAxisKey=axisKey;
+  if(canvas.width!==pixelWidth)canvas.width=pixelWidth;
+  if(canvas.height!==pixelHeight)canvas.height=pixelHeight;
+  context.setTransform(dpr,0,0,dpr,0,0);context.clearRect(0,0,width,height);
   context.fillStyle = '#202631';
   context.fillRect(0, 0, width, chartAxis);
   context.textBaseline = 'middle';
@@ -1618,7 +1756,41 @@ function drawChart() {
   context.fillStyle = '#354050';
   context.fillRect(0, 30, width, 1);
   context.fillRect(0, chartAxis - 1, width, 1);
-  setValue($('chart-empty'),'hidden',visible||compared);
+}
+
+function drawChart(){
+  requestScope();
+  updateGridVisualOffset();
+  const canvas=$('rainfall'),rect=canvasSize(canvas);
+  if(!rect.width||!rect.height)return;
+  const dpr=window.devicePixelRatio||1,width=rect.width,height=rect.height;
+  const live=tab==='sequence'&&currentFrame!==null;
+  const staticRows=Math.ceil((height-chartAxis+chartOffset)/stepHeight);
+  const {start,offset,localBase,localEnd,end}=live?liveWindow():{
+    start:chartStart,offset:chartOffset,localBase:null,localEnd:null,end:chartStart+staticRows+1
+  };
+  const {tiles,view,compareView}=acquireRainWindow(live,start,end,localBase,localEnd);
+  const laneCount=unifiedRain?1:4,lane=(width-chartGutter)/laneCount;
+  // Scale is derived from the actual visible window as before. If a new
+  // live pitch enlarges it, styleKey repaints the tile pool once.
+  const scales=rainVisibleCache.unified===unifiedRain&&rainVisibleCache.scales?rainVisibleCache.scales:pitchScales(view,compareView);
+  rainVisibleCache.unified=unifiedRain;rainVisibleCache.scales=scales;
+  chartGeometry={start,offset,lane,live,view,unified:unifiedRain};
+  const styleKey=JSON.stringify([width,dpr,laneCount,scales,rainfallMode,VOICES.map((_,voice)=>voiceMuted(voice)),live,songMode(),localBase,localEnd]);
+  rainCanvasTiles??=new RainCanvasTiles($('rain-tile-track'));
+  rainCanvasTiles.display(tiles,{width,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top:start+offset/stepHeight,styleKey},(context,tile)=>paintRainTile(context,tile,{width,lane,laneCount,scales,live,localBase,localEnd}));
+  drawRainAxis(canvas.getContext('2d'),width,height,dpr,lane,laneCount,scales);
+  const marker=live?plotRow(currentFrame):selected;
+  const rows=Math.ceil((height-chartAxis+offset)/stepHeight);
+  const markerEl=$('rain-marker');
+  setValue(markerEl,'hidden',marker<start||marker>=start+rows);
+  if(!markerEl.hidden){
+    setValue(markerEl.style,'transform','translate3d(0px, '+((marker-start)*stepHeight-offset)+'px, 0px)');
+    setText(markerEl.firstElementChild,live&&songMode()&&currentFrame.row!=null?digits(currentFrame.row):digits(marker));
+  }
+  const active=source=>source.some(frame=>frame.voices.some(sample=>sample?.duty&&sample.volume!==0));
+  if(rainVisibleCache.hasActive===undefined)rainVisibleCache.hasActive=active(view)||active(compareView);
+  setValue($('chart-empty'),'hidden',rainVisibleCache.hasActive);
   const shown = live ? currentFrame : preview[previewRowStarts[selected]];
   meterFrame = currentFrame ?? shown;
   meterScales = scales;
@@ -1631,7 +1803,6 @@ function drawChart() {
     ? tab === 'macro' ? 'Macro step ' + digits(chartCursor(shown) ?? 0) : (songMode() && shown.patternIndex != null ? patternId(shown.patternIndex) + ' · ' : '') + 'Tick ' + digits(shown.tick, 4)
     : (tab === 'macro' ? 'Macro' : 'Sequence') + ' preview · ' + digits(start) + '–' + digits(start + Math.max(0, (view.length ? plotRow(view.at(-1)) - start : 0))));
 }
-
 function followSongPattern() {
   if (!songMode() || currentFrame?.patternIndex == null || currentFrame.patternIndex === patternIndex) return;
   patternIndex = currentFrame.patternIndex;
@@ -2243,6 +2414,7 @@ function togglePlay() {
 }
 
 function resetTransport(draw = true) {
+  invalidateRainTiles();
   clearInterval(timer);
   playing = false;
   stopAuditions();
@@ -2515,6 +2687,7 @@ $('tracker').addEventListener('keydown', event => {
   const row=Math.max(0,Math.min(rowCount()-1,Number(target.dataset.row)+direction));
   const selector=target.dataset.field?'[data-field="'+target.dataset.field+'"]':'.row-select';
   const voice=target.dataset.voice===undefined?'':'[data-voice="'+target.dataset.voice+'"]';
+  keepRowVisible(row);
   const next=playingRow(row)?.querySelector(selector+voice);
   next?.focus({preventScroll:true});if (!seq && next?.tagName==='INPUT') next.select();
 });
@@ -2529,6 +2702,7 @@ function syncChartScroll() {
 
 $('grid-scroll').addEventListener('scroll', () => {
   markerGeometry=null;
+  updateGridWindow();
   syncChartScroll();
   if ($('grid-scroll').scrollLeft !== lastScopeScrollLeft) alignVoiceScopes();
 });
@@ -2723,6 +2897,8 @@ document.addEventListener('visibilitychange', () => {
 });
 new ResizeObserver(() => {
   markerGeometry=null;
+  refreshGridGeometry();
+  updateGridWindow();
   if (followingRow()) { setFollowPadding(true); centerFollowRow(currentFrame.row); }
   syncChartScroll(); requestPlot();
 }).observe($('grid-scroll'));
