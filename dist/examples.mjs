@@ -322,6 +322,7 @@ export const uploadedExamples=Object.freeze([
   {id:'kouzy-theme', title:"Peek! (Kouzy's Theme)", kind:'Music', description:'By Claude · for a shy-smug golden fox whose glasses keep slipping.', meta:['7 patterns','5 frames/row','Editable project'], load:async()=> (await import('./kouzy-theme.mjs')).kouzyTheme()},
   {id:'no-bar-twice', title:'No Bar Twice', kind:'Music', description:'By Claude · 48 bars, with a four-note cell constantly transformed rather than repeated.', meta:['12 patterns','7 frames/row','Editable project'], load:async()=> (await import('./no-bar-twice.mjs')).noBarTwice()},
   {id:'neon-tail',title:'Neon Tail',kind:'Music',description:'By Claude · 174 BPM drum and bass, with Reese-style bass and 960 Hz percussion.',meta:['960 Hz','18 patterns','Variable macro rates'],load:async()=> (await import('./neon-tail.mjs')).neonTail()},
+  {id:'afterglow',title:'Afterglow',kind:'Music',description:'By Claude · 132 BPM two-step garage, the morning after Neon Tail.',meta:['1920 Hz','26 patterns','Variable macro rates'],load:async()=> (await import('./afterglow.mjs')).afterglow()},
   {id:'hat-lab-v1',title:'Hat Lab v1',kind:'Experiment',description:'By Claude · original 60 Hz PWM hat comparisons, isolated and in beats.',meta:['60 Hz','10 patterns','20 macros'],load:async()=>{
     const response=await fetch(new URL('./hat-lab-v1.json',import.meta.url));
     if(!response.ok)throw new Error('Hat Lab v1 data could not be loaded.');
@@ -337,5 +338,6 @@ export const uploadedExamples=Object.freeze([
     if(!response.ok)throw new Error('Hat Lab v3 data could not be loaded.');
     return await response.json();
   }},
-  {id:'rain-cafe',title:'Rainy Café',kind:'Music',description:'By Claude · a song using the adjustable engine clock and macro dividers.',meta:['960 Hz','18 patterns','Variable macro rates'],load:async()=> (await import('./rain-cafe.mjs')).rainyCafe()}
+  {id:'rain-cafe',title:'Rainy Café',kind:'Music',description:'By Claude · a song using the adjustable engine clock and macro dividers.',meta:['960 Hz','18 patterns','Variable macro rates'],load:async()=> (await import('./rain-cafe.mjs')).rainyCafe()},
+  {id:'rain-cafe-v2',title:'Rainy Café v2',kind:'Music',description:'By Claude · second edition, with 1920 Hz rain and chained noise macros.',meta:['1920 Hz','18 patterns','Variable macro rates'],load:async()=> (await import('./rain-cafe-v2.mjs')).rainyCafe()}
 ]);

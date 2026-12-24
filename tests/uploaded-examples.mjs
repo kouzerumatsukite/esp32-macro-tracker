@@ -10,7 +10,9 @@ const expected=[
  ['marble-run','Marble Run','marbleRun','58a434b8528c5438ca0cbed88e26486d6167e327fb0a8d288805c10eb4049f7f'],
  ['kouzy-theme',"Peek! (Kouzy's Theme)",'kouzyTheme','d32f0a249b853704b73d664fad8c0c601d9712d54a88272d75deb99edd1ae277'],
  ['no-bar-twice','No Bar Twice','noBarTwice','bb774cfbb88b7e47c47c4647c031cae7f2a48c8769910a1ee93643882532bdc6'],
- ['neon-tail','Neon Tail','neonTail','bc89f69ff5f849220e7352a4b99acf2ad56d8960f1b4a16e726a48c8d484f03e']
+ ['neon-tail','Neon Tail','neonTail','bc89f69ff5f849220e7352a4b99acf2ad56d8960f1b4a16e726a48c8d484f03e'],
+ ['rain-cafe-v2','Rainy Café v2','rainyCafe','b482821afa6d36b00933bd35829bf810b5eaa7aea548815144bb8daac65bb982'],
+ ['afterglow','Afterglow','afterglow','923a7b7f90a1b88eaba226dfe86496ace6ccee4b70df96c8f3f26c4ed317181d']
 ];
 assert.equal(uploadedExamples.length,expected.length+4);
 assert.equal(new Set([...examples,...uploadedExamples].map(e=>e.id)).size,examples.length+uploadedExamples.length);
@@ -68,4 +70,4 @@ assert.equal(createHash('sha256').update(cafe).digest('hex'),'e7666daf3b214b50c5
 assert.match(cafe.toString('utf8'),/export function rainyCafe\(/);
 assert.match(cafe.toString('utf8'),/timingHz:960,framesPerRow:31,tempo:151/);
 assert.equal(initialProject().name,'The Long Way Home');
-console.log('PASS: 8 byte-identical uploaded example sources, unique credited lazy catalog entries, unchanged default project');
+console.log('PASS: 10 byte-identical uploaded example sources, unique credited lazy catalog entries, unchanged default project');
