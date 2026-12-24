@@ -12,7 +12,7 @@ const expected=[
  ['no-bar-twice','No Bar Twice','noBarTwice','bb774cfbb88b7e47c47c4647c031cae7f2a48c8769910a1ee93643882532bdc6'],
  ['neon-tail','Neon Tail','neonTail','bc89f69ff5f849220e7352a4b99acf2ad56d8960f1b4a16e726a48c8d484f03e']
 ];
-assert.equal(uploadedExamples.length,expected.length+3);
+assert.equal(uploadedExamples.length,expected.length+4);
 assert.equal(new Set([...examples,...uploadedExamples].map(e=>e.id)).size,examples.length+uploadedExamples.length);
 for(const [id,title,fn,digest] of expected){
  const item=uploadedExamples.find(e=>e.id===id);
@@ -49,6 +49,17 @@ assert.equal(valid2.name,'Hat Lab v2');assert.equal(valid2.artist,'Claude');
 assert.equal(valid2.timingHz,960);assert.equal(valid2.framesPerRow,32);
 assert.equal(valid2.patterns.length,14);assert.equal(valid2.macros.length,44);
 assert.deepEqual(valid2.macros.map(m=>m.rate),v2.macros.map(m=>m.rate??1));
+const hat3=uploadedExamples.find(e=>e.id==='hat-lab-v3');
+assert.equal(hat3.title,'Hat Lab v3');assert.equal(hat3.kind,'Experiment');
+assert.match(hat3.description,/By Claude/);
+const v3bytes=readFileSync(new URL('../dist/hat-lab-v3.json',import.meta.url));
+assert.equal(createHash('sha256').update(v3bytes).digest('hex'),'e58ff2cc29c78e0af9c39647b7d45b00b180ef720be6c08945c961ee4f82bec0');
+const v3=JSON.parse(v3bytes.toString('utf8')),valid3=projectFromJSON(v3);
+assert.equal(valid3.name,'Hat Lab v3');assert.equal(valid3.artist,'Claude');
+assert.equal(valid3.timingHz,1920);assert.equal(valid3.framesPerRow,64);
+assert.equal(valid3.patterns.length,20);assert.equal(valid3.macros.length,89);
+assert.deepEqual(valid3.macros.map(m=>m.rate),v3.macros.map(m=>m.rate??1));
+assert.equal(valid3.patterns.filter(p=>p.name.startsWith('Blind test')).length,6);
 const rain=uploadedExamples.find(e=>e.id==='rain-cafe');
 assert.equal(rain.title,'Rainy Café');assert.equal(rain.kind,'Music');
 assert.match(rain.description,/By Claude/);
@@ -57,4 +68,4 @@ assert.equal(createHash('sha256').update(cafe).digest('hex'),'e7666daf3b214b50c5
 assert.match(cafe.toString('utf8'),/export function rainyCafe\(/);
 assert.match(cafe.toString('utf8'),/timingHz:960,framesPerRow:31,tempo:151/);
 assert.equal(initialProject().name,'The Long Way Home');
-console.log('PASS: 7 byte-identical uploaded example sources, unique credited lazy catalog entries, unchanged default project');
+console.log('PASS: 8 byte-identical uploaded example sources, unique credited lazy catalog entries, unchanged default project');

@@ -332,5 +332,10 @@ export const uploadedExamples=Object.freeze([
     if(!response.ok)throw new Error('Hat Lab v2 data could not be loaded.');
     return await response.json();
   }},
+  {id:'hat-lab-v3',title:'Hat Lab v3',kind:'Experiment',description:'By Claude · 960 versus 1920 Hz PWM hats, loose timing, matched loudness and a blind test.',meta:['1920 Hz','20 patterns','89 macros'],load:async()=>{
+    const response=await fetch(new URL('./hat-lab-v3.json',import.meta.url));
+    if(!response.ok)throw new Error('Hat Lab v3 data could not be loaded.');
+    return await response.json();
+  }},
   {id:'rain-cafe',title:'Rainy Café',kind:'Music',description:'By Claude · a song using the adjustable engine clock and macro dividers.',meta:['960 Hz','18 patterns','Variable macro rates'],load:async()=> (await import('./rain-cafe.mjs')).rainyCafe()}
 ]);
