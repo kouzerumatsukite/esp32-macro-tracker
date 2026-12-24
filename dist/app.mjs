@@ -10,6 +10,7 @@ import {occurrenceForPattern, editOrder, orderHue, transportJump} from './song-o
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
 import {songWindow,songWindowRow,seekHistory} from './song-window.mjs';
 import {RainFrameTiles,RainCanvasTiles,RAIN_TILE_ROWS,rainTileStarts} from './rainfall-tiles.mjs';
+import {RainPitchMotion,pitchProjection,projectionRange} from './rainfall-pitch.mjs';
 
 const $ = id => document.getElementById(id);
 // Hot-path DOM updates must not invalidate style/layout for unchanged values.
@@ -96,6 +97,9 @@ let compareRowStarts = [];
 let previewRanges = [];
 let chartGeometry;
 const rainFrames=new RainFrameTiles();
+let rainPitchLanes=[],rainPitchLayout=null;
+const reducePitchMotion=matchMedia('(prefers-reduced-motion: reduce)');
+reducePitchMotion.addEventListener('change',()=>requestPlot());
 let rainCanvasTiles=null,rainBoundsKey=null,rainAxisKey=null,rainVisibleCache=null;
 function invalidateRainTiles(){
   rainFrames.clear();rainBoundsKey=null;rainVisibleCache=null;
@@ -1662,14 +1666,10 @@ function pitchScales(view, compareView,initial=previewRanges) {
   });
 }
 
-function paintRainTile(context,tile,options){
-  const {width,lane,laneCount,scales,live,localBase,localEnd}=options;
+function paintRainGrid(context,tile,options){
+  const {width,lane,laneCount,live,localBase,localEnd}=options;
   const height=RAIN_TILE_ROWS*stepHeight, rows=RAIN_TILE_ROWS,start=tile.start,view=tile.view;
   const rowAt=tick=>(tick-start)*stepHeight;
-  const position=(voice,pitch)=>{
-    const [low,high]=scales[unifiedRain?0:voice];
-    return chartGutter+lane*(unifiedRain?0:voice)+9+(lane-18)*(pitch-low)/(high-low);
-  };
   // Match the original dark lane/grid background and note shading.
   context.fillStyle='#13171e';context.fillRect(0,0,width,height);
   for (let v = 0; v < laneCount; v++) {
@@ -1712,9 +1712,17 @@ function paintRainTile(context,tile,options){
     }
   }
 
+}
+
+function paintRainNotes(context,tile,{lane,laneIndex,laneCount,scale}){
+  const start=tile.start,view=tile.view;
+  const rowAt=row=>(row-start)*stepHeight;
+  const projection=pitchProjection(scale,lane);
+  const position=(_voice,pitch)=>projection.offset+projection.slope*pitch;
   function traces(source, isComparison) {
     const count = [0, 0, 0, 0];
     for (let voice = 0; voice < 4; voice++) {
+      if(laneCount!==1&&voice!==laneIndex)continue;
       const laneOpacity = voiceMuted(voice) ? .18 : 1;
       for (const frame of source) {
         const sample = frame.voices[voice];
@@ -1764,7 +1772,7 @@ function paintRainTile(context,tile,options){
 function drawRainAxis(context,width,height,dpr,lane,laneCount,scales){
   const canvas=$('rainfall');
   const pixelWidth=Math.round(width*dpr),pixelHeight=Math.round(height*dpr);
-  const axisKey=JSON.stringify([width,height,dpr,laneCount,scales]);
+  const axisKey=JSON.stringify([width,height,dpr,laneCount,scales.map(([low,high])=>[Math.max(0,Math.floor(low)),Math.min(255,Math.ceil(high))])]);
   if(axisKey===rainAxisKey&&canvas.width===pixelWidth&&canvas.height===pixelHeight)return;
   rainAxisKey=axisKey;
   if(canvas.width!==pixelWidth)canvas.width=pixelWidth;
@@ -1797,6 +1805,33 @@ function drawRainAxis(context,width,height,dpr,lane,laneCount,scales){
   context.fillRect(0, chartAxis - 1, width, 1);
 }
 
+function displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey}){
+  const layout=JSON.stringify([width,dpr,laneCount]);
+  if(layout!==rainPitchLayout){
+    for(const entry of rainPitchLanes)entry.motion.dispose();
+    const root=$('rain-pitch-lanes');root.replaceChildren();
+    rainPitchLanes=Array.from({length:laneCount},(_,laneIndex)=>{
+      const clip=document.createElement('div'),strip=document.createElement('div'),track=document.createElement('div');
+      clip.className='rain-pitch-clip';strip.className='rain-pitch-strip';track.className='rain-pitch-track';
+      clip.style.left=(chartGutter+laneIndex*lane)+'px';clip.style.width=lane+'px';
+      strip.append(track);clip.append(strip);root.append(clip);
+      return {motion:new RainPitchMotion(strip),pool:new RainCanvasTiles(track)};
+    });
+    rainPitchLayout=layout;
+  }
+  let animating=false;
+  const visualScales=rainPitchLanes.map(({motion,pool},laneIndex)=>{
+    const scale=scales[laneIndex];
+    motion.update(scale,lane,reducePitchMotion.matches);
+    pool.display(tiles,{width:lane,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey:JSON.stringify([styleKey,scale])},
+      (context,tile)=>paintRainNotes(context,tile,{lane,laneIndex,laneCount,scale}));
+    animating||=motion.active();
+    return motion.active()?projectionRange(motion.sample()):scale;
+  });
+  if(animating)requestPlot();
+  return visualScales;
+}
+
 function drawChart(){
   requestScope();
   updateGridVisualOffset();
@@ -1815,9 +1850,12 @@ function drawChart(){
   const scales=rainVisibleCache.unified===unifiedRain&&rainVisibleCache.scales?rainVisibleCache.scales:live&&songMode()?pitchScales(tiles.flatMap(t=>t.view),tiles.flatMap(t=>t.compareView),[]):pitchScales(view,compareView);
   rainVisibleCache.unified=unifiedRain;rainVisibleCache.scales=scales;
   chartGeometry={start,offset,lane,live,view,unified:unifiedRain};
-  const styleKey=JSON.stringify([width,dpr,laneCount,scales,rainfallMode,VOICES.map((_,voice)=>voiceMuted(voice)),live,songMode(),localBase,localEnd]);
+  const top=start+offset/stepHeight;
+  const styleKey=JSON.stringify([width,dpr,laneCount,live,songMode(),localBase,localEnd]);
   rainCanvasTiles??=new RainCanvasTiles($('rain-tile-track'));
-  rainCanvasTiles.display(tiles,{width,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top:start+offset/stepHeight,styleKey},(context,tile)=>paintRainTile(context,tile,{width,lane,laneCount,scales,live,localBase,localEnd}));
+  rainCanvasTiles.display(tiles,{width,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey},(context,tile)=>paintRainGrid(context,tile,{width,lane,laneCount,live,localBase,localEnd}));
+  const traceStyleKey=JSON.stringify([styleKey,rainfallMode,VOICES.map((_,voice)=>voiceMuted(voice))]);
+  const visualScales=displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey:traceStyleKey});
   const clipHeight=height-chartAxis;
   const dimBefore=$('rain-dim-before'),dimAfter=$('rain-dim-after');
   const focused=live&&gridSongWindow;
@@ -1828,7 +1866,7 @@ function drawChart(){
     setStyle(dimBefore,'transform','scaleY('+(clipHeight>0?(top/clipHeight).toFixed(6):0)+')');
     setStyle(dimAfter,'transform','scaleY('+(clipHeight>0?((clipHeight-bottom)/clipHeight).toFixed(6):0)+')');
   }
-  drawRainAxis(canvas.getContext('2d'),width,height,dpr,lane,laneCount,scales);
+  drawRainAxis(canvas.getContext('2d'),width,height,dpr,lane,laneCount,visualScales);
   const marker=live?plotRow(currentFrame):selected;
   const rows=Math.ceil((height-chartAxis+offset)/stepHeight);
   const markerEl=$('rain-marker');
@@ -1842,7 +1880,7 @@ function drawChart(){
   setValue($('chart-empty'),'hidden',rainVisibleCache.hasActive);
   const shown = live ? currentFrame : preview[previewRowStarts[selected]];
   meterFrame = currentFrame ?? shown;
-  meterScales = scales;
+  meterScales = visualScales;
   setClass($('rain-voices'),'unified-meters',unifiedRain);
   updateVoiceMeters(shown);
   setValue($('legend-key'),'className','duty-key '+(rainfallMode==='default'?(compareIndex!==null?'compare':''):rainfallMode==='voice'?'sat-key':'hue-key'));

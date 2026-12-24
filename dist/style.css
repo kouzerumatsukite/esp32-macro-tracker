@@ -584,3 +584,11 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .rain-context-dim { position:absolute; inset:0; background:rgba(17,22,29,.57); pointer-events:none; will-change:transform; }
 #rain-dim-before { transform-origin:top; }
 #rain-dim-after { transform-origin:bottom; }
+
+/* Pitch motion is independent of the fixed lane dividers, gutter and
+   vertically translated time tiles. Each lane clips its moving notes. */
+#rain-pitch-lanes {position:absolute;inset:0;pointer-events:none;}
+.rain-pitch-clip {position:absolute;top:0;bottom:0;overflow:hidden;}
+.rain-pitch-strip {position:absolute;inset:0;transform-origin:0 0;will-change:transform;}
+.rain-pitch-track {position:absolute;inset:0 0 auto;will-change:transform;}
+.rain-pitch-track canvas {position:absolute;left:0;top:0;display:block;pointer-events:none;}

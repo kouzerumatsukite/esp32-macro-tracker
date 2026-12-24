@@ -65,3 +65,21 @@ were promoted, tile starts 64 and 80 retained, all rows 28 px, marker alignment
 within 0.001 px. At 360px, 23 rows mounted near the boundary (9 next or 11
 previous), no horizontal overflow; P03 (80 rows) → P04 (64 rows) and P82 →
 P01 song-loop wrap passed. Nineteen tests passed. No device FPS claim.
+
+## Smooth horizontal pitch motion
+
+The 16-row cache now has a stationary background/gutter strip and one clipped
+foreground strip per pitch axis (four in Separate, one in Unified). Vertical
+transforms continue following the row clock. When an auto-fit range changes,
+the affected foreground tiles repaint once at the new pitch projection.
+A 220 ms transform-only CSS/Web Animations transition maps the new pixels
+from their previous visible x coordinates to the target. If interrupted, the
+next transition starts at the current eased projection, not the stale target.
+The note gutters, voice dividers and row marker never horizontally scale.
+Axis labels and voice meter positions follow the same interpolated projection;
+reduced-motion mode snaps and actual viewport resize resets the transform.
+
+Unit tests verify the affine mapping, fractional widths, rapid retargeting,
+completion and reduced motion. All existing tests remain in the suite.
+Browser preview could not be opened in this run (cloud browser unavailable);
+visual performance on a physical phone remains unmeasured.
