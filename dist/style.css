@@ -631,3 +631,33 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 @media(max-width:580px){.tracker:not(.macro) .sfx-col{width:calc(28% / var(--voice-count,4));}.tracker:not(.macro) .vol-col{width:calc(18.8% / var(--voice-count,4));}.wide-voices .tracker:not(.macro){min-width:calc(28px + var(--voice-count)*96px);}}
 
 .wide-voices[data-tab=macro] .voice-scope-viewport{overflow-x:auto;scrollbar-width:thin;}
+
+/* Use the available viewport, rather than a desktop-sized card in the middle
+   of a large display. Keep the existing mobile gutters. */
+@media(min-width:1000px){
+  .top-inner,.workspace{width:calc(100% - 32px);}
+  /* More voices need more editor space, not equally wide panels. The shared
+     pitch axis remains legible in the narrower Rainfall panel. */
+  .wide-voices[data-tab=sequence] .panels{
+    display:flex;flex-wrap:wrap;
+    align-items:start;
+  }
+  .wide-voices[data-tab=sequence] .panels > .editor{
+    flex:3 1 calc(50px + var(--voice-count)*76px);
+    max-width:100%;
+  }
+  .wide-voices[data-tab=sequence] .panels > .rain{
+    flex:1 1 340px;
+    max-width:100%;
+  }
+  .wide-voices[data-tab=sequence] .tracker:not(.macro){
+    min-width:calc(38px + var(--voice-count)*76px);
+    font-size:.75rem;
+  }
+  .wide-voices[data-tab=sequence] .tracker:not(.macro) .voice-head,
+  .wide-voices[data-tab=sequence] .tracker:not(.macro) .sub-head{
+    font-size:.7rem;
+  }
+  .wide-voices[data-tab=sequence] .rain-options{flex-wrap:wrap;justify-content:flex-end;}
+  .wide-voices[data-tab=sequence] .rain-options select{max-width:100px;}
+}

@@ -17,8 +17,37 @@ export function rainFrameEqual(a,b) {
   return a.voices.every((v,i)=>{
     const other=b.voices[i];
     if(!v||!other)return v===other;
-    return ['pitch','duty','volume','trigger','macro'].every(field=>v[field]===other[field]);
+    return ['pitch','duty','volume','trigger','macro','step','macroHold'].every(field=>v[field]===other[field]);
   });
+}
+// Collapse consecutive engine ticks of one held macro step, before doing
+// any canvas work. The start phase distinguishes one-step looping macros
+// from a continuing hold. A retrigger, pitch/volume/duty change, missing
+// tick, or tile boundary always ends the rectangle.
+export function* rainNoteRuns(source,voice,tileStart,stepHeight,sequence,byteOnly=false){
+  let run=null,lastTick=-Infinity,lastHold=-1;
+  for(const frame of source){
+    const sample=frame.voices[voice];
+    if(!sample?.duty||sample.volume===0||(byteOnly&&(sample.pitch<0||sample.pitch>255))){
+      if(run)yield run;
+      run=null;continue;
+    }
+    const y=((sequence?frame.sequenceIndex+frame.frameInRow/frame.rowFrames:frame.tick)-tileStart)*stepHeight;
+    const height=sequence?stepHeight/frame.rowFrames:stepHeight;
+    const hold=sample.macroHold??0;
+    const previous=run?.sample;
+    if(run&&!sample.trigger&&hold>0&&hold===lastHold+1&&frame.tick===lastTick+1&&
+       Math.abs(y-(run.y+run.height))<1e-6&&
+       sample.macro===previous.macro&&sample.step===previous.step&&
+       sample.pitch===previous.pitch&&sample.duty===previous.duty&&sample.volume===previous.volume){
+      run.height=y+height-run.y;
+    }else{
+      if(run)yield run;
+      run={sample,y,height};
+    }
+    lastTick=frame.tick;lastHold=hold;
+  }
+  if(run)yield run;
 }
 export class RainFrameTiles {
   constructor(tileRows=RAIN_TILE_ROWS) { this.tileRows=tileRows; this.tiles=new Map(); this.revision=0;this.lastStarts=null;this.lastTiles=null;this.free=[]; }

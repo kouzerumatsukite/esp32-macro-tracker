@@ -9,7 +9,7 @@ import {BufferedStream} from './audio-buffer.mjs';
 import {occurrenceForPattern, editOrder, orderHue, transportJump} from './song-order-controls.mjs';
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
 import {songWindow,songWindowRow,seekHistory,appendFrameHistory} from './song-window.mjs';
-import {RainFrameTiles,RainCanvasTiles,RAIN_TILE_ROWS,rainTileStarts} from './rainfall-tiles.mjs';
+import {RainFrameTiles,RainCanvasTiles,RAIN_TILE_ROWS,rainTileStarts,rainNoteRuns} from './rainfall-tiles.mjs';
 import {RainPitchMotion,pitchProjection,projectionRange,rainGlyphExtent,rainGlyphCenter,RAIN_PITCH_VIEWS,fixedPitchView,fixedPitchScales,pitchMotionEnabled} from './rainfall-pitch.mjs';
 
 const $ = id => document.getElementById(id);
@@ -1824,12 +1824,9 @@ function paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection,styleK
       for(let voice=0;voice<VOICES.length;voice++){
         if(laneCount!==1&&voice!==laneIndex)continue;
         const laneOpacity=voiceMuted(voice)?.18:1;
-        for(const frame of source){
-          const sample=frame.voices[voice];
-          if(!sample?.duty||sample.volume===0)continue;
-          if(rainPitchView==='byte'&&(sample.pitch<0||sample.pitch>255))continue;
-          const y=(plotRow(frame)+plotFraction(frame)-tile.start)*stepHeight;
-          const h=Math.max(1,plotHeight(frame));
+        for(const run of rainNoteRuns(source,voice,tile.start,stepHeight,tab==='sequence',rainPitchView==='byte')){
+          const {sample,y}=run;
+          const h=Math.max(1,run.height);
           const alpha=laneOpacity*rainfallOpacity(sample.volume,sample.duty,rainfallMode);
           const color=rainfallColor(voice,sample.duty,rainfallMode,sample.macro);
           const extent=rainGlyphExtent(lane,sample.trigger,isComparison);
@@ -3216,9 +3213,17 @@ function alignVoiceScopes() {
 function alignSideBySide() {
   markerGeometry=null;
   alignVoiceScopes();
-  if (!matchMedia('(min-width:1000px)').matches || !$('tracker').tHead) return;
-  const bar = $('scope-panel');
   const panels = document.querySelector('.panels');
+  // Wide arrangements can wrap to a full-width editor when side-by-side
+  // would hide voices. Only couple panel heights while both share a row.
+  const sideBySide=matchMedia('(min-width:1000px)').matches &&
+    Math.abs(panels.querySelector('.editor').getBoundingClientRect().top-panels.querySelector('.rain').getBoundingClientRect().top)<2;
+  if(!sideBySide || !$('tracker').tHead){
+    panels.style.removeProperty('--note-bar-height');
+    panels.style.removeProperty('--voice-scope-height');
+    return;
+  }
+  const bar = $('scope-panel');
   const voices = $('voice-scope-panel');
   const editorOrigin = $('grid-scroll').getBoundingClientRect().top + $('tracker').tHead.offsetHeight - voices.getBoundingClientRect().height;
   const rainOrigin = $('rainfall').getBoundingClientRect().top + chartAxis - bar.getBoundingClientRect().height;

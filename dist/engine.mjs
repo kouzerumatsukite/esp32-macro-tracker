@@ -250,10 +250,11 @@ export function advance(clock, pattern, macros, framesPerRow = DEFAULT_FRAMES_PE
     const step = voice.step < macro.loopend ? voice.step : macro.loopstart;
     const pitch = effectivePitch(voice.base, macro.pitches[step], macro.relative[step]);
     const duty = macro.duties[step];
+    const macroHold=voice.hold??0;
     voice.step=step;advanceMacroPhase(voice,macro);
     const macroVolume = macro.volumes?.[step] ?? 255;
     const inlineVolume = clock.volumes[index];
-    return {pitch, duty, volume: effectiveVolume(macroVolume,inlineVolume), macroVolume, inlineVolume, step, base: voice.base, macro: voice.macro, trigger: retrigger};
+    return {pitch, duty, volume: effectiveVolume(macroVolume,inlineVolume), macroVolume, inlineVolume, step, macroHold, base: voice.base, macro: voice.macro, trigger: retrigger};
   });
   return {tick: clock.tick++, row, patternIndex: clock.patternIndex, orderIndex: clock.orderIndex, sequenceIndex: clock.sequenceIndex, frameInRow: clock.frameInRow++, rowFrames: clock.rowFrames, voices};
 }
