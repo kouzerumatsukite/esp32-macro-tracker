@@ -1,7 +1,20 @@
 export const HZ = 60; // legacy/default rate
 export const MIN_ENGINE_HZ = 12;
-export const MAX_ENGINE_HZ = 480;
-export const MACRO_RATES = [1, .5, .25, .125];
+export const MAX_ENGINE_HZ = 1000;
+export const ENGINE_HZ_SCALE = 1000; // millihertz; exact rational export
+export function normalizeEngineHz(value) {
+  if(typeof value!=='number'||!Number.isFinite(value)||value<MIN_ENGINE_HZ||value>MAX_ENGINE_HZ)return null;
+  return Math.round(value*ENGINE_HZ_SCALE)/ENGINE_HZ_SCALE;
+}
+export const engineHzMilli = value => Math.round(value*ENGINE_HZ_SCALE);
+export function formatTickTime(ticks,timingHz,precision=0){
+  const scale=10**precision;
+  const units=Math.floor(ticks*scale*ENGINE_HZ_SCALE/engineHzMilli(timingHz));
+  const seconds=Math.floor(units/scale);
+  const fractional=precision?'.'+String(units%scale).padStart(precision,'0'):'';
+  return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')+fractional;
+}
+export const MACRO_RATES = [1, .5, .25, .125, .0625];
 export const engineHz = project => project?.timingHz ?? HZ;
 export const macroRate = macro => macro?.rate ?? 1;
 export const macroDivisor = macro => 1/macroRate(macro);
@@ -371,8 +384,8 @@ export function projectFromJSON(raw) {
   if (!raw || raw.schema !== 1 || !name(raw.name) || !bank(raw.macros) || !bank(raw.patterns)) {
     throw new Error('Choose a valid Macro Tracker project.');
   }
-  const timingHz=raw.timingHz===undefined?HZ:raw.timingHz;
-  if(!int(timingHz,MIN_ENGINE_HZ,MAX_ENGINE_HZ)) throw new Error('Engine rate must be an integer from 12–480 Hz.');
+  const timingHz=normalizeEngineHz(raw.timingHz===undefined?HZ:raw.timingHz);
+  if(timingHz===null) throw new Error('Engine rate must be 12–1000 Hz.');
   const framesPerRow = raw.framesPerRow === undefined ? DEFAULT_FRAMES_PER_ROW : raw.framesPerRow;
   if (!int(framesPerRow, 1, MAX_FRAMES_PER_ROW)) throw new Error('Speed must be 1–60 frames per sequence row.');
   const tempo = raw.tempo ?? DEFAULT_TEMPO;
@@ -460,6 +473,8 @@ export function cHeader(project) {
 #include <stdint.h>
 
 #define TRACKER_HZ ${engineHz(project)}
+#define TRACKER_HZ_MILLI ${engineHzMilli(engineHz(project))}U
+#define TRACKER_HZ_SCALE 1000U
 #define TRACKER_PITCH_MIN (-128)
 #define TRACKER_PITCH_MAX 382
 #define TRACKER_TEMPO ${project.tempo ?? DEFAULT_TEMPO}
@@ -474,7 +489,10 @@ export function cHeader(project) {
 #define TRACKER_SONG_MODE ${Number((project.playMode ?? 'song') === 'song')}
 
 /* All loopend values are exclusive. Engine ticks run at TRACKER_HZ.
- * Each macro step is held for rate_divisor ticks (1, 2, 4 or 8).
+ * Each macro step is held for rate_divisor ticks (1, 2, 4, 8 or 16).
+ * TRACKER_HZ_MILLI / TRACKER_HZ_SCALE is the exact requested clock.
+ * Firmware may quantize timer reload/sample boundaries to its hardware;
+ * for fractional rates carry the integer remainder between ticks.
  * Trigger/release starts step 0 and resets the divider phase immediately.
  * On each tick emit current step; advance only after rate_divisor ticks.
  * Base/volume-only events change output immediately without resetting phase.
@@ -508,7 +526,7 @@ typedef struct {
   uint16_t loopstart;
   uint16_t loopend;
   uint16_t release_macro; /* TRACKER_NO_RELEASE or macro index */
-  uint8_t rate_divisor; /* engine ticks per macro step: 1, 2, 4, 8 */
+  uint8_t rate_divisor; /* engine ticks per macro step: 1, 2, 4, 8, 16 */
 } TrackerMacro;
 
 /* Counter state starts at {0, 0}. Emit index before advancing.

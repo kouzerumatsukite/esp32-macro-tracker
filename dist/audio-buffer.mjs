@@ -1,4 +1,4 @@
-import {HZ} from './engine.mjs';
+import {HZ,ENGINE_HZ_SCALE,engineHzMilli} from './engine.mjs';
 
 const gain = 0.12;
 const pitchFrequency = pitch => 32.7032 * 2 ** (pitch / 48);
@@ -54,7 +54,13 @@ export class PwmRenderer {
 
 // One engine frame can contain a fractional number of samples. Using
 // cumulative integer boundaries prevents long-running drift at any sample rate.
-export const sampleBoundary = (index, rate, timingHz=HZ) => Math.floor(index * rate / timingHz);
+export function sampleBoundary(index, rate, timingHz=HZ){
+  const numerator=rate*ENGINE_HZ_SCALE, denominator=engineHzMilli(timingHz);
+  // Quotient/remainder limits intermediate integer products, even after a
+  // long run. At fractional Hz, never accumulate rounded samples per tick.
+  const quotient=Math.floor(index/denominator), remainder=index%denominator;
+  return quotient*numerator+Math.floor(remainder*numerator/denominator);
+}
 
 // One pool per AudioContext, shared by sequence and preview voices. Never
 // lease a buffer until its previous one-shot source has actually ended.
