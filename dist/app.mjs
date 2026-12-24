@@ -36,6 +36,7 @@ let followMode = true;
 let patternIndex = 0;
 let selectedOrderIndex = 0;
 let orderScrollLeft = 0;
+let macroScrollLeft = 0;
 const selectedSongOrderIndex = () => occurrenceForPattern(project.songOrder, patternIndex, selectedOrderIndex);
 let macroIndex = 0;
 let selected = 0;
@@ -331,13 +332,67 @@ function renderControls() {
     update(() => { current.loop = !current.loop; });
     $('loop').focus();
   });
-  renderSongControls();
+  if (seq) renderSongControls(); else renderMacroBank();
   renderEditorFooter();
   renderNoteOptions();
 }
 
+function renderMacroBank() {
+  const bar = $('song-controls');
+  const oldOrder = $('song-order-strip'), oldMacros = $('macro-bank-strip');
+  if (oldOrder) orderScrollLeft = oldOrder.scrollLeft;
+  if (oldMacros) macroScrollLeft = oldMacros.scrollLeft;
+  // Move the existing selector and its controls rather than duplicating their
+  // event handlers or creating an independent macro selection state.
+  const bank = $('editor-controls').querySelector('.bank');
+  bar.setAttribute('aria-label','Macro bank selector');
+  bar.innerHTML = `<h2 class="order-heading">Macro bank</h2>
+    <span class="song-position">${macroId(macroIndex)} · ${project.macros.length} macros</span>
+    <div class="song-order-editor">
+      <div class="order-strip" id="macro-bank-strip" role="group" aria-label="Available macros">
+        ${project.macros.map((macro,i)=>`<button type="button" class="order-cell macro-bank-cell" data-macro-index="${i}" style="--order-hue:${orderHue(i).toFixed(1)}" title="${macroId(i)} · ${escape(macro.name)}" aria-label="${macroId(i)} · ${escape(macro.name)}" aria-pressed="${i===macroIndex}" tabindex="${i===macroIndex?0:-1}"><span>${macroId(i)}</span><small>${macro.loopend} stp</small></button>`).join('')}
+      </div>
+      <div class="macro-bank-actions"></div>
+    </div>`;
+  bar.querySelector('.macro-bank-actions').append(bank);
+  const strip = $('macro-bank-strip');
+  strip.scrollLeft = macroScrollLeft;
+  function reveal(index,focus=false) {
+    const cell = strip.children[index];
+    if (!cell) return;
+    const outer = strip.getBoundingClientRect(), inner = cell.getBoundingClientRect();
+    if (inner.left < outer.left) strip.scrollLeft -= outer.left-inner.left+2;
+    else if (inner.right > outer.right) strip.scrollLeft += inner.right-outer.right+2;
+    if(focus) cell.focus({preventScroll:true});
+  }
+  reveal(macroIndex);
+  strip.addEventListener('click', event=>{
+    const cell = event.target.closest('button[data-macro-index]');
+    if (cell) selectItem(Number(cell.dataset.macroIndex));
+  });
+  strip.addEventListener('keydown',event=>{
+    const cell = event.target.closest('button[data-macro-index]');
+    if(!cell) return;
+    const index = Number(cell.dataset.macroIndex);
+    let next;
+    if(event.key==='ArrowLeft') next=Math.max(0,index-1);
+    else if(event.key==='ArrowRight') next=Math.min(project.macros.length-1,index+1);
+    else if(event.key==='Home') next=0;
+    else if(event.key==='End') next=project.macros.length-1;
+    else return;
+    event.preventDefault();event.stopPropagation();
+    if(next!==index) {
+      selectItem(next);
+      $('macro-bank-strip').children[next]?.focus({preventScroll:true});
+    }
+  });
+}
+
 function renderSongControls() {
   const bar = $('song-controls');
+  const oldMacros = $('macro-bank-strip');
+  if(oldMacros) macroScrollLeft = oldMacros.scrollLeft;
+  bar.setAttribute('aria-label','Song order editor');
   const oldStrip = $('song-order-strip');
   if(oldStrip) orderScrollLeft = oldStrip.scrollLeft;
   bar.innerHTML = `<h2 class="order-heading">Song order</h2><div class="song-mode-group" aria-label="Playback scope">
@@ -399,13 +454,13 @@ function updateSongPosition() {
           : 'Pattern not in order';
     }
   }
-  const strip = $('song-order-strip');
-  if (!strip) return;
   const active = transportSongMode() && frame?.orderIndex != null ? frame.orderIndex : -1;
   if (active >= 0 && playing && followMode) {
     if (tab === 'macro') patternIndex = frame.patternIndex;
     if (frame.patternIndex === patternIndex) selectedOrderIndex = active;
   }
+  const strip = $('song-order-strip');
+  if (!strip) return;
   const index = selectedSongOrderIndex();
   const previous = Number(strip.dataset.active ?? -1);
   const prevSelected = Number(strip.dataset.selected ?? -1);
@@ -1076,7 +1131,8 @@ function render() {
     button.setAttribute('aria-selected', tab === name);
     button.tabIndex = tab === name ? 0 : -1;
   }
-  $('editor-pane').setAttribute('aria-labelledby', 'tab-' + tab);
+  $('workspace-pane').setAttribute('aria-labelledby', 'tab-' + tab);
+  $('editor-title').textContent = tab === 'sequence' ? 'Pattern editor' : 'Macro steps';
   renderControls();
   renderGrid();
   renderRainControls();

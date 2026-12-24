@@ -85,14 +85,11 @@
     </div>
   </section>
 
-  <section class="song-controls surface" id="song-controls" aria-label="Song order editor"></section>
-
-  <div class="panels">
-    <section class="editor surface" aria-label="Tracker editor">
-      <div class="panel-head editor-head">
-        <div class="tabs" role="tablist" aria-label="Editor">
-          <button id="tab-sequence" role="tab" aria-selected="true" aria-controls="editor-pane"><svg><use href="#i-grid"/></svg>Sequence</button>
-          <button id="tab-macro" role="tab" aria-selected="false" aria-controls="editor-pane" tabindex="-1"><svg><use href="#i-macro"/></svg>Macros</button>
+  <section class="workspace-group surface" aria-label="Music workspace">
+    <div class="panel-head workspace-head">
+        <div class="tabs" role="tablist" aria-label="Workspace mode">
+          <button id="tab-sequence" role="tab" aria-selected="true" aria-controls="workspace-pane"><svg><use href="#i-grid"/></svg>Sequence</button>
+          <button id="tab-macro" role="tab" aria-selected="false" aria-controls="workspace-pane" tabindex="-1"><svg><use href="#i-macro"/></svg>Macros</button>
         </div>
         <div class="history">
           <button id="follow-mode" class="button note-edit" aria-pressed="true" title="Follow audible playback and center the playing row">Follow-mode</button>
@@ -100,8 +97,15 @@
           <button id="undo" class="icon subtle" aria-label="Undo" title="Undo (Ctrl+Z)" disabled><svg><use href="#i-undo"/></svg></button>
           <button id="redo" class="icon subtle" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled><svg><use href="#i-redo"/></svg></button>
         </div>
+    </div>
+    <div id="workspace-pane" role="tabpanel" aria-labelledby="tab-sequence">
+      <section class="song-controls workspace-bank" id="song-controls" aria-label="Song order editor"></section>
+      <div class="panels">
+    <section class="editor surface" aria-label="Tracker editor">
+      <div class="panel-head editor-head">
+        <div class="panel-title"><svg><use href="#i-grid"/></svg><h2 id="editor-title">Pattern editor</h2></div>
       </div>
-      <div id="editor-pane" class="editor-pane" role="tabpanel" aria-labelledby="tab-sequence">
+      <div id="editor-pane" class="editor-pane">
         <div class="editor-controls" id="editor-controls"></div>
         <div class="note-options" id="note-options" aria-label="Macro audition settings"></div>
         <div class="voice-scope-panel" id="voice-scope-panel" aria-label="Four individual voice oscilloscopes">
@@ -129,7 +133,9 @@
       </div>
       <div class="rain-footer"><div class="rain-key"><span id="legend-key" class="duty-key"></span><span id="legend-text">Brightness = duty</span></div><span id="rain-position"></span></div>
     </section>
-  </div>
+      </div>
+    </div>
+  </section>
 
   <footer class="workspace-footer">
     <span id="storage-status" class="storage-status"><svg><use href="#i-check"/></svg><span>Saved in this browser</span></span>

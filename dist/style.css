@@ -501,3 +501,32 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
   .rain-options { min-width: 0; margin-left: auto; }
   .rain-options select { min-width: 0; max-width: min(105px, 24vw); padding-inline: 6px 18px; background-position: right 3px center; }
 }
+
+/* One workspace: the mode switches the bank, editor and rainfall together.
+   The transport is independent and remains available while editing macros. */
+.workspace-group { min-width: 0; }
+.workspace-head { min-height: 48px; background: var(--surface); }
+.workspace-head .tabs { gap: 14px; }
+.workspace-group .workspace-bank { margin: 0; border-bottom: 1px solid var(--line); padding: 8px 12px; }
+.workspace-group .panels { gap: 0; }
+.workspace-group .editor, .workspace-group .rain { border: 0; border-radius: 0; min-width: 0; }
+.workspace-group .editor-head { min-height: 43px; }
+.workspace-group .rain > .panel-head { min-height: 43px; }
+.workspace-group .editor-controls:has(> .bounds:only-child) { justify-content: flex-end; }
+.macro-bank-actions { min-width: 0; display: flex; }
+.macro-bank-actions .bank { flex: 1 1 100%; min-width: 0; }
+.macro-bank-actions .bank select { flex: 1 1 0; width: 0; min-width: 0; max-width: 360px; }
+.macro-bank-cell { flex-basis: 48px; }
+@media (min-width:1000px) {
+  .workspace-group .rain { border-left: 1px solid var(--line); }
+}
+@media (max-width:999px) {
+  .workspace-group .rain { border-top: 1px solid var(--line); }
+}
+@media (max-width:580px) {
+  .workspace-head { flex-wrap: wrap; padding: 4px 8px; gap: 4px; }
+  .workspace-head .history { margin-left: auto; }
+  .workspace-group .workspace-bank { padding: 6px 8px; }
+  .macro-bank-actions .bank select { max-width: none; }
+  .macro-bank-actions .bank .icon { flex: 0 0 34px; min-height: 34px; }
+}
