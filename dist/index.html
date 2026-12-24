@@ -92,8 +92,6 @@
           <button id="tab-macro" role="tab" aria-selected="false" aria-controls="workspace-pane" tabindex="-1"><svg><use href="#i-macro"/></svg>Macros</button>
         </div>
         <div class="history">
-          <button id="follow-mode" class="button note-edit" aria-pressed="true" title="Follow audible playback and center the playing row">Follow-mode</button>
-          <button id="note-edit" class="button note-edit" aria-pressed="false" title="Toggle tracker-style piano keyboard entry">Edit mode: Off</button>
           <button id="undo" class="icon subtle" aria-label="Undo" title="Undo (Ctrl+Z)" disabled><svg><use href="#i-undo"/></svg></button>
           <button id="redo" class="icon subtle" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled><svg><use href="#i-redo"/></svg></button>
         </div>
@@ -104,6 +102,10 @@
     <section class="editor surface" aria-label="Tracker editor">
       <div class="panel-head editor-head">
         <div class="panel-title"><svg><use href="#i-grid"/></svg><h2 id="editor-title">Pattern editor</h2></div>
+        <div class="pattern-mode-controls" aria-label="Pattern editing modes">
+          <button id="follow-mode" class="button note-edit" aria-pressed="true" title="Follow audible playback and center the playing row">Follow-mode</button>
+          <button id="note-edit" class="button note-edit" aria-pressed="false" title="Toggle tracker-style piano keyboard entry">Edit mode: Off</button>
+        </div>
       </div>
       <div id="editor-pane" class="editor-pane">
         <div class="editor-controls" id="editor-controls"></div>

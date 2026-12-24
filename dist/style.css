@@ -541,3 +541,15 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
   .note-selects .macro-pick { flex:1 1 100%; }
   .note-selects .macro-pick #inspect-macro { flex-basis:82px; width:82px; }
 }
+
+/* Pattern modes belong to the editor, while undo/redo remain workspace-wide. */
+.editor-head .pattern-mode-controls { display:flex; flex:0 0 auto; flex-wrap:nowrap; align-items:center; gap:4px; margin-left:auto; }
+.pattern-mode-controls:has(>button[hidden]:first-child):has(>button[hidden]:last-child) { display:none; }
+@media(max-width:580px) {
+  .workspace-group .editor-head { flex-wrap:nowrap; padding:4px 8px; gap:4px; }
+  .editor-head .panel-title { min-width:0; gap:6px; }
+  .editor-head .panel-title h2 { font-size:clamp(.76rem,3.65vw,1rem); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .editor-head .pattern-mode-controls { gap:3px; }
+  .workspace-head .tabs { gap:8px; }
+  .workspace-head .tabs button { padding:0 4px; }
+}
