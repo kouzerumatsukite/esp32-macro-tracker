@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
+import {projectFromJSON} from '../dist/engine.mjs';
 import {examples,uploadedExamples,initialProject} from '../dist/examples.mjs';
 
 // Only audit the uploaded modules as source data here. The site loads a
@@ -10,7 +11,7 @@ const expected=[
  ['kouzy-theme',"Peek! (Kouzy's Theme)",'kouzyTheme','d32f0a249b853704b73d664fad8c0c601d9712d54a88272d75deb99edd1ae277'],
  ['no-bar-twice','No Bar Twice','noBarTwice','bb774cfbb88b7e47c47c4647c031cae7f2a48c8769910a1ee93643882532bdc6']
 ];
-assert.equal(uploadedExamples.length,expected.length);
+assert.equal(uploadedExamples.length,expected.length+2);
 assert.equal(new Set([...examples,...uploadedExamples].map(e=>e.id)).size,examples.length+uploadedExamples.length);
 for(const [id,title,fn,digest] of expected){
  const item=uploadedExamples.find(e=>e.id===id);
@@ -24,5 +25,24 @@ for(const [id,title,fn,digest] of expected){
  assert.match(text,/import \{blankMacro, parsePitch, wrap\} from '\.\/engine\.mjs';/);
  assert.match(text,/artist:'Claude'/);
 }
+// JSON data can be parsed safely; the uploaded composition module is
+// checked as source only and loaded by the user on intentional selection.
+const hat=uploadedExamples.find(e=>e.id==='hat-lab-v1');
+assert.equal(hat.title,'Hat Lab v1');assert.equal(hat.kind,'Experiment');
+const original=readFileSync(new URL('../dist/hat-lab-v1.json',import.meta.url));
+assert.equal(createHash('sha256').update(original).digest('hex'),'3fb51d33f76e6def6aa05c2e226eafa030682f88166d961c6825136742870b97');
+const parsed=JSON.parse(original.toString('utf8'));
+assert.equal(parsed.name,'Hat Lab');assert.equal(parsed.artist,'Claude');
+const valid=projectFromJSON({...parsed,name:hat.title});
+assert.equal(valid.name,'Hat Lab v1');assert.equal(valid.timingHz,60);assert.equal(valid.framesPerRow,6);
+assert.equal(valid.patterns.length,10);assert.equal(valid.macros.length,20);
+assert(valid.macros.every(m=>m.rate===1));
+const rain=uploadedExamples.find(e=>e.id==='rain-cafe');
+assert.equal(rain.title,'Rainy Café (Hat Lab v2)');assert.equal(rain.kind,'Experiment');
+assert.match(rain.description,/By Claude/);
+const cafe=readFileSync(new URL('../dist/rain-cafe.mjs',import.meta.url));
+assert.equal(createHash('sha256').update(cafe).digest('hex'),'e7666daf3b214b50c5e234bb1246f0bec3bad9cb83a00b581fc0c083aee79ed4');
+assert.match(cafe.toString('utf8'),/export function rainyCafe\(/);
+assert.match(cafe.toString('utf8'),/timingHz:960,framesPerRow:31,tempo:151/);
 assert.equal(initialProject().name,'The Long Way Home');
-console.log('PASS: 3 byte-identical uploaded song sources, unique credited lazy catalog entries, unchanged default project');
+console.log('PASS: 5 byte-identical uploaded example sources, unique credited lazy catalog entries, unchanged default project');
