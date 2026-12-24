@@ -12,6 +12,8 @@ import {songWindow,songWindowRow,seekHistory,appendFrameHistory} from './song-wi
 import {RainFrameTiles,RainCanvasTiles,RAIN_TILE_ROWS,rainTileStarts,rainNoteRuns} from './rainfall-tiles.mjs';
 import {RainPitchMotion,pitchProjection,projectionRange,rainGlyphExtent,rainGlyphCenter,RAIN_PITCH_VIEWS,fixedPitchView,fixedPitchScales,pitchMotionEnabled} from './rainfall-pitch.mjs';
 
+import {installPanelSplitter} from './panel-split.mjs';
+
 const $ = id => document.getElementById(id);
 // Hot-path DOM updates must not invalidate style/layout for unchanged values.
 const setText = (node,value) => { if (node.textContent !== String(value)) node.textContent = value; };
@@ -1448,6 +1450,7 @@ function syncVoiceLayout(){
   workspace.style.setProperty('--voice-count',String(count));
   workspace.classList.toggle('wide-voices',count>4);
   workspace.dataset.tab=tab;
+  panelSplitter?.refresh();
   $('tracker').style.setProperty('--voice-count',String(count));
   $('tracker-brand-subtitle').textContent=count+'-voice PWM sequencer';
   $('voice-scope-panel').setAttribute('aria-label',count+' individual voice oscilloscopes');
@@ -2912,6 +2915,7 @@ function showGuide() {
     <p><strong>Tempo.</strong> At tempo 150, Speed is frames/row. Other tempos distribute Speed × 150 / tempo across whole engine frames; macro timing is unchanged.</p>
     <p><strong>Macros.</strong> Edit <code>pitches[256]</code> and <code>duties[256]</code> with ABS or REL on each step. A byte spans 64 semitones in four fine steps each. ABS is an unsigned byte (0–255). REL is a signed byte (−128 to +127) added to the unsigned base, yielding effective pitch −128 to 382 without wrapping. Existing files keep their two’s-complement byte encoding. Sequence pitch also accepts notes such as C4+1.</p>
     <p><strong>Timing.</strong> Set the engine clock in the transport to 12–1920 Hz. A macro uses its own Rate (×1, 1/2, 1/4, 1/8, 1/16, 1/32), holding every step for 1, 2, 4, 8, 16 or 32 engine ticks. Fractional Hz is supported to 0.001 Hz. The sequence advances once per Speed frames (6 = 10 rows/second at 60 Hz, tempo 150). Buffered PCM is required above 60 Hz for exact audio timing. Changing Speed during playback takes effect at the next row. Loop end is exclusive. In a macro it also sets the active length. Duty 0 mutes that step while its macro clock advances. When a finite sequence ends, the macros keep looping. Stop resets all voices to muted.</p>
+    <p><strong>Panel splitter.</strong> Drag the divider to resize the editor and Rainfall (width side by side, height when stacked). Use arrow keys or double-click / Enter to reset. Sizes are remembered locally. Wide arrangements stack automatically; choose Side by side to override.</p>
     <p><strong>Follow-mode.</strong> In Sequence, keep the audible row and the selection centered, with Rainfall aligned beside it. Turn Follow-mode off to browse and edit without moving the cursor automatically.</p>
     <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Choose 1–16 voices in Song order; older projects default to four. More than four independent hardware PWM pitches may require a software mixer / I²S. Voice color mode uses voice hue, duty saturation (white at extremes) and volume opacity; Duty hue mode maps duty directly to hue, with volume opacity. Macro hue colors by the active macro index consistently across voices, with volume opacity and the same shaded notes. Individual voice scopes appear above the editor; the summed mix and live registers are always visible above Rainfall. Click a voice scope or its register to mute/unmute it; double-click to solo/unsolo it, restoring prior mutes. Unified overlays the four voices on one pitch axis. Pitch view lets you choose Smooth (animated pan/zoom), Snap (one redraw per changed range), or Full range (Unified fixed −128…382, no horizontal zoom). Switching back to Separate selects Snap. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
     <p><strong>Piano entry.</strong> In Macros, press piano keys to audition the selected macro on the preview voice. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the bottom row to octave 2 or raise the top row to octave 5. Hold a key to audition the selected Macro at its configured rate, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row. The Play button starts from the cursor when stopped, and the seek bar jumps to a row even while playing.</p>
@@ -3198,7 +3202,7 @@ $('import-file').addEventListener('change', async event => {
 });
 
 document.addEventListener('keydown', event => {
-  if ($('dialog').open || event.altKey) return;
+  if ($('dialog').open || event.altKey || event.target.closest('.panel-divider')) return;
   const editing = event.target.matches('input:not([readonly]), textarea, select, [contenteditable=true]');
   const key = event.key.toLowerCase();
   if (tab === 'macro' && !editing && !event.ctrlKey && !event.metaKey && !event.isComposing) {
@@ -3306,6 +3310,7 @@ function alignSideBySide() {
   if (panels.style.getPropertyValue('--note-bar-height') !== mixValue) panels.style.setProperty('--note-bar-height',mixValue);
   if (panels.style.getPropertyValue('--voice-scope-height') !== voiceValue) panels.style.setProperty('--voice-scope-height',voiceValue);
 }
+const panelSplitter = installPanelSplitter(document.querySelector('.panels'),$('panel-grip'),$('force-side-by-side'),()=>({voices:VOICES.length,macro:tab==='macro'}));
 const barObserver = new ResizeObserver(alignSideBySide);
 for (const el of [$('grid-scroll'), $('editor-controls'), $('note-options'), $('rain-voices'), $('tracker'), document.querySelector('.editor-head'), document.querySelector('.rain .panel-head')]) barObserver.observe(el);
 window.addEventListener('resize', alignSideBySide);

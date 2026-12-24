@@ -668,3 +668,31 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .tracker:not(.macro) #tracker-rows > tr { display:grid; height:28px; contain:strict; }
 .tracker:not(.macro) td.cell-input { width:auto; height:28px; line-height:28px; overflow:hidden; white-space:nowrap; }
 .tracker:not(.macro) #tracker-rows td.cell-input.empty[data-field] { color:#74829a; }
+
+/* Shared splitter: columns on desktop, resizable viewport heights when
+   stacked. Keeping the two panels in one grid prevents wrapping mid-drag. */
+.workspace-group .panels[data-split-axis] {display:grid;gap:0;align-items:start;}
+.workspace-group .panels[data-split-axis=x] {grid-template-columns:minmax(0,var(--split-editor-width,54%)) 12px minmax(0,1fr);}
+.workspace-group .panels[data-split-axis=y] {grid-template-columns:minmax(0,1fr);}
+.workspace-group .panels[data-split-axis] > .rain {border:0;}
+.panel-divider {min-width:0;min-height:0;position:relative;background:var(--line);align-self:stretch;}
+.panel-grip {position:relative;display:grid;place-items:center;touch-action:none;user-select:none;outline:none;background:var(--surface);}
+.panel-grip span {display:block;background:#536279;border-radius:8px;pointer-events:none;}
+.panel-grip:hover,.panel-grip:focus-visible,.split-dragging .panel-grip {background:#273445;}
+.panel-grip:hover span,.panel-grip:focus-visible span,.split-dragging .panel-grip span {background:var(--mint);}
+.panels[data-split-axis=x] > .panel-divider {width:12px;height:100%;min-height:56px;}
+.panels[data-split-axis=x] .panel-grip {height:100%;width:12px;cursor:col-resize;border-inline:1px solid var(--line);}
+.panels[data-split-axis=x] .panel-grip span {width:3px;height:44px;position:sticky;top:45vh;}
+.panels[data-split-axis=y] .panel-divider {display:flex;min-height:24px;align-items:stretch;gap:0;border-block:1px solid var(--line);}
+.panels[data-split-axis=y] .panel-grip {min-height:24px;flex:1;cursor:row-resize;}
+.panels[data-split-axis=y] .panel-grip span {height:3px;width:48px;}
+.panel-divider .split-layout {min-height:24px;border-radius:0;font-size:.7rem;padding:2px 9px;}
+.panel-divider .split-layout[hidden]{display:none;}
+.panels[data-split-axis=y] .editor .grid-scroll {height:clamp(180px,calc(var(--grid-height,476px) * var(--split-editor-ratio,1)),calc(var(--grid-height,476px) * 2 - 180px));}
+.panels[data-split-axis=y] .rain .chart-shell {height:clamp(180px,calc(var(--grid-height,476px) * var(--split-rain-ratio,1)),calc(var(--grid-height,476px) * 2 - 180px));}
+.panels[data-split-axis=x].split-dragging {cursor:col-resize;user-select:none;}
+.panels[data-split-axis=y].split-dragging {cursor:row-resize;user-select:none;}
+
+/* The page must not scroll-anchor the dragged handle back to its old location. */
+html.split-resizing {overflow-anchor:none;}
+@media(pointer:coarse){.panels[data-split-axis=y] .panel-grip{min-height:36px;}}

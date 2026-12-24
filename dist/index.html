@@ -99,7 +99,7 @@
     <div id="workspace-pane" role="tabpanel" aria-labelledby="tab-sequence">
       <section class="song-controls workspace-bank" id="song-controls" aria-label="Song order editor"></section>
       <div class="panels">
-    <section class="editor surface" aria-label="Tracker editor">
+    <section class="editor surface" id="editor-panel" aria-label="Tracker editor">
       <div class="panel-head editor-head">
         <div class="panel-title"><svg><use href="#i-grid"/></svg><h2 id="editor-title">Pattern editor</h2></div>
         <div class="pattern-mode-controls" aria-label="Pattern editing modes">
@@ -118,7 +118,11 @@
       </div>
     </section>
 
-    <section class="rain surface" aria-labelledby="rain-title">
+    <div class="panel-divider" id="panel-divider">
+      <div class="panel-grip" id="panel-grip" role="separator" tabindex="0" aria-label="Resize editor and Rainfall" aria-controls="editor-panel rain-panel" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="54" title="Drag to resize · Double-click or Enter to reset"><span aria-hidden="true"></span></div>
+      <button type="button" id="force-side-by-side" class="button split-layout" hidden title="Show both panels side by side; double-click divider to return to automatic layout">Side by side</button>
+    </div>
+    <section class="rain surface" id="rain-panel" aria-labelledby="rain-title">
       <div class="panel-head">
         <div class="panel-title"><svg><use href="#i-rain"/></svg><h2 id="rain-title">Rainfall</h2></div>
         <div class="rain-options" id="rain-options"></div>
