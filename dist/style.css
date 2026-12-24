@@ -758,3 +758,107 @@ html.split-resizing {overflow-anchor:none;}
 #macro-json-text {width:100%;resize:vertical;background:var(--inset);color:var(--text);border:1px solid var(--line);font:12px var(--mono);}
 
 #macro-bank-strip.macro-dragging,#macro-bank-strip.macro-dragging * {cursor:grabbing;user-select:none;}
+
+/* The actual title and subtitle are editable in-place, with no text clipping. */
+.top-inner {padding-block:7px;}
+.brand {flex:1 1 auto;min-width:0;}
+.brand > .header-titles,.brand-icon,.guide-button,.board,.file-actions {flex-shrink:0;}
+.project-name {flex:1 1 0;min-width:0;align-items:flex-start;white-space:normal;}
+#song-heading {flex:1 1 0;width:100%;min-width:0;overflow:visible;align-items:stretch;}
+#project-name,#project-subtitle {width:100%;max-width:none;min-width:0;overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere;margin:0;}
+#project-name {font:700 1rem/1.3 var(--sans);letter-spacing:-.02em;}
+#project-subtitle {font:400 .72rem/1.3 var(--sans);}
+.heading-field {display:block;field-sizing:content;width:100%;min-width:0;min-height:1.3em;max-width:100%;background:transparent;border:0;border-radius:3px;padding:0;color:inherit;font:inherit;letter-spacing:inherit;line-height:inherit;resize:none;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;}
+.heading-field:focus {outline:1px solid var(--mint);outline-offset:2px;background:var(--inset);}
+.heading-field::placeholder {color:var(--dim);}
+.project-name .icon {flex:0 0 28px;align-self:center;}
+@media(max-width:580px){.brand {flex-wrap:wrap;}.project-name {flex:1 1 100%;border-left:0;padding-left:0;}.top-inner {padding-block:6px;}}
+
+/* Wider local project dashboard and creator-grouped example catalog. */
+.dialog.dashboard-dialog,.dialog.catalog-dialog {width:min(calc(100vw - 28px),1100px);}
+.project-dashboard-actions {margin-bottom:12px;}
+.dashboard-note {font-size:.8rem;}
+.project-dashboard-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;}
+.dashboard-section {min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--inset);padding:10px;}
+.dashboard-section h3,.example-creator h3 {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.95rem;margin:0 0 10px;}
+.dashboard-section h3 span,.example-creator h3 span {color:var(--muted);font:600 .7rem var(--mono);}
+.project-card-list {display:grid;gap:7px;}
+.project-card {width:100%;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;white-space:normal;overflow-wrap:anywhere;background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:10px;color:var(--text);cursor:pointer;}
+.project-card:hover:not(:disabled) {border-color:#5b7355;background:#26332b;}
+.project-card strong {color:var(--mint);font-size:.88rem;}
+.project-card span {color:var(--muted);font-size:.76rem;line-height:1.4;}
+.project-card time {font: .68rem var(--mono);color:var(--muted);margin-top:2px;}
+#resume-current-draft {margin-bottom:8px;border-color:#49664a;}
+.dashboard-empty {font-size:.8rem;margin:8px 0 0!important;}
+.catalog-actions {margin-bottom:10px;}
+.example-creator {margin-top:18px;}
+.catalog-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:9px;}
+.example-card {height:100%;}
+.example-card time {margin-top:auto;}
+.example-chips {display:flex;flex-wrap:wrap;gap:4px;}
+.example-chips small {font: .68rem var(--mono);color:var(--muted);background:var(--inset);border:1px solid var(--line);border-radius:4px;padding:3px 5px;}
+@media(max-width:760px){.project-dashboard-grid {grid-template-columns:1fr;}.dashboard-section {padding:9px;}}
+/* The densely packed unified rails read more clearly without colored outlines.
+   Retain the selected voice's top line, background tint and live note markers. */
+.unified-meters .rain-voice .pitch-meter::before {border:0;}
+
+/* An order occurrence, not its pattern ID, owns the song's loop point. */
+.song-loop-control {display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font-size:.76rem;color:var(--muted);}
+.song-loop-control select {min-width:0;width:auto;max-width:114px;min-height:28px}
+.order-cell.order-loop-start small {color:var(--mint);opacity:1;}
+.order-cell.order-loop-start small::before {content:'↶ ';font-weight:700}
+/* Per-occurrence custom palette, preserving legacy auto hues. */
+.order-cell[style*="--order-custom:"] {background:color-mix(in srgb,var(--order-custom) 34%,#141a23);color:color-mix(in srgb,var(--order-custom) 66%,white);border-color:color-mix(in srgb,var(--order-custom) 50%,#263244);}
+.order-cell[style*="--order-custom:"]:hover,.order-cell[style*="--order-custom:"][aria-pressed=true] {background:color-mix(in srgb,var(--order-custom) 48%,#141a23);}
+.order-cell[style*="--order-custom:"][aria-pressed=true] {border-color:var(--mint);}
+.order-palette {position:relative;flex:none;}
+.order-palette summary {display:flex;align-items:center;gap:5px;list-style:none;cursor:pointer;}
+.order-palette summary::-webkit-details-marker {display:none;}
+.order-palette.disabled {opacity:.45;}
+.order-swatch {display:inline-block;width:12px;height:12px;border-radius:3px;}
+.order-palette-popover {position:absolute;z-index:20;top:calc(100% + 4px);left:0;width:176px;display:grid;grid-template-columns:repeat(4,1fr);gap:5px;padding:8px;background:var(--panel,#1a2029);border:1px solid var(--line);border-radius:6px;box-shadow:0 5px 18px #0008;}
+.palette-swatch {aspect-ratio:1;min-width:0;border:1px solid #ffffff35;border-radius:4px;background:var(--swatch);cursor:pointer;}
+.order-custom-color {grid-column:span 3;display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:.74rem;color:var(--muted);}
+.order-custom-color input {width:36px;height:26px;background:transparent;border:0;padding:0;}
+#order-clear.clear-armed {background:#622b34;color:#ffd6d8;border-color:#f16c79;}
+@media(max-width:580px){.order-palette-popover{left:auto;right:0}}
+
+/* One compositor-friendly underline; tab selection never measures layout in JS. */
+.workspace-head .tabs {
+  --tab-gap:14px;position:relative;display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--tab-gap);
+  align-items:stretch;align-self:stretch;
+}
+.workspace-head .tabs button {justify-content:center;align-self:stretch;white-space:nowrap;transition:color .16s ease;}
+.workspace-head .tabs button[aria-selected=true]::after {content:none;}
+.workspace-head .tabs::after {
+  content:'';position:absolute;pointer-events:none;left:0;bottom:-1px;height:2px;
+  width:calc((100% - var(--tab-gap)) / 2);background:var(--mint);border-radius:3px 3px 0 0;
+  transform:translateX(0);transition:transform .22s cubic-bezier(.2,.75,.25,1);
+}
+.workspace-head .tabs:has(#tab-macro[aria-selected=true])::after {transform:translateX(calc(100% + var(--tab-gap)));}
+@media(max-width:580px){
+  .workspace-head {padding-block:0;}
+  .workspace-head .history {padding-block:4px;}
+  .workspace-head .tabs {--tab-gap:8px;min-height:43px;}
+}
+@media(prefers-reduced-motion:reduce){.workspace-head .tabs::after,.workspace-head .tabs button{transition:none;}}
+
+/* In macro mode the left panel is a static register overview, not live voices. */
+.macro-pitch-overview {grid-column:1;grid-row:1;min-width:0;min-height:0;padding:0 8px;display:grid;grid-template-rows:auto minmax(0,1fr);gap:3px;}
+.macro-preview-legend {display:flex;align-items:center;gap:9px;font:600 .64rem/1.2 var(--mono);white-space:nowrap;}
+.macro-preview-legend strong {color:var(--text);font-weight:650;}
+.macro-preview-legend .preview-abs {color:#9bdf9a;}
+.macro-preview-legend .preview-rel {color:#bd9bfa;}
+.macro-preview-legend .preview-zero {color:#f8b86a;}
+#macro-preview-range {margin-left:auto;}
+#macro-preview-canvas {display:block;width:100%;height:100%;min-height:0;min-width:0;border:1px solid var(--line);border-radius:3px;cursor:crosshair;}
+.macro-preview-stage {position:relative;min-height:0;min-width:0;}
+#macro-preview-heads {position:absolute;inset:1px;width:calc(100% - 2px);height:calc(100% - 2px);pointer-events:none;}
+#macro-preview-active {color:#d8e5f8;}
+/* Polyphonic preview lanes are display-only; they never mute song channels. */
+#rain-content .rain-voice:disabled,#rain-content .rain-axis-voice:disabled {opacity:1;cursor:default;}
+.macro-bank-position {color:var(--muted);font:.75rem var(--mono);white-space:nowrap;}
+.macro-global-tools {margin-left:auto;justify-content:flex-end;}
+.macro-global-tools .button {min-height:28px;padding-inline:7px;font-size:.76rem;}
+@media(max-width:580px){.macro-global-tools {flex:1 1 auto;}.macro-global-tools .button{min-height:30px;}}

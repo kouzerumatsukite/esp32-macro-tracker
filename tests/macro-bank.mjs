@@ -52,3 +52,20 @@ for(;ticks<100000;ticks++){
 }
 assert.ok(ticks>1000&&ticks<100000);
 console.log('PASS: Plainland register parity after reversing entire bank, '+ticks+' ticks');
+
+// Palette identity is independent of the numerical slot; legacy default hues
+// become explicit on reindex, preserving the exact old appearance.
+const {macroBankHue,macroBankColor}=await import('../dist/macro-bank.mjs');
+p=sample();p.macros[1].bankColor='#facc15';
+const visual=p.macros.map((m,i)=>[m.name,macroBankHue(m,i),macroBankColor(m,i)]);
+const shiftedOrder=bankOrder(p.macros.length,1,4,'insert');
+remapBank(p,shiftedOrder);
+assert.deepEqual(p.macros.map((m,i)=>[m.name,macroBankHue(m,i),macroBankColor(m,i)]),shiftedOrder.map(i=>visual[i]));
+const swappedOrder=bankOrder(p.macros.length,0,3,'swap'),beforeSwap=p.macros.map((m,i)=>[m.name,macroBankHue(m,i),macroBankColor(m,i)]);
+remapBank(p,swappedOrder);
+assert.deepEqual(p.macros.map((m,i)=>[m.name,macroBankHue(m,i),macroBankColor(m,i)]),swappedOrder.map(i=>beforeSwap[i]));
+const recovered=projectFromJSON(JSON.parse(JSON.stringify(p)));
+assert.deepEqual(recovered.macros.map((m,i)=>macroBankColor(m,i)),p.macros.map((m,i)=>macroBankColor(m,i)));
+assert.deepEqual(parseBankPayload(bankPayload(p)).macros.map((m,i)=>macroBankColor(m,i)),p.macros.map((m,i)=>macroBankColor(m,i)));
+for(const bad of ['red','#f',1])assert.throws(()=>projectFromJSON({...p,macros:p.macros.map((m,i)=>i===0?{...m,bankColor:bad}:m)}));
+console.log('PASS: original and custom macro colors survive shift, swap, save, bank export and invalid-color rejection');

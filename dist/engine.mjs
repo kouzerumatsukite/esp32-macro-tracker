@@ -107,7 +107,11 @@ const extraPiano = new Map([
   ...['KeyI','Digit9','KeyO','Digit0','KeyP','BracketLeft','Equal','BracketRight'].map((code,i)=>[code,192+i*4])
 ]);
 export function pianoKeyPitch(code, shift = false) {
-  if (extraPiano.has(code)) return extraPiano.get(code);
+  if (extraPiano.has(code)) {
+    const base=extraPiano.get(code);
+    // Extensions follow their physical keyboard row, not the note octave.
+    return base+(shift?(base<192?-48:48):0);
+  }
   const lower = lowerPiano.indexOf(code);
   if (lower !== -1) return ((shift ? 2 : 3) - 1) * 48 + lower * 4;
   const upper = upperPiano.indexOf(code);
@@ -160,7 +164,7 @@ export function starterProject(withExample = true) {
   if (!withExample) {
     const blank = [blankMacro('Macro 00')];
     addDefaultRelease(blank);
-    return {schema: 1, timingHz: HZ, framesPerRow: DEFAULT_FRAMES_PER_ROW, tempo: DEFAULT_TEMPO, autoMacro: true, macroKeys: defaultMacroKeys(), name: 'Untitled project', playMode: 'song', songLoop: true, songOrder: [0], patterns: [pattern], macros: blank};
+    return {schema: 1, timingHz: HZ, framesPerRow: DEFAULT_FRAMES_PER_ROW, tempo: DEFAULT_TEMPO, autoMacro: true, macroKeys: defaultMacroKeys(), name: 'Untitled project', playMode: 'song', songLoop: true, songLoopStart: 0, songOrder: [0], patterns: [pattern], macros: blank};
   }
 
   const set = (id, start, pitches, duties) => {
@@ -193,7 +197,7 @@ export function starterProject(withExample = true) {
   variation.rows[18][3] = null;
   variation.rows[20][3] = {base: parsePitch('F3'), macro: 3};
   addDefaultRelease(macros);
-  return {schema: 1, timingHz: HZ, framesPerRow: DEFAULT_FRAMES_PER_ROW, tempo: DEFAULT_TEMPO, autoMacro: true, macroKeys: defaultMacroKeys(), name: 'Signal Garden', playMode: 'song', songLoop: true, songOrder: [0,1], patterns: [pattern, variation], macros};
+  return {schema: 1, timingHz: HZ, framesPerRow: DEFAULT_FRAMES_PER_ROW, tempo: DEFAULT_TEMPO, autoMacro: true, macroKeys: defaultMacroKeys(), name: 'Signal Garden', playMode: 'song', songLoop: true, songLoopStart: 0, songOrder: [0,1], patterns: [pattern, variation], macros};
 }
 
 export function newClock(count=DEFAULT_VOICES) {
@@ -227,7 +231,7 @@ export function advance(clock, pattern, macros, framesPerRow = DEFAULT_FRAMES_PE
         if (row + 1 < songPatternEnd(pattern)) clock.nextRow = row + 1;
         else {
           const next = clock.orderIndex + 1;
-          clock.nextOrder = next < song.songOrder.length ? next : song.songLoop ? 0 : null;
+          clock.nextOrder = next < song.songOrder.length ? next : song.songLoop ? (song.songLoopStart ?? 0) : null;
           clock.nextRow = clock.nextOrder === null ? null : 0;
         }
       } else if (pattern.loop && row + 1 === pattern.loopend) clock.nextRow = pattern.loopstart;
@@ -422,7 +426,9 @@ export function projectFromJSON(raw) {
   if (!Array.isArray(macroKeys) || macroKeys.length !== 10 || !macroKeys.every(key => key === null || int(key,0,MAX_BANK-1))) throw new Error('Macro shortcuts need ten valid macro slots.');
   if (typeof autoMacro !== 'boolean') throw new Error('Auto Macro must be on or off.');
   for (const [index, macro] of raw.macros.entries()) {
-    if (!macro || !name(macro.name) || !bounds(macro, STEPS) || (macro.rate!==undefined&&!MACRO_RATES.includes(macro.rate))
+    if (!macro || !name(macro.name) || !bounds(macro, STEPS)
+      || (macro.bankHue!==undefined&&(!Number.isFinite(macro.bankHue)||macro.bankHue<0||macro.bankHue>=360))
+      || (macro.bankColor!==undefined&&(typeof macro.bankColor!=='string'||!/^#[0-9a-f]{6}$/i.test(macro.bankColor))) || (macro.rate!==undefined&&!MACRO_RATES.includes(macro.rate))
       || !vector(macro.pitches, (n) => int(n, -128, 255)) || !vector(macro.duties, n => int(n, 0, 255))
       || (macro.volumes !== undefined && !vector(macro.volumes, n => int(n, 0, 255)))
       || (macro.noiseFreq !== undefined && !vector(macro.noiseFreq, n => int(n, 0, 255)))
@@ -448,14 +454,18 @@ export function projectFromJSON(raw) {
   }
   const songOrder = raw.songOrder === undefined ? defaultSongOrder(raw.patterns) : raw.songOrder;
   const songLoop = raw.songLoop === undefined ? true : raw.songLoop;
+  const songLoopStart = raw.songLoopStart === undefined ? 0 : raw.songLoopStart;
   const playMode = raw.playMode === undefined ? 'song' : raw.playMode;
   if (!Array.isArray(songOrder) || songOrder.length < 1 || songOrder.length > MAX_SONG_ORDER
     || !songOrder.every(i => int(i, 0, raw.patterns.length - 1))) throw new Error('Song order needs 1–256 valid pattern entries.');
+  const songOrderColors=raw.songOrderColors;
+  if (songOrderColors!==undefined&&(!Array.isArray(songOrderColors)||songOrderColors.length!==songOrder.length||!songOrderColors.every(c=>c===null||typeof c==='string'&&/^#[0-9a-f]{6}$/i.test(c)))) throw new Error('Song order colors must be valid hex colors or Auto for each occurrence.');
+  if (!int(songLoopStart,0,songOrder.length-1)) throw new Error('Song loop start must reference an existing order occurrence.');
   if (typeof songLoop !== 'boolean' || !['song','pattern'].includes(playMode)) throw new Error('Invalid song playback settings.');
   const result = {
-    schema: 1, ...(raw.voiceCount!==undefined||count!==DEFAULT_VOICES?{voiceCount:count}:{}), timingHz, framesPerRow, tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), songOrder: [...songOrder], songLoop, playMode, macroKeys: [...macroKeys], name: raw.name,
-    macros: raw.macros.map(({name, loopstart, loopend, pitches, duties, volumes, relative, releaseMacro, rate, noiseFreq}) => (
-      {name, loopstart, loopend, pitches:pitches.map(n=>n<0?wrap(n):n), duties, volumes: volumes ?? Array(STEPS).fill(255), relative, releaseMacro: releaseMacro ?? null, rate:rate??1, ...(noiseFreq?.some(Boolean) ? {noiseFreq:[...noiseFreq]} : {})}
+    schema: 1, ...(raw.voiceCount!==undefined||count!==DEFAULT_VOICES?{voiceCount:count}:{}), timingHz, framesPerRow, tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), songOrder: [...songOrder], ...(songOrderColors!==undefined?{songOrderColors:[...songOrderColors]}:{}), songLoop, ...(raw.songLoopStart!==undefined?{songLoopStart}:{}), playMode, macroKeys: [...macroKeys], name: raw.name,
+    macros: raw.macros.map(({name, loopstart, loopend, pitches, duties, volumes, relative, releaseMacro, rate, noiseFreq,bankHue,bankColor}) => (
+      {name, loopstart, loopend, pitches:pitches.map(n=>n<0?wrap(n):n), duties, volumes: volumes ?? Array(STEPS).fill(255), relative, releaseMacro: releaseMacro ?? null, rate:rate??1, ...(bankHue!==undefined?{bankHue}:{}), ...(bankColor!==undefined?{bankColor}:{}), ...(noiseFreq?.some(Boolean) ? {noiseFreq:[...noiseFreq]} : {})}
     )),
     patterns: raw.patterns.map(({name, loop, loopstart, loopend, rows}) => (
       {name, loop, loopstart, loopend, rows: rows.map(row => row.map(cell => cell && {base: cell.base, macro: cell.macro, ...(cell.volume != null ? {volume:cell.volume} : {})}))}
@@ -512,6 +522,7 @@ export function cHeader(project) {
 #define TRACKER_PATTERN_COUNT ${project.patterns.length}
 #define TRACKER_SONG_ORDER_COUNT ${(project.songOrder ?? defaultSongOrder(project.patterns)).length}
 #define TRACKER_SONG_LOOP ${Number(project.songLoop ?? true)}
+#define TRACKER_SONG_LOOP_START ${project.songLoopStart ?? 0}U
 #define TRACKER_SONG_MODE ${Number((project.playMode ?? 'song') === 'song')}
 
 /* All loopend values are exclusive. Engine ticks run at TRACKER_HZ.

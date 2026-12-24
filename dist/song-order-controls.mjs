@@ -58,3 +58,48 @@ export function transportJump(project, direction, patternIndex, occurrence, fram
     clamp(current+(direction==='previous'?-1:1),last);
   return {patternIndex:target,row:0};
 }
+
+// Preserve the chosen *occurrence*, even when pattern IDs repeat. If it is
+// deleted, the next surviving occurrence takes its place (or the new last).
+export function remapLoopStart(loopStart, source, action, changed) {
+  let i=loopStart??0;
+  if(action==='all'||action==='clear')return 0;
+  if(action==='insert'||action==='duplicate'){
+    if(changed.selection<=i)i++;
+  }else if(action==='remove'){
+    if(source<i)i--;
+  }else if(action==='move'){
+    const dest=changed.selection;
+    if(i===source)i=dest;
+    else if(source<i&&i<=dest)i--;
+    else if(dest<=i&&i<source)i++;
+  }
+  return Math.max(0,Math.min(changed.order.length-1,i));
+}
+
+// Optional colors travel with arrangement occurrences, not with pattern-bank
+// IDs. Legacy projects derive the same stable hue as before.
+export const ORDER_PALETTE=['#a3e635','#22c55e','#14b8a6','#22d3ee','#60a5fa','#818cf8','#a78bfa','#e879f9','#f472b6','#fb7185','#fb923c','#facc15'];
+export function orderColorValid(value){return value===null||typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value);}
+export function orderColors(project){return Array.from({length:project.songOrder.length},(_,i)=>project.songOrderColors?.[i]??null);}
+export function editOrderColors(project,source,action,changed,color=null){
+  const next=orderColors(project);
+  if(action==='all'||action==='clear')return changed.order.map(()=>null);
+  if(action==='insert')next.splice(changed.selection,0,color);
+  else if(action==='duplicate')next.splice(changed.selection,0,next[source]);
+  else if(action==='remove')next.splice(source,1);
+  else if(action==='move')next.splice(changed.selection,0,next.splice(source,1)[0]);
+  else if(action==='paste')next[source]=color;
+  return next;
+}
+export function nextEmptyPattern(project,clearing=false){
+  const used=new Set(project.songOrder);
+  const index=project.patterns.findIndex((pattern,i)=>(clearing||!used.has(i))&&pattern.rows.every(row=>row.every(cell=>cell===null)));
+  return index<0?project.patterns.length:index;
+}
+export function orderColorHex(pattern,hue=orderHue(pattern)){
+  // HSL hue with 65% saturation / 64% lightness, used as native picker seed.
+  const h=hue/60,s=.65,l=.64,c=(1-Math.abs(2*l-1))*s,x=c*(1-Math.abs(h%2-1)),m=l-c/2;
+  const vals=h<1?[c,x,0]:h<2?[x,c,0]:h<3?[0,c,x]:h<4?[0,x,c]:h<5?[x,0,c]:[c,0,x];
+  return '#'+vals.map(v=>Math.round((v+m)*255).toString(16).padStart(2,'0')).join('');
+}

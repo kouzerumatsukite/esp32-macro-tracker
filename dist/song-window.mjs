@@ -12,8 +12,17 @@ export function songWindow(project, frame) {
     return {orderIndex:index,patternIndex,start,end:start+songPatternEnd(entry),entry,active};
   };
   const active=segment(i,activeBase,true),segments=[active];
-  const prev=i>0?i-1:project.songLoop&&activeBase>0?n-1:null;
-  const next=i+1<n?i+1:project.songLoop?0:null;
+  const loopStart=project.songLoopStart??0;
+  // When the intro has already played, the previous occurrence at the loop
+  // point is the last occurrence, not the one preceding the intro boundary.
+  let wrapped=false;
+  if(project.songLoop&&i===loopStart){
+    let firstBase=0;
+    for(let j=0;j<i;j++)firstBase+=songPatternEnd(project.patterns[order[j]]);
+    wrapped=activeBase>firstBase;
+  }
+  const prev=wrapped?n-1:i>0?i-1:null;
+  const next=i+1<n?i+1:project.songLoop?loopStart:null;
   if(prev!==null){const length=songPatternEnd(project.patterns[order[prev]]);segments.unshift(segment(prev,activeBase-length));}
   if(next!==null)segments.push(segment(next,active.end));
   return {key:segments.map(s=>[s.orderIndex,s.patternIndex,s.start,s.end]).flat().join('/'),

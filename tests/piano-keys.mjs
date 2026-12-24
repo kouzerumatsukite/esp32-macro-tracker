@@ -14,9 +14,13 @@ for (const [keys,normal,shifted] of [[lower,3,2],[upper,4,5]]) {
   })
 }
 for (const code of ['Digit1','Digit4','KeyA','KeyK','Space','Enter','ArrowDown','ShiftLeft','']) assert.equal(pianoKeyPitch(code),null);
-for (const [keys,octave] of [
-  [['Comma','KeyL','Period','Semicolon','Slash'],4],
-  [['KeyI','Digit9','KeyO','Digit0','KeyP','BracketLeft','Equal','BracketRight'],5]
-]) keys.forEach((code,i)=>assert.equal(pianoKeyPitch(code),(octave-1)*48+i*4));
+for (const [keys,octave,shifted] of [
+  [['Comma','KeyL','Period','Semicolon','Slash'],4,3],
+  [['KeyI','Digit9','KeyO','Digit0','KeyP','BracketLeft','Equal','BracketRight'],5,6]
+]) keys.forEach((code,i)=>{
+  assert.equal(pianoKeyPitch(code),(octave-1)*48+i*4);
+  assert.equal(pianoKeyPitch(code,true),(shifted-1)*48+i*4);
+  assert.equal(trackerPitchLabel(pianoKeyPitch(code,true)),names[i]+shifted);
+});
 for(let i=0;i<256;i++) assert.equal(parsePitch(trackerPitchLabel(i)),i);
-console.log('PASS: all 48 piano mappings and 256 note labels round-trip');
+console.log('PASS: all 74 normal/shifted piano mappings and 256 note labels round-trip');

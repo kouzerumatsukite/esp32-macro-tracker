@@ -41,13 +41,7 @@
 
 <header class="topbar">
   <div class="top-inner">
-    <div class="brand"><span class="brand-icon"><svg><use href="#i-wave"/></svg></span><div class="header-titles"><span>Macro Tracker</span><span id="tracker-brand-subtitle" class="subtitle">4-voice PWM sequencer</span></div><button id="help" class="icon subtle guide-button" aria-label="Tracker guide" title="Tracker guide"><svg><use href="#i-info"/></svg></button><span class="board">ESP32</span><div class="project-name"><div id="song-heading" class="header-titles"><h1 id="project-name">Signal Garden</h1><span id="project-subtitle" class="subtitle"></span></div><button id="rename-project" class="icon subtle" aria-label="Rename project" title="Rename project"><svg><use href="#i-edit"/></svg></button>
-      <form id="song-heading-edit" hidden>
-        <label>Title<input id="song-title-input" maxlength="80" required></label>
-        <label>Subtitle<input id="song-subtitle-input" maxlength="120"></label>
-        <button class="button play" type="submit">Save</button>
-        <button class="button subtle" id="cancel-song-edit" type="button">Cancel</button>
-      </form>
+    <div class="brand"><span class="brand-icon"><svg><use href="#i-wave"/></svg></span><div class="header-titles"><span>Macro Tracker</span><span id="tracker-brand-subtitle" class="subtitle">4-voice PWM sequencer</span></div><button id="help" class="icon subtle guide-button" aria-label="Tracker guide" title="Tracker guide"><svg><use href="#i-info"/></svg></button><span class="board">ESP32</span><div class="project-name"><div id="song-heading" class="header-titles"><h1 id="project-name"><textarea id="song-title-input" class="heading-field" aria-label="Song title" rows="1" maxlength="80" spellcheck="false" required>Signal Garden</textarea></h1><div id="project-subtitle" class="subtitle"><textarea id="song-subtitle-input" class="heading-field" rows="1" maxlength="120" aria-label="Song subtitle" placeholder="Add subtitle…" spellcheck="false"></textarea></div></div><button id="rename-project" class="icon subtle" aria-label="Edit song title" title="Edit title or subtitle"><svg><use href="#i-edit"/></svg></button>
     </div></div>
     <div class="file-actions">
       <button id="open" class="button"><svg><use href="#i-open"/></svg>Open</button>
@@ -112,6 +106,10 @@
         <div class="note-options" id="note-options" aria-label="Macro audition settings"></div>
         <div class="voice-scope-panel" id="voice-scope-panel" aria-label="Individual voice oscilloscopes">
           <div class="voice-scope-viewport" id="voice-scope-viewport"><div class="scope-traces" id="scope-traces"></div></div>
+          <div id="macro-pitch-overview" class="macro-pitch-overview" hidden>
+            <div class="macro-preview-legend"><strong>Macro pitch</strong><span class="preview-abs">ABS</span><span class="preview-rel">REL</span><span class="preview-zero">0</span><span id="macro-preview-active"></span><span id="macro-preview-range"></span></div>
+            <div class="macro-preview-stage"><canvas id="macro-preview-canvas" role="img" aria-label="Macro pitch byte overview" title="Pitch bytes by macro step. Green = absolute, purple = signed relative; orange = zero. Click to inspect a step."></canvas><canvas id="macro-preview-heads" aria-hidden="true"></canvas></div>
+          </div>
         </div>
         <div class="grid-scroll" id="grid-scroll"><table class="tracker" id="tracker"></table></div>
         <div class="editor-footer" id="editor-footer"></div>
