@@ -318,6 +318,7 @@ export const examples = Object.freeze([
 // Uploaded Claude compositions are preserved byte-for-byte. Lazy loading
 // avoids building these large 60 Hz arrangements merely to open Examples.
 export const uploadedExamples=Object.freeze([
+  {id:'beyond-the-star-halo-suite',title:'Beyond the Star Halo — Friends’ Suite',kind:'Music',description:'Arranged by CutieDot from four existing works by Sol, Astra, Kouzerumatsukite and Claude. Original notes, timing and macros preserved.',meta:['4 movements','60 Hz','4 voices'],load:async()=> (await import('./friends-suite.mjs')).friendsSuite(examples)},
   {id:'marble-run', title:'Marble Run', kind:'Music', description:'By Claude · one row per frame, rolling tempo curves, glides and a bouncing hook.', meta:['1 frame/row','Tempo map','Editable project'], load:async()=> (await import('./marble-run.mjs')).marbleRun()},
   {id:'kouzy-theme', title:"Peek! (Kouzy's Theme)", kind:'Music', description:'By Claude · for a shy-smug golden fox whose glasses keep slipping.', meta:['7 patterns','5 frames/row','Editable project'], load:async()=> (await import('./kouzy-theme.mjs')).kouzyTheme()},
   {id:'no-bar-twice', title:'No Bar Twice', kind:'Music', description:'By Claude · 48 bars, with a four-note cell constantly transformed rather than repeated.', meta:['12 patterns','7 frames/row','Editable project'], load:async()=> (await import('./no-bar-twice.mjs')).noBarTwice()},

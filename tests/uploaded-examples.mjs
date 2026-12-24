@@ -16,7 +16,7 @@ const expected=[
  ['small-fox-overture-60','Overture for a Small Fox (60 Hz)','smallFoxOvertureLight','8b77faa54123e4bacb6019d4f456478223a564dd00aad8205d98247d71e719d3'],
  ['afterglow','Afterglow','afterglow','923a7b7f90a1b88eaba226dfe86496ace6ccee4b70df96c8f3f26c4ed317181d']
 ];
-assert.equal(uploadedExamples.length,expected.length+4);
+assert.equal(uploadedExamples.length,expected.length+5);
 assert.equal(new Set([...examples,...uploadedExamples].map(e=>e.id)).size,examples.length+uploadedExamples.length);
 for(const [id,title,fn,digest] of expected){
  const item=uploadedExamples.find(e=>e.id===id);
