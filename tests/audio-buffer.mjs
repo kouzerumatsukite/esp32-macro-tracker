@@ -11,7 +11,7 @@ class FakeContext {
 
   createBuffer(count, length, rate) {
     const data = Array.from({length: count}, () => new Float32Array(length));
-    return {length, rate, data, getChannelData: voice => data[voice]};
+    return {length, rate, data, getChannelData: voice => data[voice], copyToChannel:(input,voice,offset=0)=>data[voice].set(input.subarray(0,length-offset),offset)};
   }
 
   createBufferSource() {

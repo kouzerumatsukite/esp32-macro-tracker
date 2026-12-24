@@ -56,6 +56,52 @@ export class PwmRenderer {
 // cumulative integer boundaries prevents long-running drift at any sample rate.
 const sampleBoundary = (index, rate) => Math.floor(index * rate / HZ);
 
+// One pool per AudioContext, shared by sequence and preview voices. Never
+// lease a buffer until its previous one-shot source has actually ended.
+export const PCM_IDLE_LIMIT_BYTES = 1024 * 1024;
+export class AudioBufferPool {
+  constructor(context, {idleLimit=PCM_IDLE_LIMIT_BYTES,maxPerSize=16}={}) {
+    this.context=context;this.idleLimit=idleLimit;this.maxPerSize=maxPerSize;
+    this.buckets=new Map();this.scratch=new Map();this.idleBytes=0;
+    this.created=0;this.reused=0;this.scratchAllocations=0;
+  }
+  acquire(voices,length) {
+    const key=voices+':'+length,bucket=this.buckets.get(key);
+    if(bucket?.length){
+      const lease=bucket.pop();if(!bucket.length)this.buckets.delete(key);
+      this.idleBytes-=lease.bytes;lease.inUse=true;this.reused++;return lease;
+    }
+    this.created++;
+    return {buffer:this.context.createBuffer(voices,length,this.context.sampleRate),key,bytes:voices*length*4,inUse:true};
+  }
+  release(lease) {
+    if(!lease?.inUse)return;
+    lease.inUse=false;
+    if(lease.bytes>this.idleLimit-this.idleBytes)return;
+    let bucket=this.buckets.get(lease.key);
+    if(!bucket){bucket=[];this.buckets.set(lease.key,bucket);}
+    if(bucket.length>=this.maxPerSize)return;
+    bucket.push(lease);this.idleBytes+=lease.bytes;
+  }
+  // Calls are synchronous on the JS thread and copyToChannel copies samples,
+  // so all streams of this channel count can share the same scratch memory.
+  // Never retain getChannelData() views: Web Audio may detach them on start.
+  scratchFor(voices,length) {
+    let channels=this.scratch.get(voices);
+    if(!channels||channels[0].length<length){
+      channels=Array.from({length:voices},()=>new Float32Array(length));
+      this.scratch.set(voices,channels);this.scratchAllocations++;
+    }
+    return channels;
+  }
+}
+const bufferPools=new WeakMap();
+export function audioBufferPool(context) {
+  let pool=bufferPools.get(context);
+  if(!pool){pool=new AudioBufferPool(context);bufferPools.set(context,pool);}
+  return pool;
+}
+
 export class BufferedStream {
   constructor(context, destination, voices, {lookahead = .25, chunkFrames = 6, lead = .02} = {}) {
     this.context = context;
@@ -65,6 +111,9 @@ export class BufferedStream {
     this.chunkFrames = chunkFrames;
     this.lead = lead;
     this.renderer = new PwmRenderer(context.sampleRate, voices);
+    this.pool = audioBufferPool(context);
+    this.entries = [];
+    this.freeFrames = [];
     this.frameCount = 0;
     this.nextTime = null;
     this.queue = [];
@@ -77,6 +126,7 @@ export class BufferedStream {
     let changed = false;
     const now = this.context.currentTime;
     while (this.queue.length && this.queue[0].start <= now) {
+      this.recycleFrame(this.lastStarted);
       this.lastStarted = this.queue.shift();
       accept(this.lastStarted.entry);
       changed = true;
@@ -95,7 +145,8 @@ export class BufferedStream {
       this.nextTime = now + this.lead;
     }
     while (this.nextTime < now + this.lookahead) {
-      const entries = [];
+      const entries = this.entries;
+      entries.length = 0;
       for (let i = 0; i < this.chunkFrames; i++) {
         const entry = produce();
         if (!entry) break;
@@ -103,38 +154,67 @@ export class BufferedStream {
       }
       if (!entries.length) break;
       this.schedule(entries);
+      entries.length = 0;
     }
     return changed;
+  }
+
+  recycleFrame(frame) {
+    if(!frame)return;
+    frame.entry=null;
+    // Three seconds of 60 Hz lookahead plus one chunk. Larger uncommon
+    // queues don't keep unbounded retired metadata after playback.
+    if(this.freeFrames.length<192)this.freeFrames.push(frame);
   }
 
   schedule(entries) {
     const rate = this.context.sampleRate;
     const first = sampleBoundary(this.frameCount, rate);
     const length = sampleBoundary(this.frameCount + entries.length, rate) - first;
-    const buffer = this.context.createBuffer(this.voices, length, rate);
-    const channels = Array.from({length: this.voices}, (_, voice) => buffer.getChannelData(voice));
+    const lease=this.pool.acquire(this.voices,length),buffer=lease.buffer;
+    const channels=this.pool.scratchFor(this.voices,length);
     const start = this.nextTime;
-    for (const entry of entries) {
-      const offset = sampleBoundary(this.frameCount, rate) - first;
-      this.frameCount++;
-      const endOffset = sampleBoundary(this.frameCount, rate) - first;
-      this.renderer.render(channels, offset, endOffset - offset, entry.samples);
-      this.queue.push({
-        entry, start: start + offset / rate, end: start + endOffset / rate,
-        frameCount: this.frameCount, phases: this.renderer.phases.slice()
-      });
+    let source=null,node=null;
+    try {
+      for (const entry of entries) {
+        const offset = sampleBoundary(this.frameCount, rate) - first;
+        this.frameCount++;
+        const endOffset = sampleBoundary(this.frameCount, rate) - first;
+        this.renderer.render(channels, offset, endOffset - offset, entry.samples);
+        const record=this.freeFrames.pop()??{phases:new Float64Array(this.voices)};
+        record.entry=entry;record.start=start+offset/rate;record.end=start+endOffset/rate;
+        record.frameCount=this.frameCount;record.phases.set(this.renderer.phases);
+        this.queue.push(record);
+      }
+      for(let voice=0;voice<this.voices;voice++){
+        // copyToChannel copies only as many samples as fit in the exact
+        // buffer length, even if the reusable scratch array is larger.
+        if(typeof buffer.copyToChannel==='function')buffer.copyToChannel(channels[voice],voice,0);
+        else buffer.getChannelData(voice).set(channels[voice].length===length?channels[voice]:channels[voice].subarray(0,length));
+      }
+      source = this.context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(this.destination);
+      node = {source, lease, end: start + length / rate, disconnected:false};
+      this.nodes.add(node);
+      source.onended = () => {
+        if(!node.lease)return; // stop/ended races cannot return the lease twice
+        this.nodes.delete(node);
+        source.onended=null;
+        if(!node.disconnected)source.disconnect();
+        node.disconnected=true;
+        this.pool.release(node.lease);node.lease=null;
+      };
+      source.start(start);
+      this.nextTime = node.end;
+    } catch(error) {
+      // An unsuccessful start has no scheduled consumer. The caller resets
+      // its transport; prevent an orphaned buffer/node on that failure path.
+      if(node){this.nodes.delete(node);node.lease=null;}
+      if(source){source.onended=null;source.disconnect();}
+      this.pool.release(lease);
+      throw error;
     }
-    const source = this.context.createBufferSource();
-    source.buffer = buffer;
-    source.connect(this.destination);
-    const node = {source, end: start + length / rate};
-    this.nodes.add(node);
-    source.onended = () => {
-      this.nodes.delete(node);
-      source.disconnect();
-    };
-    source.start(start);
-    this.nextTime = node.end;
   }
 
   // Keep the current frame and enough near-future audio for a glitch-free
@@ -142,8 +222,9 @@ export class BufferedStream {
   truncate(accept) {
     this.consume(accept);
     const cutoff = this.context.currentTime + this.lead;
-    const kept = this.queue.filter(frame => frame.start < cutoff);
-    const tail = kept.at(-1) ?? this.lastStarted;
+    let keepCount=0;
+    while(keepCount<this.queue.length&&this.queue[keepCount].start<cutoff)keepCount++;
+    const tail = this.queue[keepCount-1] ?? this.lastStarted;
     const boundary = tail?.end ?? this.context.currentTime;
     for (const node of this.nodes) {
       if (node.end > boundary) {
@@ -151,21 +232,27 @@ export class BufferedStream {
         node.end = boundary;
       }
     }
-    this.queue = kept;
+    for(let i=keepCount;i<this.queue.length;i++)this.recycleFrame(this.queue[i]);
+    this.queue.length=keepCount;
     this.frameCount = tail?.frameCount ?? 0;
-    this.renderer.phases.set(tail?.phases ?? new Float64Array(this.voices));
+    if(tail)this.renderer.phases.set(tail.phases);else this.renderer.phases.fill(0);
     this.nextTime = tail?.end ?? null;
     return tail?.entry ?? null;
   }
 
   stop() {
-    for (const {source} of this.nodes) {
-      source.stop();
-      source.disconnect();
+    for (const node of this.nodes) {
+      node.source.stop();
+      if(!node.disconnected)node.source.disconnect();
+      node.disconnected=true;
+      // The native source may still own its samples until its ended event.
+      // Keep the callback alive and return the lease only then.
     }
     this.nodes.clear();
-    this.queue = [];
-    this.lastStarted = null;
+    for(const frame of this.queue)this.recycleFrame(frame);
+    this.queue.length=0;
+    this.recycleFrame(this.lastStarted);this.lastStarted = null;
+    this.entries.length=0;
     this.nextTime = null;
     this.frameCount = 0;
     this.renderer.phases.fill(0);
