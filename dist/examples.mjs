@@ -341,6 +341,11 @@ export const uploadedExamples=Object.freeze([
     if(!response.ok)throw new Error('Hat Lab v3 data could not be loaded.');
     return await response.json();
   }},
+  {id:'hat-lab-v4',title:'Hat Lab v4',kind:'Experiment',description:'By Claude · noise hats: clock, gate width, jumps and metal, at matched loudness, with a blind test.',meta:['1920 Hz','21 patterns','45 macros'],load:async()=>{
+    const response=await fetch(new URL('./hat-lab-v4.json',import.meta.url));
+    if(!response.ok)throw new Error('Hat Lab v4 data could not be loaded.');
+    return await response.json();
+  }},
   {id:'hat-lab-v3-lfsr',title:'Hat Lab v3 — LFSR comparison',kind:'Experiment',description:'By Claude · CutieDot’s timbre-only edit of the existing Hat Lab v3. The Noise family now uses 16 kHz LFSR gating; other families, notes, duties, volumes and timing are untouched. Not loudness-matched.',meta:['1920 Hz','16 kHz noise','13 gated macros'],load:async()=>{
     const response=await fetch(new URL('./hat-lab-v3.json',import.meta.url));
     if(!response.ok)throw new Error('Hat Lab v3 data could not be loaded.');

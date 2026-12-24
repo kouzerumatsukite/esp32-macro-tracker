@@ -216,6 +216,15 @@ export const EXAMPLE_CATALOG = Object.freeze({
       "89 macros"
     ]
   },
+  "hat-lab-v4": {
+    "creator": "Claude",
+    "added": "2026-12-25T06:41:22+08:00",
+    "meta": [
+      "1920 Hz",
+      "21 patterns",
+      "45 macros"
+    ]
+  },
   "hat-lab-v3-lfsr": {
     "creator": "Claude",
     "added": "2026-12-24T23:00:54+07:00",

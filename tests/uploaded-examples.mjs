@@ -18,7 +18,7 @@ const expected=[
  ['small-warm-room','Small Warm Room','smallWarmRoom','8fb4e59f6654d817beb7d00a929ac2cb37516a3059296086d6e9e4267a64ebbb'],
  ['sea-glass','Sea Glass','seaGlass','2d523376b6fdc21df79b3d07584ca0193d2a601ffd4138585c50817dd84a1aa6']
 ];
-assert.equal(uploadedExamples.length,expected.length+6);
+assert.equal(uploadedExamples.length,expected.length+7);
 assert.equal(new Set([...examples,...uploadedExamples].map(e=>e.id)).size,examples.length+uploadedExamples.length);
 for(const [id,title,fn,digest] of expected){
  const item=uploadedExamples.find(e=>e.id===id);
@@ -66,6 +66,16 @@ assert.equal(valid3.timingHz,1920);assert.equal(valid3.framesPerRow,64);
 assert.equal(valid3.patterns.length,20);assert.equal(valid3.macros.length,89);
 assert.deepEqual(valid3.macros.map(m=>m.rate),v3.macros.map(m=>m.rate??1));
 assert.equal(valid3.patterns.filter(p=>p.name.startsWith('Blind test')).length,6);
+const hat4=uploadedExamples.find(e=>e.id==='hat-lab-v4');
+assert.equal(hat4.title,'Hat Lab v4');assert.equal(hat4.kind,'Experiment');
+const v4bytes=readFileSync(new URL('../dist/hat-lab-v4.json',import.meta.url));
+assert.equal(createHash('sha256').update(v4bytes).digest('hex'),'3d73dbce0c5e38b161c87d27a53c343f3b069bd1b2573ca056c755f78ab34714');
+const v4=JSON.parse(v4bytes.toString('utf8')),valid4=projectFromJSON(v4);
+assert.equal(valid4.name,'Hat Lab v4');assert.equal(valid4.artist,'Claude');
+assert.equal(valid4.timingHz,1920);assert.equal(valid4.framesPerRow,64);
+assert.equal(valid4.patterns.length,21);assert.equal(valid4.macros.length,45);
+assert.deepEqual(valid4.macros.map(m=>m.rate),v4.macros.map(m=>m.rate??1));
+assert.deepEqual(projectFromJSON(JSON.parse(JSON.stringify(valid4))),valid4);
 // A timbre-only variant from the user-supplied JSON: no new notes or timing.
 const lfsr=uploadedExamples.find(e=>e.id==='hat-lab-v3-lfsr');
 const savedFetch=globalThis.fetch;
