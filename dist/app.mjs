@@ -1,3 +1,4 @@
+import {macroUsage,bankOrder,remapBank,deleteMacro,bankPayload,singlePayload,parseBankPayload,pasteMacro,appendBank,replaceBank} from './macro-bank.mjs';
 import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, muteVoice, soloVoice, scopeGestures, voiceTitleGlow} from './voice-visuals.mjs';
 import {
   HZ, normalizeEngineHz, formatTickTime, formatStepNumber, noiseFrequency, MACRO_RATES, engineHz, macroRate, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
@@ -450,6 +451,93 @@ function renderControls() {
   renderNoteOptions();
 }
 
+let macroClipboard=null, bankClipboard=null, suppressMacroClickUntil=0;
+
+function editMacroBank(edit, message) {
+  // Validate on a private copy before touching the running project. Restore
+  // the audible row after changing IDs so buffered clocks never use old IDs.
+  const next=clone(project);
+  let nextIndex;
+  try {nextIndex=edit(next);projectFromJSON(next);}
+  catch(error){note(error.message);return;}
+  if(playing)runClock();
+  const wasPlaying=playing, frame=currentFrame, oldPattern=transportPatternIndex;
+  resetTransport(false);
+  update(()=>{
+    project=next;macroIndex=Math.max(0,Math.min(project.macros.length-1,nextIndex??macroIndex));
+    compareIndex=null;selected=0;chartStart=0;chartOffset=0;
+  });
+  if(frame?.row!=null){
+    if(transportSongMode())seekToOrderRow(frame.orderIndex??0,frame.row,wasPlaying);
+    else {patternIndex=oldPattern;seekToPatternRow(frame.row,wasPlaying);}
+  } else if(wasPlaying&&!frame)resumeTransport();
+  if(message)note(typeof message==='function'?message():message);
+}
+
+function moveMacroEntry(from,target,kind) {
+  let order;
+  try{order=bankOrder(project.macros.length,from,target,kind);}catch(error){note(error.message);return;}
+  if(order.every((id,i)=>id===i))return;
+  editMacroBank(next=>remapBank(next,order).get(from),kind==='swap'?'Macros swapped; all song references updated.':'Macro moved; all song references updated.');
+}
+
+function deleteCurrentMacro() {
+  const id=macroIndex, usage=macroUsage(project,id);
+  if(project.macros.length<=1)return note('Keep at least one macro.');
+  openDialog('Delete '+macroId(id),`<p>Delete <strong>${escape(project.macros[id].name)}</strong>? Used by ${usage.triggers} sequence triggers, ${usage.releases} release links and ${usage.keys} shortcuts.</p>
+    <label>References <select id="delete-macro-replacement"><option value="">Clear links; notes become pitch-only (the previous sound can continue)</option>${project.macros.map((m,i)=>i===id?'':`<option value="${i}">Replace with ${macroId(i)} · ${escape(m.name)}</option>`).join('')}</select></label>
+    <div class="dialog-actions"><button type="button" class="button" id="cancel-macro-delete">Cancel</button><button type="button" class="button" id="confirm-macro-delete">Delete macro</button></div>`);
+  $('cancel-macro-delete').onclick=()=>$('dialog').close();
+  $('confirm-macro-delete').onclick=()=>{
+    const value=$('delete-macro-replacement').value,replacement=value===''?null:Number(value);
+    $('dialog').close();
+    editMacroBank(next=>{deleteMacro(next,id,replacement);return Math.min(id,next.macros.length-1);},'Macro deleted; remaining IDs and references remapped. Undo is available.');
+  };
+}
+function swapCurrentMacro() {
+  if(project.macros.length<2)return;
+  const from=macroIndex;
+  openDialog('Swap macro',`<label>Swap ${macroId(from)} with <select id="swap-macro-target">${project.macros.map((m,i)=>i===from?'':`<option value="${i}">${macroId(i)} · ${escape(m.name)}</option>`).join('')}</select></label><div class="dialog-actions"><button id="confirm-macro-swap" class="button">Swap</button></div>`);
+  $('confirm-macro-swap').onclick=()=>{const to=Number($('swap-macro-target').value);$('dialog').close();moveMacroEntry(from,to,'swap');};
+}
+function copyMacroData(kind) {
+  const data=kind==='macro'?singlePayload(project,macroIndex):bankPayload(project);
+  if(kind==='macro')macroClipboard=data;else bankClipboard=data;
+  // Internal clipboard always works, including browsers denying the system clipboard.
+  note(kind==='macro'?'Macro copied.':'Macro bank copied.');
+  try{navigator.clipboard?.writeText(JSON.stringify(data))?.catch(()=>{});}catch{}
+}
+async function pasteMacroData(kind) {
+  let data=null;
+  try{const text=await navigator.clipboard?.readText();if(text){const raw=JSON.parse(text);if(raw?.kind===(kind==='macro'?'macro':'macro-bank'))data=raw;}}catch{}
+  data??=kind==='macro'?macroClipboard:bankClipboard;
+  if(data){if(kind==='macro')confirmPasteMacro(data);else chooseBankImport(data);return;}
+  openDialog(kind==='macro'?'Paste macro JSON':'Paste macro bank JSON',`<p>Copy from the tracker or paste saved JSON here.</p><textarea id="macro-json-text" rows="8" aria-label="Macro JSON"></textarea><div class="dialog-actions"><button id="apply-macro-json" class="button">Continue</button></div>`);
+  $('apply-macro-json').onclick=()=>{try{const raw=JSON.parse($('macro-json-text').value);$('dialog').close();if(kind==='macro')confirmPasteMacro(raw);else chooseBankImport(raw);}catch(error){note(error.message);}};
+}
+function confirmPasteMacro(data) {
+  const id=macroIndex;
+  openDialog('Paste into '+macroId(id),`<p>Replace this macro’s contents? Every sequence reference to ${macroId(id)} keeps its index. Undo is available.</p><div class="dialog-actions"><button id="confirm-macro-paste" class="button">Paste macro</button></div>`);
+  $('confirm-macro-paste').onclick=()=>{let missing=false;$('dialog').close();editMacroBank(next=>{missing=pasteMacro(next,id,data).releaseMissing;return id;},()=>missing?'Macro pasted; no matching release macro found, so the release link was cleared.':'Macro pasted.');};
+}
+function chooseBankImport(raw) {
+  let data;
+  try{data=parseBankPayload(raw);}catch(error){note(error.message);return;}
+  openDialog('Import macro bank',`<p>${data.macros.length} macros. Append to protect the existing song, or replace the bank and keep existing sequence indices. A replacement may change the song's sounds and is rejected if an index would be missing.</p>
+    <div class="dialog-actions"><button id="append-macro-bank" class="button play" ${data.macros.length+project.macros.length>MAX_BANK?'disabled':''}>Append bank</button><button id="replace-macro-bank" class="button">Replace bank</button></div>`);
+  $('append-macro-bank').onclick=()=>{$('dialog').close();editMacroBank(next=>appendBank(next,data),'Macro bank appended; existing references unchanged.');};
+  $('replace-macro-bank').onclick=()=>{$('dialog').close();editMacroBank(next=>replaceBank(next,data),'Macro bank replaced. Undo is available.');};
+}
+function importMacroBankFile() {
+  const input=document.createElement('input');input.type='file';input.accept='.json,application/json';
+  input.hidden=true;document.body.append(input);
+  input.oncancel=()=>input.remove();
+  input.onchange=async()=>{const file=input.files?.[0];input.remove();if(!file)return;
+    if(file.size>8*1024*1024)return note('Macro bank must be under 8 MB.');
+    try{chooseBankImport(JSON.parse(await file.text()));}catch(error){note('Invalid macro bank JSON: '+error.message);}
+  };input.click();
+}
+
 function renderMacroBank() {
   const bar = $('song-controls');
   const oldOrder = $('song-order-strip'), oldMacros = $('macro-bank-strip');
@@ -462,13 +550,80 @@ function renderMacroBank() {
   bar.innerHTML = `<h2 class="order-heading">Macro bank</h2>
     <span class="song-position">${macroId(macroIndex)} · ${project.macros.length} macros</span>
     <div class="song-order-editor">
-      <div class="order-strip" id="macro-bank-strip" role="group" aria-label="Available macros">
-        ${project.macros.map((macro,i)=>`<button type="button" class="order-cell macro-bank-cell" data-macro-index="${i}" style="--order-hue:${orderHue(i).toFixed(1)}" title="${macroId(i)} · ${escape(macro.name)}" aria-label="${macroId(i)} · ${escape(macro.name)}" aria-pressed="${i===macroIndex}" tabindex="${i===macroIndex?0:-1}"><span>${macroId(i)}</span><small>${macro.loopend} stp</small></button>`).join('')}
+      <div class="order-strip" id="macro-bank-strip" role="group" aria-label="Available macros" title="Drag onto a macro to swap, or between macros to reorder. All song references follow.">
+        ${project.macros.map((macro,i)=>`<button type="button" class="order-cell macro-bank-cell" draggable="false" data-macro-index="${i}" style="--order-hue:${orderHue(i).toFixed(1)}" title="${macroId(i)} · ${escape(macro.name)}" aria-label="${macroId(i)} · ${escape(macro.name)}" aria-pressed="${i===macroIndex}" tabindex="${i===macroIndex?0:-1}"><span>${macroId(i)}</span><small>${macro.loopend} stp</small></button>`).join('')}
       </div>
       <div class="macro-bank-actions"></div>
+      <div class="macro-tools" aria-label="Macro bank tools">
+        <div class="macro-tool-group"><button class="button" id="copy-current-macro">Copy macro</button><button class="button" id="paste-current-macro">Paste macro</button><button class="button" id="delete-current-macro" ${project.macros.length<=1?'disabled':''}>Delete</button><button class="button" id="macro-move-left" title="Move selected macro left" ${macroIndex===0?'disabled':''}>‹</button><button class="button" id="macro-move-right" title="Move selected macro right" ${macroIndex===project.macros.length-1?'disabled':''}>›</button><button class="button" id="macro-swap" ${project.macros.length<2?'disabled':''}>Swap…</button></div>
+        <div class="macro-tool-group"><button class="button" id="copy-macro-bank">Copy bank</button><button class="button" id="paste-macro-bank">Paste bank</button><button class="button" id="export-macro-bank">Export bank</button><button class="button" id="import-macro-bank">Import bank</button></div>
+      </div>
     </div>`;
   bar.querySelector('.macro-bank-actions').append(bank);
   const strip = $('macro-bank-strip');
+  $('copy-current-macro').onclick=()=>copyMacroData('macro');
+  $('paste-current-macro').onclick=()=>pasteMacroData('macro');
+  $('delete-current-macro').onclick=deleteCurrentMacro;
+  $('macro-move-left').onclick=()=>moveMacroEntry(macroIndex,macroIndex-1,'swap');
+  $('macro-move-right').onclick=()=>moveMacroEntry(macroIndex,macroIndex+1,'swap');
+  $('macro-swap').onclick=swapCurrentMacro;
+  $('copy-macro-bank').onclick=()=>copyMacroData('bank');
+  $('paste-macro-bank').onclick=()=>pasteMacroData('bank');
+  $('export-macro-bank').onclick=()=>download(JSON.stringify(bankPayload(project),null,2)+'\n','-macros.json','application/json');
+  $('import-macro-bank').onclick=importMacroBankFile;
+  let drag=null,dropTarget=null,dropCell=null;
+  const clearDrop=()=>{dropCell?.classList.remove('macro-drop-before','macro-drop-after','macro-drop-swap');dropCell=null;dropTarget=null;};
+  const setDrop=(cell,cls,target,kind)=>{dropCell=cell;cell?.classList.add(cls);dropTarget={target,kind};};
+  const chooseDrop=x=>{
+    clearDrop();
+    let hit=null;
+    for(const cell of strip.children){
+      const r=cell.getBoundingClientRect();
+      if(x<r.left){setDrop(cell,'macro-drop-before',Number(cell.dataset.macroIndex),'insert');return;}
+      if(x<=r.right){hit={cell,r};break;}
+    }
+    if(!hit){if(strip.lastElementChild)setDrop(strip.lastElementChild,'macro-drop-after',project.macros.length,'insert');return;}
+    const {cell,r}=hit, index=Number(cell.dataset.macroIndex),part=(x-r.left)/Math.max(1,r.width);
+    if(part<.25)setDrop(cell,'macro-drop-before',index,'insert');
+    else if(part>.75)setDrop(cell,'macro-drop-after',index+1,'insert');
+    else setDrop(cell,'macro-drop-swap',index,'swap');
+  };
+  strip.addEventListener('pointerdown',event=>{
+    const cell=event.target.closest('[data-macro-index]');
+    // Keep native horizontal scrolling on touch; move/swap buttons provide
+    // the same operations without requiring a drag on touch screens.
+    if(!cell||event.button!==0||event.pointerType==='touch')return;
+    drag={id:event.pointerId,from:Number(cell.dataset.macroIndex),x:event.clientX,y:event.clientY,active:false};
+  });
+  strip.addEventListener('pointermove',event=>{
+    if(!drag||drag.id!==event.pointerId)return;
+    if(!drag.active){
+      if(Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<5)return;
+      drag.active=true;strip.setPointerCapture(event.pointerId);strip.classList.add('macro-dragging');
+    }
+    event.preventDefault();chooseDrop(event.clientX);
+    const edge=strip.getBoundingClientRect();
+    if(event.clientX<edge.left+24)strip.scrollLeft-=12;
+    else if(event.clientX>edge.right-24)strip.scrollLeft+=12;
+  });
+  strip.addEventListener('pointerup',event=>{
+    if(!drag||drag.id!==event.pointerId)return;
+    const from=drag.from,active=drag.active;drag=null;
+    if(active){
+      const r=strip.getBoundingClientRect();
+      if(event.clientY>=r.top&&event.clientY<=r.bottom&&event.clientX>=r.left&&event.clientX<=r.right)chooseDrop(event.clientX);
+      else clearDrop();
+      const to=dropTarget;
+      suppressMacroClickUntil=performance.now()+250;
+      strip.classList.remove('macro-dragging');clearDrop();
+      if(strip.hasPointerCapture(event.pointerId))strip.releasePointerCapture(event.pointerId);
+      if(to)moveMacroEntry(from,to.target,to.kind);
+    }
+  });
+  const cancelDrag=()=>{drag=null;strip.classList.remove('macro-dragging');clearDrop();};
+  strip.addEventListener('pointercancel',cancelDrag);
+  strip.addEventListener('lostpointercapture',cancelDrag);
+  strip.addEventListener('pointerleave',()=>{if(drag&&!drag.active)cancelDrag();});
   strip.scrollLeft = macroScrollLeft;
   function reveal(index,focus=false) {
     const cell = strip.children[index];
@@ -480,6 +635,7 @@ function renderMacroBank() {
   }
   reveal(macroIndex);
   strip.addEventListener('click', event=>{
+    if(performance.now()<suppressMacroClickUntil){event.preventDefault();return;}
     const cell = event.target.closest('button[data-macro-index]');
     if (cell) selectItem(Number(cell.dataset.macroIndex));
   });
