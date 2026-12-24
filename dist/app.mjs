@@ -8,6 +8,7 @@ import {examples, initialProject} from './examples.mjs';
 import {BufferedStream} from './audio-buffer.mjs';
 import {occurrenceForPattern, editOrder, orderHue, transportJump} from './song-order-controls.mjs';
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
+import {songWindow,songWindowRow,seekHistory} from './song-window.mjs';
 import {RainFrameTiles,RainCanvasTiles,RAIN_TILE_ROWS,rainTileStarts} from './rainfall-tiles.mjs';
 
 const $ = id => document.getElementById(id);
@@ -122,7 +123,7 @@ let lastPlayingRow = null;
 let markerGeometry=null;
 // Only the viewport plus six overscan rows is represented by real DOM cells.
 // The remaining rows are two fixed-height spacers; scrolling reuses a detached pool.
-let gridMode=null, gridEntry=null, gridRange=null;
+let gridMode=null, gridEntry=null, gridRange=null, gridSongWindow=null, gridPoolSerial=0;
 let gridRows=new Map(), gridPool=[], gridRowParts=new WeakMap();
 let gridViewportHeight=0, gridFollowPad=0, gridUpdating=false;
 let gridVisualOffset=0, gridVisualBody=null, appliedGridVisualOffset=NaN;
@@ -367,9 +368,7 @@ function renderControls() {
   $('bank').addEventListener('change', event => selectItem(Number(event.target.value)));
   $('new-item').addEventListener('click', () => changeBank(false));
   $('copy-item').addEventListener('click', () => changeBank(true));
-  $('rename-item').addEventListener('click', () => rename('Rename ' + itemName, current.name, name => {
-    if (name !== current.name) update(() => { current.name = name; });
-  }));
+  $('rename-item').addEventListener('click', () => {const entry=bankItems()[itemIndex()];rename('Rename '+itemName,entry.name,name=>{if(name!==entry.name)update(()=>{entry.name=name;});});});
   for (const field of seq ? ['length', 'loopstart', 'loopend'] : ['loopstart', 'loopend']) {
     $(field).addEventListener('change', event => changeBound(event.target));
     $(field).addEventListener('keydown', event => {
@@ -379,7 +378,7 @@ function renderControls() {
   $('loop')?.addEventListener('click', () => {
     const wasRunning = playing;
     if (!wasRunning) resetTransport(false);
-    update(() => { current.loop = !current.loop; });
+    update(() => { const entry=currentPattern();entry.loop=!entry.loop; });
     $('loop').focus();
   });
   if (seq) renderSongControls(); else renderMacroBank();
@@ -857,7 +856,7 @@ function macroKeysDialog() {
 }
 
 function focusSequenceCell(row, voice, field='base') {
-  if(!inRange(row,0,rowCount()-1))return;
+  if(!inRange(row,0,activeGridCount()-1))return;
   selectRow(row,voice,true);
   playingRow(row)?.querySelector('[data-field="'+field+'"][data-voice="'+voice+'"]')?.focus({preventScroll:true});
 }
@@ -924,6 +923,7 @@ function inputCell(row, field, value, voice = 0) {
 function makeGridRow() {
   const seq = tab === 'sequence';
   const node = document.createElement('tr');
+  node.dataset.poolSlot=String(++gridPoolSerial);
   let body = '<th scope="row"><button class="row-select" data-row="0">000</button></th>';
   if(seq) {
     for(let voice=0;voice<VOICES.length;voice++){
@@ -948,25 +948,57 @@ function makeGridRow() {
   return node;
 }
 
-function bindGridRow(node,row) {
+function gridSpanCount(){return gridSongWindow?gridSongWindow.end-gridSongWindow.start:rowCount();}
+function gridSpanStart(){return gridSongWindow?.start??0;}
+function activeGridKey(row){return row==null?null:(gridSongWindow?.activeBase??0)+row;}
+function activeGridIndex(row){return activeGridKey(row)-gridSpanStart();}
+function activeGridCount(){return gridSongWindow?gridSongWindow.activeEnd-gridSongWindow.activeBase:rowCount();}
+function refreshGridContext(active){
+  const next=active&&songMode()?songWindow(project,currentFrame):null;
+  const changed=next?.key!==gridSongWindow?.key;
+  gridSongWindow=next;
+  if(changed){gridRange=null;markerGeometry=null;}
+  return changed;
+}
+function gridDescriptor(key){
+  return gridSongWindow?songWindowRow(gridSongWindow,key):{entry:gridEntry,row:key,active:true,orderIndex:null,patternIndex:itemIndex(),start:0};
+}
+function bindGridRow(node,key,force=false) {
   const {step,inputs,mode,duty}=gridRowParts.get(node);
-  const seq=tab==='sequence', entry=gridEntry, looping=!seq||entry.loop;
-  const key=String(row);
-  if(node.dataset.row!==key){
-    node.dataset.row=key;
-    step.dataset.row=key;
-    setText(step,digits(row));
-    setAttr(step,'aria-label','Inspect step '+row);
-    setAttr(node,'aria-rowindex',row+3);
-    for(const input of inputs){
-      input.dataset.row=key;
-      const {field,voice}=input.dataset;
-      setAttr(input,'aria-label',(seq?'Voice '+(Number(voice)+1)+', ':'')+field+', step '+row);
-    }
-    if(mode){mode.dataset.row=key;setAttr(mode,'aria-label','Toggle pitch mode, step '+row);}
+  const descriptor=gridDescriptor(key);
+  if(!descriptor)return;
+  const {entry,row,active,orderIndex,patternIndex,start}=descriptor,seq=tab==='sequence';
+  const parts=gridRowParts.get(node), identity=[key,row,orderIndex,patternIndex,active].join('/');
+  const changed=parts.identity!==identity||parts.entry!==entry;
+  setAttr(node,'aria-rowindex',key-gridSpanStart()+3);
+  if(!changed&&!force)return;
+  parts.identity=identity;parts.entry=entry;
+  const looping=!seq||entry.loop;
+  const rowKey=String(row);
+  setAttr(node,'data-absolute-row',key);
+  if(active)setAttr(node,'data-row',rowKey);else node.removeAttribute('data-row');
+  setAttr(node,'data-context-row',rowKey);
+  if(orderIndex!=null)setAttr(node,'data-order-index',orderIndex);else node.removeAttribute('data-order-index');
+  const boundary=gridSongWindow&&row===0;
+  const label=boundary?patternId(patternIndex):digits(row);
+  setText(step,label);setAttr(step,'aria-label',(active?'Inspect step ':'Neighbor '+patternId(patternIndex)+' step ')+row);
+  setValue(step,'disabled',!active);setValue(step,'tabIndex',active?0:-1);
+  if(active)setAttr(step,'data-row',rowKey);else step.removeAttribute('data-row');
+  for(const input of inputs){
+    if(active)setAttr(input,'data-row',rowKey);else input.removeAttribute('data-row');
+    setValue(input,'disabled',!active);setValue(input,'tabIndex',active?0:-1);
+    const {field,voice}=input.dataset;
+    setAttr(input,'aria-label',(active?'':'Neighbor '+patternId(patternIndex)+' · ')+(seq?'Voice '+(Number(voice)+1)+', ':'')+field+', step '+row);
   }
-  node.className=(row%4===0?'stripe ':'')+(row===selected?'selected ':'')+(row===lastPlayingRow?'playing ':'')
-    +(looping&&row===entry.loopstart?'loop-start ':'')+(looping&&row===entry.loopend-1?'loop-last':'');
+  if(mode){setAttr(mode,'data-row',rowKey);setAttr(mode,'aria-label','Toggle pitch mode, step '+row);}
+  const cls=(row%4===0?'stripe ':'')+(active&&row===selected?'selected ':'')+(active&&row===lastPlayingRow?'playing ':'')
+    +(looping&&row===entry.loopstart?'loop-start ':'')+(looping&&row===entry.loopend-1?'loop-last ':'')
+    +(active?'':'neighbor-row ')+(boundary?'occurrence-boundary':'');
+  setValue(node,'className',cls.trim());
+  // A prefetched row already has its correct values; promotion updates only
+  // editability/selection, not the twelve cells of the neighboring sequence.
+  if(!force&&parts.boundEntry===entry&&parts.boundRow===row)return;
+  parts.boundEntry=entry;parts.boundRow=row;
   function assign(input,value){
     value=String(value);
     setValue(input,'defaultValue',value);
@@ -996,52 +1028,50 @@ function refreshGridGeometry() {
 }
 
 function gridMarkerTop(row) {
-  return rowTop(row,stepHeight,gridFollowPad,$('grid-scroll').scrollTop);
+  return rowTop(activeGridIndex(row),stepHeight,gridFollowPad,$('grid-scroll').scrollTop);
 }
 
-function updateGridWindow(force=false) {
+function updateGridWindow(force=false,scrollOverride=null) {
   if(gridUpdating||!gridEntry||!$('tracker-rows'))return;
-  const box=$('grid-scroll'),body=$('tracker-rows');
-  const range=windowRows(rowCount(),stepHeight,gridFollowPad,box.scrollTop,gridViewportHeight,force?null:gridRange);
-  if(!force&&range===gridRange)return;
+  const box=$('grid-scroll'),body=$('tracker-rows'),base=gridSpanStart(),count=gridSpanCount();
+  const range=windowRows(count,stepHeight,gridFollowPad,scrollOverride??box.scrollTop,gridViewportHeight,force?null:gridRange);
+  if(!force&&range===gridRange&&scrollOverride===null)return;
   gridUpdating=true;
   try {
-    // Keep existing nodes (and focus) for the overlapping portion, recycle the rest.
-    for(const [row,node] of gridRows){
-      if(row>=range.start&&row<range.end)continue;
+    const first=base+range.start,end=base+range.end;
+    for(const [key,node] of gridRows){
+      if(key>=first&&key<end)continue;
       const focused=document.activeElement;
-      if(node.contains(focused))focused.blur(); // commit the old logical row before retargeting
-      node.remove();gridRows.delete(row);gridPool.push(node);
+      if(node.contains(focused))focused.blur();
+      node.remove();gridRows.delete(key);gridPool.push(node);
     }
     let next=null;
-    for(let row=range.end-1;row>=range.start;row--){
-      let node=gridRows.get(row);
+    for(let key=end-1;key>=first;key--){
+      let node=gridRows.get(key);
       if(!node){
         node=gridPool.pop()||makeGridRow();
-        bindGridRow(node,row);
-        body.insertBefore(node,next);
-        gridRows.set(row,node);
-      }else if(force)bindGridRow(node,row);
+        bindGridRow(node,key,true);
+        body.insertBefore(node,next);gridRows.set(key,node);
+      }else bindGridRow(node,key,force);
       next=node;
     }
-    for(const [id,count] of [['grid-before',range.start],['grid-after',rowCount()-range.end]]){
-      const spacer=$(id),height=count*stepHeight;
-      spacer.hidden=!height;
-      setStyle(spacer,'--virtual-height',height+'px');
+    for(const [id,n] of [['grid-before',range.start],['grid-after',count-range.end]]){
+      const spacer=$(id),height=n*stepHeight;
+      setValue(spacer,'hidden',!height);setStyle(spacer,'--virtual-height',height+'px');
     }
-    // Detached pool stays bounded even if the viewport was reduced.
     if(gridPool.length>4)gridPool.length=4;
     gridRange=range;
+    if(scrollOverride!==null&&box.scrollTop!==scrollOverride)box.scrollTop=scrollOverride;
   } finally {gridUpdating=false;}
 }
 
-function renderGrid() {
+function renderGrid(force=true) {
   const seq = tab === 'sequence';
   const entry = bankItems()[itemIndex()];
   const table = $('tracker');
   table.className = 'tracker' + (seq ? (noteEdit ? ' note-editing' : '') : ' macro');
   table.setAttribute('aria-label', seq ? 'Sequence trigger spreadsheet' : 'Macro step spreadsheet');
-  table.setAttribute('aria-rowcount',String(rowCount()+2));
+
   if(gridMode!==tab){
   const head = seq
     ? '<tr><th rowspan="2" scope="col">Step</th>' + VOICES.map((_, voice) =>
@@ -1071,8 +1101,8 @@ function renderGrid() {
   markerGeometry=null;
   lastPlayingRow=null;
   refreshGridGeometry();
-  setFollowPadding(followingRow());
-  updateGridWindow(true);
+  setFollowPadding(followingRow(),force);
+  setAttr(table,'aria-rowcount',gridSpanCount()+2);
   alignVoiceScopes();
   updatePlayingRow(false);
   if(followingRow())centerFollowRow(currentFrame.row,false);
@@ -1080,15 +1110,14 @@ function renderGrid() {
 }
 
 function playingRow(row) {
-  return gridRows.get(row);
+  return gridRows.get(activeGridKey(row));
 }
 
 function keepRowVisible(row) {
-  if(!inRange(row,0,rowCount()-1))return;
+  if(!inRange(row,0,activeGridCount()-1))return;
   const box=$('grid-scroll');
-  const target=ensureVisibleScroll(row,stepHeight,gridFollowPad,box.scrollTop,gridViewportHeight);
-  if(box.scrollTop!==target)box.scrollTop=target;
-  updateGridWindow();
+  const target=ensureVisibleScroll(activeGridIndex(row),stepHeight,gridFollowPad,box.scrollTop,gridViewportHeight);
+  updateGridWindow(false,target);
 }
 
 function followingRow() {
@@ -1096,19 +1125,25 @@ function followingRow() {
     && (!songMode() || currentFrame.patternIndex === patternIndex);
 }
 
-function setFollowPadding(active) {
+function setFollowPadding(active,force=false) {
   const box = $('grid-scroll');
   markerGeometry=null;
   const wasActive = box.classList.contains('follow-active');
   setClass(box,'follow-active',active);
+  const contextChanged=refreshGridContext(active);
+  setAttr($('tracker'),'aria-rowcount',gridSpanCount()+2);
   gridFollowPad=active?Math.max(0,(gridViewportHeight-stepHeight)/2):0;
   if(active)setStyle(box,'--follow-pad',gridFollowPad+'px');
-  else if(wasActive) {
-    box.style.removeProperty('--follow-pad');
-    keepRowVisible(selected);
-  }
-  updateGridWindow();
-  return wasActive!==Boolean(active);
+  else if(wasActive)box.style.removeProperty('--follow-pad');
+  // Mount the next window at its destination before changing the native scroll
+  // offset. Absolute row keys make preloaded overlap survive an occurrence change.
+  if(active&&(contextChanged||force)) {
+    const target=centerScroll(activeGridIndex(currentFrame.row),stepHeight,gridFollowPad,gridViewportHeight);
+    updateGridWindow(force,target);
+  }else if(wasActive&&!active){
+    updateGridWindow(force,ensureVisibleScroll(selected,stepHeight,0,box.scrollTop,gridViewportHeight));
+  }else updateGridWindow(force);
+  return wasActive!==Boolean(active)||contextChanged;
 }
 
 function centerFollowRow(row, moveSelection = true) {
@@ -1126,9 +1161,8 @@ function centerFollowRow(row, moveSelection = true) {
     updateInspect();
   }
   markerGeometry=null;
-  const scroll=centerScroll(row,stepHeight,gridFollowPad,gridViewportHeight);
-  if(box.scrollTop!==scroll)box.scrollTop=scroll;
-  updateGridWindow();
+  const scroll=centerScroll(activeGridIndex(row),stepHeight,gridFollowPad,gridViewportHeight);
+  updateGridWindow(false,scroll);
   const item=playingRow(row);
   if(moved&&item){
     item.classList.add('selected');
@@ -1139,7 +1173,7 @@ function centerFollowRow(row, moveSelection = true) {
 }
 
 function selectRow(row, voice, follow = false) {
-  if (!inRange(row, 0, rowCount() - 1)) return;
+  if (!inRange(row, 0, activeGridCount() - 1)) return;
   if (voice !== undefined && tab === 'sequence') {
     selectedVoice = voice;
     setVoiceHeads();
@@ -1551,8 +1585,10 @@ function liveWindow() {
     offset = preceding * stepHeight - markerTop;
     // A song's timeline is absolute, while the sequence sheet is pattern-local.
     // Keep the portions beyond this pattern blank, just like the centered sheet.
-    localBase = plotRow(currentFrame) - currentFrame.row;
-    localEnd = localBase + (songMode() ? songPatternEnd(currentPattern()) : rowCount());
+    if(!gridSongWindow){
+      localBase=plotRow(currentFrame)-currentFrame.row;
+      localEnd=localBase+rowCount();
+    }
   }
   const end = start + visibleRows() + 2;
   return {start,offset,localBase,localEnd,end};
@@ -1579,7 +1615,8 @@ function previewTileSource(first,last){
   return {view:slice(preview,previewRowStarts),compareView:slice(comparePreview,compareRowStarts)};
 }
 function acquireRainWindow(live,start,end,localBase,localEnd){
-  const boundsKey=JSON.stringify([live,tab,localBase,localEnd,transportPatternIndex,transportCompareIndex]);
+  const continuous=live&&songMode();
+  const boundsKey=JSON.stringify([live,tab,localBase,localEnd,continuous?'song':transportPatternIndex,transportCompareIndex]);
   if(boundsKey!==rainBoundsKey){rainFrames.clear();rainBoundsKey=boundsKey;rainVisibleCache=null;}
   // A buffered audio tick may be newer than our forecast. Detect any mismatch
   // (normally edits already invalidate via refreshPlot()) without painting.
@@ -1598,7 +1635,9 @@ function acquireRainWindow(live,start,end,localBase,localEnd){
     for(const frame of tile.view)if(plotRow(frame)>=start&&plotRow(frame)<end)view.push(frame);
     for(const frame of tile.compareView)if(plotRow(frame)>=start&&plotRow(frame)<end)compareView.push(frame);
   }
-  return rainVisibleCache={start,end,tiles,view,compareView,unified:unifiedRain,scales:pitchScales(view,compareView)};
+  const sameTiles=cache&&tiles.length===cache.tiles.length&&tiles.every((tile,i)=>tile===cache.tiles[i])&&cache.unified===unifiedRain;
+  const scales=continuous?(sameTiles?cache.scales:pitchScales(tiles.flatMap(t=>t.view),tiles.flatMap(t=>t.compareView),[])):pitchScales(view,compareView);
+  return rainVisibleCache={start,end,tiles,view,compareView,unified:unifiedRain,scales};
 }
 
 function pitchRanges(sources, initial = []) {
@@ -1614,8 +1653,8 @@ function pitchRanges(sources, initial = []) {
   });
 }
 
-function pitchScales(view, compareView) {
-  const ranges=pitchRanges([view,compareView],previewRanges);
+function pitchScales(view, compareView,initial=previewRanges) {
+  const ranges=pitchRanges([view,compareView],initial);
   return (unifiedRain?[unifiedPitchRange(ranges)]:ranges).map(([low, high]) => {
     if (high < low) return [0, 255];
     const padding = Math.max(7, (32 - (high - low)) / 2);
@@ -1773,12 +1812,22 @@ function drawChart(){
   const laneCount=unifiedRain?1:4,lane=(width-chartGutter)/laneCount;
   // Scale is derived from the actual visible window as before. If a new
   // live pitch enlarges it, styleKey repaints the tile pool once.
-  const scales=rainVisibleCache.unified===unifiedRain&&rainVisibleCache.scales?rainVisibleCache.scales:pitchScales(view,compareView);
+  const scales=rainVisibleCache.unified===unifiedRain&&rainVisibleCache.scales?rainVisibleCache.scales:live&&songMode()?pitchScales(tiles.flatMap(t=>t.view),tiles.flatMap(t=>t.compareView),[]):pitchScales(view,compareView);
   rainVisibleCache.unified=unifiedRain;rainVisibleCache.scales=scales;
   chartGeometry={start,offset,lane,live,view,unified:unifiedRain};
   const styleKey=JSON.stringify([width,dpr,laneCount,scales,rainfallMode,VOICES.map((_,voice)=>voiceMuted(voice)),live,songMode(),localBase,localEnd]);
   rainCanvasTiles??=new RainCanvasTiles($('rain-tile-track'));
   rainCanvasTiles.display(tiles,{width,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top:start+offset/stepHeight,styleKey},(context,tile)=>paintRainTile(context,tile,{width,lane,laneCount,scales,live,localBase,localEnd}));
+  const clipHeight=height-chartAxis;
+  const dimBefore=$('rain-dim-before'),dimAfter=$('rain-dim-after');
+  const focused=live&&gridSongWindow;
+  setValue(dimBefore,'hidden',!focused);setValue(dimAfter,'hidden',!focused);
+  if(focused){
+    const top=Math.max(0,Math.min(clipHeight,(focused.activeBase-start)*stepHeight-offset));
+    const bottom=Math.max(0,Math.min(clipHeight,(focused.activeEnd-start)*stepHeight-offset));
+    setStyle(dimBefore,'transform','scaleY('+(clipHeight>0?(top/clipHeight).toFixed(6):0)+')');
+    setStyle(dimAfter,'transform','scaleY('+(clipHeight>0?((clipHeight-bottom)/clipHeight).toFixed(6):0)+')');
+  }
   drawRainAxis(canvas.getContext('2d'),width,height,dpr,lane,laneCount,scales);
   const marker=live?plotRow(currentFrame):selected;
   const rows=Math.ceil((height-chartAxis+offset)/stepHeight);
@@ -1804,19 +1853,47 @@ function drawChart(){
     : (tab === 'macro' ? 'Macro' : 'Sequence') + ' preview · ' + digits(start) + '–' + digits(start + Math.max(0, (view.length ? plotRow(view.at(-1)) - start : 0))));
 }
 function followSongPattern() {
-  if (!songMode() || currentFrame?.patternIndex == null || currentFrame.patternIndex === patternIndex) return;
-  patternIndex = currentFrame.patternIndex;
-  compareIndex = null;
-  selected = Math.min(followMode ? currentFrame.row ?? 0 : selected, rowCount() - 1);
-  chartStart = 0;
-  chartOffset = 0;
-  if (followMode) $('grid-scroll').scrollTop = 0;
-  renderControls();
-  renderGrid();
-  renderRainControls();
+  if(!songMode()||currentFrame?.patternIndex==null)return;
+  const changed=currentFrame.patternIndex!==patternIndex;
+  const occurrenceChanged=followMode&&currentFrame.row!=null&&
+    gridSongWindow?.activeBase!==currentFrame.sequenceIndex-currentFrame.row;
+  if(!changed&&!occurrenceChanged)return;
+  const oldPattern=patternIndex;
+  patternIndex=currentFrame.patternIndex;
+  selectedOrderIndex=currentFrame.orderIndex;
+  compareIndex=null;
+  selected=Math.min(followMode?currentFrame.row??0:selected,rowCount()-1);
+  chartStart=0;chartOffset=0;
+  if(!followMode){
+    renderControls();renderGrid();renderRainControls();updateButtons();refreshPlot();return;
+  }
+  // Keep selector options, order strip, macro controls, listeners and existing
+  // visible neighbors. Only update the selected occurrence and pattern bounds.
+  if(changed){
+    const entry=currentPattern();
+    setValue($('bank'),'value',String(patternIndex));
+    for(const [id,value] of [['length',entry.rows.length],['loopstart',entry.loopstart],['loopend',entry.loopend]])setValue($(id),'value',String(value));
+    setAttr($('loop'),'aria-pressed',entry.loop);
+    if($('order-pattern'))setValue($('order-pattern'),'value',String(patternIndex));
+    // Compare excludes the focused pattern; swap just the missing option.
+    const compare=$('compare');
+    if(compare){
+      const oldMissing=compare.querySelector('option[value="'+oldPattern+'"]');
+      if(!oldMissing&&oldPattern!==patternIndex){
+        const option=new Option(project.patterns[oldPattern].name,String(oldPattern));
+        const before=[...compare.options].find(o=>o.value!==''&&Number(o.value)>oldPattern);
+        compare.insertBefore(option,before??null);
+      }
+      compare.querySelector('option[value="'+patternIndex+'"]')?.remove();
+      setValue(compare,'value','');
+    }
+    renderEditorFooter();
+  }
+  renderGrid(false);
   updateButtons();
-  refreshPlot();
-  if (followingRow()) { setFollowPadding(true); centerFollowRow(currentFrame.row); }
+  // Preview-only state is refreshed separately when returning to a stopped
+  // editor; live Rainfall uses the carried song clock and keeps its tile cache.
+  if(followingRow())centerFollowRow(currentFrame.row);
 }
 
 function updatePlayingRow(follow = true) {
@@ -2356,6 +2433,7 @@ function seekToOrderRow(orderIndex, row, resume = playing) {
   transportCompareIndex = null;
   if (tab === 'sequence') selected = row;
   clock = clockAtSongRow(project, project.framesPerRow, orderIndex, row);
+  if(tab==='sequence'&&followMode)frames=seekHistory(project,orderIndex,row,clock);
   currentFrame = advancePlayback(copyClock(clock));
   if (tab === 'sequence') {
     chartStart = row;
@@ -2429,7 +2507,7 @@ function resetTransport(draw = true) {
   timelineCache = null;
   updatePlayingRow(false);
   updateTransport();
-  if (draw) syncChartScroll();
+  if(draw){refreshPlot();syncChartScroll();}
 }
 
 function updateAudioModeButton() {
@@ -2601,6 +2679,7 @@ $('tracker').addEventListener('focusin', event => {
 });
 
 $('tracker').addEventListener('click', event => {
+  if(event.target.closest('.neighbor-row'))return;
   const voiceHeader = event.target.closest('[data-header-voice]');
   if (voiceHeader) {toggleVoiceMute(Number(voiceHeader.dataset.headerVoice)); return;}
   const target = event.target.closest('button[data-row]');
@@ -2684,7 +2763,7 @@ $('tracker').addEventListener('keydown', event => {
   event.preventDefault();
   if (!seq && target.matches('.cell-input')) commitCell(target);
   const direction=event.key==='ArrowUp'||(event.key==='Enter'&&event.shiftKey)?-1:1;
-  const row=Math.max(0,Math.min(rowCount()-1,Number(target.dataset.row)+direction));
+  const row=Math.max(0,Math.min(activeGridCount()-1,Number(target.dataset.row)+direction));
   const selector=target.dataset.field?'[data-field="'+target.dataset.field+'"]':'.row-select';
   const voice=target.dataset.voice===undefined?'':'[data-voice="'+target.dataset.voice+'"]';
   keepRowVisible(row);
@@ -2721,7 +2800,7 @@ $('rainfall').addEventListener('click', event => {
   if (event.offsetY < chartAxis) return;
   const index = Math.floor((event.offsetY - chartAxis + offset) / stepHeight);
   const targetFrame = live ? view.find(frame => plotRow(frame) === start + index) : null;
-  if (live && songMode() && targetFrame?.patternIndex !== patternIndex) return;
+  if(live&&songMode()&&(targetFrame?.patternIndex!==patternIndex||targetFrame.orderIndex!==currentFrame.orderIndex||gridSongWindow&&(plotRow(targetFrame)<gridSongWindow.activeBase||plotRow(targetFrame)>=gridSongWindow.activeEnd)))return;
   const row = live ? chartCursor(targetFrame) : start + index;
   if (row != null && row < rowCount()) {
     selectRow(row, voice, true);
@@ -2732,7 +2811,7 @@ $('rainfall').addEventListener('keydown', event => {
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
   event.preventDefault();
   const row = selected + (event.key === 'ArrowUp' ? -1 : 1);
-  selectRow(Math.max(0, Math.min(rowCount() - 1, row)), undefined, true);
+  selectRow(Math.max(0, Math.min(activeGridCount() - 1, row)), undefined, true);
 });
 
 $('tab-sequence').addEventListener('click', () => setTab('sequence'));

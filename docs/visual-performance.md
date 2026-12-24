@@ -46,3 +46,22 @@ rows 28px; keyboard navigation across a recycled range; distant song seek;
 256-step macro with only 21 mounted rows; comparison, color, unified/separate
 layout, and live Sequence/Macros tab switches tested. Unit tests cover window
 bounds/overscan and tile cache, prediction and reuse.
+
+## Adjacent occurrence streaming (follow-up)
+
+In Song playback with Follow-mode enabled, the virtual spreadsheet now spans
+the current order occurrence plus its previous and next occurrences, retaining
+only the viewport and overscan. Neighbor rows are read-only and dimmed; absolute
+timeline keys distinguish repeated uses of the same pattern and song-loop
+iterations. On a boundary the already-mounted neighbor nodes are promoted;
+the pattern selector and order strip are retained instead of recreated.
+Rainfall keeps its live timeline tiles across the switch and dims neighboring
+areas using compositor overlays. Explicit seeks reconstruct a bounded exact
+history tail; normal playback uses carried history and forecast.
+
+Desktop Chromium P01 row 076 → P02 transition: 23 of 27 mounted row nodes kept
+their same absolute key and pool slot; all 10 prefetched next-pattern rows
+were promoted, tile starts 64 and 80 retained, all rows 28 px, marker alignment
+within 0.001 px. At 360px, 23 rows mounted near the boundary (9 next or 11
+previous), no horizontal overflow; P03 (80 rows) → P04 (64 rows) and P82 →
+P01 song-loop wrap passed. Nineteen tests passed. No device FPS claim.

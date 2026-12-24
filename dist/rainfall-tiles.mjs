@@ -69,6 +69,7 @@ export class RainCanvasTiles {
         slot=this.free.pop()??{canvas:this.createCanvas()};
         this.slots.set(tile.start,slot);this.track.append(slot.canvas);
         slot.tile=null;slot.styleKey=null;slot.position=null;
+        if(slot.canvas.dataset)slot.canvas.dataset.tileStart=String(tile.start);
       }
       const x=0,y=(tile.start-origin)*stepHeight;
       if(slot.position!==y){slot.canvas.style.transform='translate('+x+'px,'+y+'px)';slot.position=y;}
