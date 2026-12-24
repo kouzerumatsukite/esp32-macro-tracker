@@ -19,8 +19,8 @@ The boot and clock code comes from [Minespclone](https://github.com/kouzerumatsu
 
 SSD1306 OLED (128×64, I2C): **SDA = GPIO21, SCL = GPIO22**. The player also looks on 23/19 and on 5/4 (Lolin32 boards with a built-in OLED).
 
-- **BOOT button** (GPIO0): tap for the next song, hold for the previous one.
-- **Serial terminal, 115200 baud**: `n` next, `b` back, `+` louder, `-` quieter. It also prints song names, CPU load, `gaps` (sound dropouts, should stay 0) and the measured sound clock (should say 48.0 or 48.1 kHz).
+- **BOOT button** (GPIO0): tap for the next song, hold for the previous one, tap twice to change the rain speed, three times for the full pitch range.
+- **Serial terminal, 115200 baud**: `n` next, `b` back, `+` louder, `-` quieter, `f` faster rain, `s` slower rain, `w` pitch range 0 to 255 or -128 to 382. It also prints song names, CPU load, `gaps` (sound dropouts, should stay 0) and the measured sound clock (should say 48.0 or 48.1 kHz).
 - **LED** on GPIO2 blinks with the notes. For a Lolin32: `LED="-DLED_PIN=5 -DLED_ON=0" ./build.sh`.
 
 The volume starts at 250 %, which rounds off the peaks and suits a small buzzer. For an amplifier or DAC module, `VOLUME=100` sounds cleaner; it is the default with `IDAC=1`.
@@ -36,7 +36,7 @@ Needs `node`, `esptool` and `xtensa-esp32-elf-gcc`. The script finds the compile
 esptool --chip esp32 --port /dev/ttyUSB0 --baud 460800 write-flash 0x0 build/tracker32.bin
 ```
 
-(`write_flash` in esptool before version 5.) `tracker32.bin` is one file for address 0 and replaces everything the board had, saved settings included. To update only the player later, write `build/app.bin` to 0x10000. Options go in front: `IDAC=1`, `OUTPUT_DAC=1`, `VOLUME=100`, `OLED=0`, and `PINS="-DAUDIO_PIN=18 -DAUDIO_PIN_2=19"` for other sound pins (any of 4, 5, 18, 19, 21 to 23, 25 to 27).
+(`write_flash` in esptool before version 5.) `tracker32.bin` is one file for address 0 and replaces everything the board had, saved settings included. To update only the player later, write `build/app.bin` to 0x10000. Options go in front: `IDAC=1`, `OUTPUT_DAC=1`, `VOLUME=100`, `OLED=0`, `RAIN=4` (slower rain from the start), and `PINS="-DAUDIO_PIN=18 -DAUDIO_PIN_2=19"` for other sound pins (any of 4, 5, 18, 19, 21 to 23, 25 to 27).
 
 ## How it works
 

@@ -66,3 +66,6 @@ console.log(builtins.length + ' songs + noise register fixture, ' + ticks + ' en
 
 execFileSync(process.env.CC ?? 'gcc', ['-O1', '-I' + here + '/../src', here + '/oled.c', here + '/../src/font.c', '-o', dir + '/oled']);
 process.stdout.write('OLED: ' + execFileSync(dir + '/oled'));
+
+execFileSync(process.env.CC ?? 'gcc', ['-O1', '-fsanitize=undefined', '-fno-sanitize-recover=undefined', '-I' + here + '/../src', here + '/rain.c', here + '/../src/player.c', '-o', dir + '/rain']);
+process.stdout.write(execFileSync(dir + '/rain'));

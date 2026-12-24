@@ -69,12 +69,15 @@ typedef struct {
   // audio clock: samples per tick, with the exact remainder carried along
   uint32_t tick_samples, tick_rem, hz_milli, rem_acc, samples_left;
   int32_t unit;               // amplitude of volume 1
-  uint32_t rain[4];           // 128 pixels: where notes sounded since you last cleared it, pitch 0..255
+  uint32_t rain[4];           // 128 pixels: where notes sounded since the last player_rain()
+  uint32_t rain_tick;
   Voice v[MAX_VOICES];
 } Player;
 
 // Audio samples per second = rate_num / rate_den.
 void player_start(Player *p, const Song *song, uint32_t rate_num, uint32_t rate_den, uint32_t volume_percent);
 void player_volume(Player *p, uint32_t percent);              // may change while playing
+extern uint32_t rain_wide;                                    // 0: pitch 0 to 255 fills the line, 1: -128 to 382
+void player_rain(Player *p, uint32_t *row);                   // the next line of falling notes, 4 words
 void player_tick(Player *p);                                  // one engine tick
 void player_render(Player *p, int32_t *mix, uint32_t count);  // the next count samples of audio

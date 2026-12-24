@@ -67,7 +67,7 @@ static inline void pin_connect(uint32_t pin, uint32_t signal, uint32_t mux_bits)
 #define OUTPUT_TEXT ""
 #endif
 #define BOARD_TEXT "Macro Tracker on ESP32, no SDK. Audio on GPIO" TEXT(AUDIO_PIN) " and " TEXT(AUDIO_PIN_2) OUTPUT_TEXT \
-  ".\r\nGPIO0 (BOOT): tap = next, hold = back. Keys: n next, b back, + louder, - quieter.\r\n"
+  ".\r\nGPIO0 (BOOT): tap = next, hold = back, 2 taps = rain speed, 3 taps = pitch range.\r\nKeys: n next, b back, f faster rain, s slower rain, w wide pitch range, + louder, - quieter.\r\n"
 static inline void board_start(void) {
   GPIO_RELEASE(BUTTON_PIN);
   pin_connect(BUTTON_PIN, SIGNAL_GPIO, PULL_UP);

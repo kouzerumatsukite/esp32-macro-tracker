@@ -97,12 +97,13 @@ void oled_push_row(const PixelRow *row) {
 }
 
 // ---- Titles ----------------------------------------------------------------------------------
+#define GLYPH_ROWS 8u                                  // seven, and one more for the tails of g, p, q and y
 static uint32_t glyph_width(char c) { return title_font[c < 32 || c > 126 ? '?' - 32 : c - 32][1] >> 24; }
 
 uint32_t oled_draw_title(PixelRow *rows, uint32_t max_rows, const char *text) {
   for (uint32_t i = 0; i < max_rows; ++i) for (uint32_t w = 0; w < 4u; ++w) rows[i].bits[w] = 0;
   uint32_t y = 0;
-  while (*text && y + 7u <= max_rows) {
+  while (*text && y + GLYPH_ROWS <= max_rows) {
     // Longest run of words that fits, or everything up to a line break.
     uint32_t width = 0, end = 0, end_width = 0, i = 0;
     for (;; ++i) {
@@ -118,8 +119,8 @@ uint32_t oled_draw_title(PixelRow *rows, uint32_t max_rows, const char *text) {
       const uint32_t *glyph = title_font[text[i] < 32 || text[i] > 126 ? '?' - 32 : text[i] - 32];
       const uint32_t columns = glyph[1] >> 24;
       for (uint32_t c = 0; c < columns; ++c, ++x) {
-        const uint32_t column = glyph[c >> 2] >> ((c & 3u) * 8u) & 0x7Fu;
-        if (x < 128u) for (uint32_t r = 0; r < 7u; ++r)
+        const uint32_t column = glyph[c >> 2] >> ((c & 3u) * 8u) & 0xFFu;
+        if (x < 128u) for (uint32_t r = 0; r < GLYPH_ROWS; ++r)
           if (column >> r & 1u) rows[y + r].bits[x >> 5] |= 0x80000000u >> (x & 31u);
       }
     }
@@ -127,5 +128,5 @@ uint32_t oled_draw_title(PixelRow *rows, uint32_t max_rows, const char *text) {
     if (*text) ++text;
     y += 10u;
   }
-  return y > 3u ? y - 3u : 0;
+  return y ? y - (10u - GLYPH_ROWS) : 0;
 }

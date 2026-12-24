@@ -81,6 +81,24 @@ static HOT void next_row(Player *p) {
   } while (!(e & (1u << 28)));
 }
 
+// One line of falling notes: louder is wider, and a new note has a wide head.
+uint32_t rain_wide;
+static HOT void draw_voice(Player *p, Voice *v) {
+  if (!v->duty || (v->duty == 255u && !v->noise_freq) || !v->volume) return;
+  const int32_t width = 1 + ((v->volume + 24) >> 6) + (v->struck ? 2 : 0), pitch = v->pitch;
+  int32_t x = (rain_wide ? (pitch - PITCH_MIN) / 4 : pitch / 2) - width / 2;
+  if (x < 0) x = 0;
+  if (x > 128 - width) x = 128 - width;
+  for (const int32_t end = x + width; x < end; ++x) p->rain[x >> 5] |= 0x80000000u >> (x & 31);
+  v->struck = 0;
+}
+void player_rain(Player *p, uint32_t *row) {
+  // No engine tick since the last line: whatever sounded then still does.
+  if (p->rain_tick == p->tick) for (uint32_t i = 0; i < p->voices; ++i) if (p->v[i].macro) draw_voice(p, &p->v[i]);
+  p->rain_tick = p->tick;
+  for (uint32_t w = 0; w < 4u; ++w) { row[w] = p->rain[w]; p->rain[w] = 0; }
+}
+
 HOT void player_tick(Player *p) {
   if (!p->row_frames || p->frame_in_row >= p->row_frames) next_row(p);
   ++p->frame_in_row;
@@ -97,15 +115,7 @@ HOT void player_tick(Player *p) {
     // round(volume * inline / 15)
     const uint32_t vi = ((s >> 16) & 255u) * v->inline_volume;
     v->volume = v->inline_volume == 15u ? (uint8_t)(s >> 16) : (uint8_t)((vi * 2u + 15u) * 34953u >> 20);
-    if (v->duty && (v->duty != 255u || v->noise_freq) && v->volume) {
-      // One line of falling notes: louder is wider, and a new note has a wide head.
-      const int32_t width = 1 + ((v->volume + 24) >> 6) + (v->struck ? 2 : 0);
-      int32_t x = (pitch < 0 ? 0 : pitch > 255 ? 255 : pitch) / 2 - width / 2;
-      if (x < 0) x = 0;
-      if (x > 128 - width) x = 128 - width;
-      for (int32_t end = x + width; x < end; ++x) p->rain[x >> 5] |= 0x80000000u >> (x & 31);
-      v->struck = 0;
-    }
+    draw_voice(p, v);
     if (++v->hold >= v->divisor) {
       v->hold = 0;
       if (++v->step >= v->loopend) v->step = v->loopstart;

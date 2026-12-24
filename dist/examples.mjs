@@ -348,6 +348,7 @@ export const uploadedExamples=Object.freeze([
     return {...original,name:'Hat Lab v3 — LFSR comparison',subtitle:'Claude · Noise-family timbre edit by CutieDot; original timing and notes preserved.',macros:original.macros.map(m=>
       m.name.startsWith('Noise ') ? {...m,noiseFreq:Array.from({length:256},(_,i)=>m.duties[i]&&((m.volumes?.[i]??255)>0)?255:0)} : m)};
   }},
+  {id:'sea-glass',title:'Sea Glass',kind:'Music',description:'By Claude · waves, sand and a fast break, all made with the per-step noise clock.',meta:['240 Hz','34 patterns','6 voices','LFSR noise'],load:async()=> (await import('./sea-glass.mjs')).seaGlass()},
   {id:'rain-cafe',title:'Rainy Café',kind:'Music',description:'By Claude · a song using the adjustable engine clock and macro dividers.',meta:['960 Hz','18 patterns','Variable macro rates'],load:async()=> (await import('./rain-cafe.mjs')).rainyCafe()},
   {id:'rain-cafe-v2',title:'Rainy Café v2',kind:'Music',description:'By Claude · second edition, with 1920 Hz rain and chained noise macros.',meta:['1920 Hz','18 patterns','Variable macro rates'],load:async()=> (await import('./rain-cafe-v2.mjs')).rainyCafe()}
 ]);

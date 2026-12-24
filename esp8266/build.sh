@@ -9,7 +9,7 @@ mkdir -p "$out"
 node "$here/tools/songs-to-c.mjs" "$out" "$@"
 flags=(-Os -std=gnu11 -Wall -Wextra -mlongcalls -mtext-section-literals -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns
   -ffunction-sections -fdata-sections -I"$here/src"
-  -DOUTPUT_DAC="${OUTPUT_DAC:-0}" -DVOLUME="${VOLUME:-100}" -DFLASH_MHZ="${FLASH_MHZ:-80}" -DOLED="${OLED:-1}" -DOLED_KHZ="${OLED_KHZ:-400}")
+  -DOUTPUT_DAC="${OUTPUT_DAC:-0}" -DVOLUME="${VOLUME:-100}" -DFLASH_MHZ="${FLASH_MHZ:-80}" -DOLED="${OLED:-1}" -DRAIN="${RAIN:-2}" -DOLED_KHZ="${OLED_KHZ:-400}")
 for f in boot main audio encode oled oled_port font; do "$cc" "${flags[@]}" -c "$here/src/$f.c" -o "$out/$f.o"; done
 "$cc" "${flags[@]}" -O2 -c "$here/src/player.c" -o "$out/player.o"
 "$cc" "${flags[@]}" -c "$out/songs.c" -o "$out/songs.o"

@@ -1,4 +1,4 @@
-// "kouzuNx7", a proportional 7-pixel font by Kouzerumatsukite, from Minespclone.
+// "kouzuNx7", a proportional font, 7 pixels high plus one for tails, by Kouzerumatsukite, from Minespclone.
 // One 64-bit entry per character from space on: up to 7 columns, one byte each (bit 0 on top), the width in the top byte.
 #include "player.h"
 const uint32_t title_font[][2] FLASH = {

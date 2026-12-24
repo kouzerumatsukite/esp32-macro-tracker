@@ -86,6 +86,10 @@ int main(void) {
       if (lit != want) { printf("line %d: pixel %d,%d is %d\n", line, x, y, lit); return 1; }
     }
   }
+  PixelRow title[48];
+  if (oled_draw_title(title, 48, "gypq") != 8u) { puts("title height omits descenders"); return 1; }
+  if (!(title[7].bits[0] | title[7].bits[1] | title[7].bits[2] | title[7].bits[3])) { puts("title descenders missing"); return 1; }
+  if (oled_draw_title(title, 48, "g\ny\np\nq\ng") != 48u) { puts("five-line title truncated"); return 1; }
   printf("3000 lines drawn correctly, %.0f I2C bytes per line on average\n", bytes / 3000.0);
   return 0;
 }

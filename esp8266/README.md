@@ -23,11 +23,11 @@ The resistor and capacitor remove the 3 MHz bit stream and leave the music. Star
 | Best | D7 (GPIO13) | D6 (GPIO12) | about 0.5 % |
 | Also works | D2 (GPIO4) | D1 (GPIO5) | about 5 % |
 
-The player finds the panel by itself at power-up. Left to right is pitch 0 to 255, two steps per pixel; louder notes are wider, and a new note has a wide head. New notes appear at the top and fall for 1.3 seconds.
+The player finds the panel by itself at power-up. Left to right is pitch 0 to 255, two steps per pixel (or -128 to 382, four steps per pixel); louder notes are wider, and a new note has a wide head. New notes appear at the top and fall for 1.3 seconds, or 0.6 to 5 seconds with another rain speed. At the end of a song they fade into dots along with the sound.
 
 ### Other pins
 
-- **GPIO0** to GND, for example the FLASH button on a NodeMCU: tap for the next song, hold for the previous one.
+- **GPIO0** to GND, for example the FLASH button on a NodeMCU: tap for the next song, hold for the previous one, tap twice to change how fast the rain falls (100, 50, 33, 25, 16 or 12 lines per second), three times to switch between pitch 0 to 255 and the full -128 to 382.
 - **GPIO2**: the blue LED blinks with the notes (not in the DAC build).
 - **TX, 115200 baud**: song names, CPU load, and `gaps`, which counts sound dropouts and should stay 0.
 
@@ -43,7 +43,7 @@ pip install esptool
 esptool --chip esp8266 --port /dev/ttyUSB0 --baud 460800 write-flash 0x0 build/tracker8266.bin
 ```
 
-(`write_flash` in esptool before version 5.) Options go in front: `OUTPUT_DAC=1`, `VOLUME=60`, `VOLUME=250` (about 7 dB louder with rounded peaks, for small buzzers), `OLED=0`, `FLASH_MHZ=40` if a board does not start at the default 80 MHz.
+(`write_flash` in esptool before version 5.) Options go in front: `OUTPUT_DAC=1`, `VOLUME=60`, `VOLUME=250` (about 7 dB louder with rounded peaks, for small buzzers), `OLED=0`, `RAIN=4` (slower rain from the start: 10 ms steps per line, 1 to 8), `FLASH_MHZ=40` if a board does not start at the default 80 MHz.
 
 ## How it works
 

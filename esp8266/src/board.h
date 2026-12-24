@@ -27,7 +27,7 @@ uint32_t cycles(void);
 #endif
 #define CPU_MHZ 160u
 
-#define BOARD_TEXT "Macro Tracker on ESP8266, no SDK. Audio on GPIO3 (RX). GPIO0: tap = next, hold = back.\r\n"
+#define BOARD_TEXT "Macro Tracker on ESP8266, no SDK. Audio on GPIO3 (RX). GPIO0: tap = next, hold = back, 2 taps = rain speed, 3 taps = pitch range.\r\n"
 static inline void board_start(void) {
   REG(0x834) = (REG(0x834) & ~0x130u) | 1u << 7;       // GPIO0: input with pull-up
 #if !OUTPUT_DAC

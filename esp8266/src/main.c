@@ -24,7 +24,30 @@ static void start_song(void) {
 
 // ---- Falling notes ---------------------------------------------------------------------------
 // Sound is rendered about 70 ms before it is heard. Each line waits here until its block plays.
-#define BLOCKS_PER_LINE 2u                  // 50 lines per second: a note takes 1.3 s to fall
+// The rain speed is the number of 10 ms blocks per line: fewer blocks, taller notes, faster rain.
+#ifndef RAIN
+#define RAIN 2                              // 50 lines per second: a note takes 1.3 s to fall
+#endif
+#if RAIN != 1 && RAIN != 2 && RAIN != 3 && RAIN != 4 && RAIN != 6 && RAIN != 8
+#error "RAIN must be 1, 2, 3, 4, 6 or 8 audio blocks per line"
+#endif
+static uint32_t rain_blocks = RAIN;
+static void rain_speed(int32_t change, uint32_t wrap) {
+  static const uint32_t steps[] FLASH = {1, 2, 3, 4, 6, 8};
+  uint32_t i = 0;
+  while (i < 5u && steps[i] < rain_blocks) ++i;
+  if (change > 0 && i < 5u) ++i;
+  else if (change > 0 && wrap) i = 0;
+  else if (change < 0 && i > 0u) --i;
+  rain_blocks = steps[i];
+  print("  rain "); print_number(BLOCKS_PER_SECOND / rain_blocks, 1); print(" lines per second\r\n");
+}
+static void rain_range(void) {
+  rain_wide = !rain_wide;
+  for (uint32_t w = 0; w < 4u; ++w) player.rain[w] = 0; // do not mix old and new pitch axes
+  player.rain_tick = player.tick;
+  print(rain_wide ? "  pitch -128 to 382\r\n" : "  pitch 0 to 255\r\n");
+}
 #define WAITING 16u
 static struct { PixelRow row; uint32_t block; } lines[WAITING];
 static uint32_t line_in, line_out;
@@ -36,6 +59,17 @@ static void queue_line(const PixelRow *row) {
   lines[line_in % WAITING].block = audio_written();
   ++line_in;
 }
+// A pixel is on or off, so a fade leaves out more and more of them. Down each column the 16
+// thresholds come in bit-reversed order, so a long note turns into evenly spaced dots.
+static void fade_row(PixelRow *row, uint32_t level) {  // level 0 to 16
+  static uint32_t y;
+  ++y;
+  for (uint32_t x = 0; x < 128u; ++x) {
+    const uint32_t n = y + x * 7u;
+    const uint32_t threshold = (n & 1u) << 3 | (n & 2u) << 1 | (n & 4u) >> 1 | (n & 8u) >> 3;
+    if (threshold >= level) row->bits[x >> 5] &= ~(0x80000000u >> (x & 31u));
+  }
+}
 static uint32_t draw_lines(void) {                     // 1 = there was something to do
   if (line_in != line_out && oled_ready() && (int32_t)(audio_played() - lines[line_out % WAITING].block) >= 0) {
     oled_push_row(&lines[line_out++ % WAITING].row);
@@ -46,14 +80,16 @@ static uint32_t draw_lines(void) {                     // 1 = there was somethin
 }
 
 // The song title falls to the middle between two songs, rests, and falls on with the first notes.
-#define TITLE_ROWS 47u
+#define TITLE_ROWS 48u                      // up to five lines of text, 10 rows apart
+#define TITLE_SPACE 10u                     // empty lines between the last notes and the title
 #define TITLE_REST 45u                      // blocks
+#define TITLE_BLOCKS 2u                     // per line, whatever the rain speed is
 static PixelRow title[TITLE_ROWS];
 static uint32_t title_height;
 static uint32_t gap_blocks(void) {          // silence before the song, in blocks
   if (!oled_kind) return 40u;
   title_height = oled_draw_title(title, TITLE_ROWS, songs[song_index].name);
-  return (64u + title_height) / 2u * BLOCKS_PER_LINE + TITLE_REST;
+  return (TITLE_SPACE + (64u + title_height) / 2u) * TITLE_BLOCKS + TITLE_REST;
 }
 
 void main_loop(void) {
@@ -70,7 +106,7 @@ void main_loop(void) {
   uint32_t fade = 0, fade_length = 0;                  // in blocks; fade_length 0 = playing
   uint32_t gap = gap_blocks(), gap_length = gap, line_blocks = 0;
   int32_t step = 1;                                    // where to go after the fade
-  uint32_t held = 0, armed = 0, led = 0, triggers = 0;
+  uint32_t held = 0, armed = 0, taps = 0, tap_time = 0, silent = 0, led = 0, triggers = 0;
   uint32_t report_at = cycles(), report_played = audio_played();
   for (;;) {
     uart_pump();
@@ -82,7 +118,7 @@ void main_loop(void) {
     }
 
     const uint32_t from = cycles();
-    const uint32_t gap_at = gap_length - gap;          // blocks since the gap began
+    uint32_t gap_at = gap_length - gap;          // blocks since the gap began
     if (gap) {
       for (uint32_t i = 0; i < AUDIO_BLOCK; ++i) mix[i] = 0;
       if (!--gap) start_song();
@@ -95,19 +131,22 @@ void main_loop(void) {
       if (++fade == fade_length) {
         song_index = (song_index + song_count + (uint32_t)step) % song_count;
         fade_length = 0;
-        gap = gap_length = gap_blocks();
+        gap = gap_at = gap_length = gap_blocks();
+        silent = 1;
       }
     }
     audio_encode(out, mix);
-    if (++line_blocks >= BLOCKS_PER_LINE) {
+    if (++line_blocks >= (gap_at < gap_length ? TITLE_BLOCKS : rain_blocks)) {
       line_blocks = 0;
       PixelRow row = {{0, 0, 0, 0}};
-      const uint32_t n = gap_at / BLOCKS_PER_LINE;     // the title goes in bottom line first
+      const uint32_t n = gap_at / TITLE_BLOCKS;     // the title goes in bottom line first
       if (gap_at >= gap_length) {
-        for (uint32_t w = 0; w < 4u; ++w) { row.bits[w] = player.rain[w]; player.rain[w] = 0; }
+        if (!silent) player_rain(&player, row.bits);
+        silent = 0;
+        if (fade_length) fade_row(&row, (fade_length - fade) * 16u / fade_length);
         queue_line(&row);
       } else if (gap_at < gap_length - TITLE_REST) {
-        if (n < title_height) row = title[title_height - 1u - n];
+        if (n >= TITLE_SPACE && n < TITLE_SPACE + title_height) row = title[TITLE_SPACE + title_height - 1u - n];
         queue_line(&row);
       }
     }
@@ -119,16 +158,26 @@ void main_loop(void) {
 
     if (player.ended && !fade_length && !gap) { step = 1; fade = 0; fade_length = 150; }
 
-    // Button. It must be seen released once: GPIO0 is also the boot pin.
+    // Button: hold = back, tap = next, two taps = rain speed, three = pitch range. The taps count
+    // 0.3 s after the last one. It must be seen released once: GPIO0 is also the boot pin.
     int32_t go = 0;
     if (!board_button()) {
-      if (armed && held >= 3u && held < 70u) go = 1;
+      if (armed && held >= 3u && held < 70u) { ++taps; tap_time = 30u; }
+      else if (taps && !--tap_time) {
+        if (taps == 1u) go = 1;
+        else if (taps == 2u) rain_speed(1, 1);
+        else rain_range();
+        taps = 0;
+      }
       held = 0; armed = 1;
-    } else if (armed && held < 1000u && ++held == 70u) go = -1;
-    // The same from a serial terminal, where RX is free: n, b, and + or - for the volume.
+    } else if (armed && held < 1000u && ++held == 70u) { go = -1; taps = 0; }
+    // The same from a serial terminal, where RX is free: n, b, f, s and w for the rain, + and - for the volume.
     const char key = board_key();
     if (key == 'n') go = 1;
     if (key == 'b') go = -1;
+    if (key == 'f') rain_speed(-1, 0);
+    if (key == 's') rain_speed(1, 0);
+    if (key == 'w') rain_range();
     if (go && !fade_length && !gap) { step = go; fade = 0; fade_length = 6; }
     if (key == '+' || key == '-') {
       static const uint32_t levels[] FLASH = {25, 40, 60, 100, 160, 250};

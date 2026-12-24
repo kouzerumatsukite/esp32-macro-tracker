@@ -15,7 +15,7 @@ mkdir -p "$out"
 node "$shared/tools/songs-to-c.mjs" "$out" "$@"
 flags=(-Os -std=gnu11 -Wall -Wextra -mlongcalls -mtext-section-literals -ffreestanding -fno-builtin
   -ffunction-sections -fdata-sections -I"$here/src" -I"$shared/src" -DESP32=1
-  -DOUTPUT_DAC="${OUTPUT_DAC:-0}" -DOUTPUT_IDAC="${IDAC:-0}" -DVOLUME="${VOLUME:-$([ "${IDAC:-0}" = 1 ] && echo 100 || echo 250)}" -DOLED="${OLED:-1}" -DOLED_KHZ="${OLED_KHZ:-400}" ${LED:-} ${PINS:-})
+  -DOUTPUT_DAC="${OUTPUT_DAC:-0}" -DOUTPUT_IDAC="${IDAC:-0}" -DVOLUME="${VOLUME:-$([ "${IDAC:-0}" = 1 ] && echo 100 || echo 250)}" -DOLED="${OLED:-1}" -DRAIN="${RAIN:-2}" -DOLED_KHZ="${OLED_KHZ:-400}" ${LED:-} ${PINS:-})
 objects=()
 for f in "$here"/src/{boot32,audio32,oled_port32}.c "$shared"/src/{main,encode,oled,font}.c "$out/songs.c"; do
   "$cc" "${flags[@]}" -c "$f" -o "$out/$(basename "$f" .c).o"; objects+=("$out/$(basename "$f" .c).o")
