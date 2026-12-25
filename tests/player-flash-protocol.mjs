@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {CHIP_MAGIC,SlipDecoder,slipEncode,romResponse,checksum,esp8266EraseSize,verifyTarget,firmwareHeader,RomLoader,BLOCK} from '../dist/player-flash-protocol.mjs';
-import {validateManifest,fetchManifest,downloadFirmware,CANONICAL_MANIFEST,PROFILE_MANIFEST,playerEntry} from '../dist/player-firmware-manifest.mjs';
+import {validateManifest,fetchManifest,downloadFirmware,CANONICAL_MANIFEST,PROFILE_MANIFEST,OUTPUT_MANIFEST,playerEntry} from '../dist/player-firmware-manifest.mjs';
 const bytes=Uint8Array.from([1,0xc0,0xdb,2,3]),decoder=new SlipDecoder(),framed=slipEncode(bytes);
 assert.deepEqual([...decoder.push(framed.slice(0,4)),...decoder.push(framed.slice(4))],[bytes]);
 assert.equal(checksum(bytes),[...bytes].reduce((c,b)=>c^b,0xef));
@@ -21,7 +21,7 @@ const files=['esp8266','esp32'].map(chip=>{const bytes=fixture(chip);return {ent
 const manifest={schema:1,commit:'1'.repeat(40),firmware:files.map(f=>f.entry)};assert.equal(validateManifest(manifest),manifest);
 assert.throws(()=>validateManifest({...manifest,firmware:[{...files[0].entry,file:'../other.bin'},files[1].entry]}),/Invalid/);
 const urls=[];const lookup=await fetchManifest(async url=>{urls.push(url);return url===CANONICAL_MANIFEST?{ok:true,json:async()=>manifest}:{ok:false};},'https://test.invalid/firmware/manifest.json');
-assert.equal(lookup.url,CANONICAL_MANIFEST);assert.equal(urls.length,4);
+assert.equal(lookup.url,CANONICAL_MANIFEST);assert.equal(urls.length,6);
 for(const {entry,bytes} of files){const verified=await downloadFirmware(entry,lookup.url,async url=>{assert.ok(url.includes('commit='+manifest.commit));return {ok:true,arrayBuffer:async()=>bytes.buffer};},manifest.commit);
  assert.equal(verified.verified,true);assert.deepEqual(verified.bytes,bytes);
  await assert.rejects(downloadFirmware({...entry,sha256:'0'.repeat(64)},lookup.url,async()=>({ok:true,arrayBuffer:async()=>bytes.buffer})),/SHA-256 mismatch/);
@@ -41,5 +41,21 @@ assert.throws(()=>validateManifest({...v2,firmware:[amp,classic]}),/missing/);
 assert.throws(()=>validateManifest({...v2,firmware:[amp,{...buzzer,chip:'esp32'},classic]}),/Invalid/);
 let tried=[];
 const latest=await fetchManifest(async url=>{tried.push(url);return url===PROFILE_MANIFEST?{ok:true,json:async()=>v2}:{ok:false};},'https://test.invalid/firmware/manifest.json');
-assert.equal(latest.manifest,v2);assert.equal(tried.length,2);
+assert.equal(latest.manifest,v2);assert.equal(tried.length,4);
 console.log('PASS: profile selection, legacy catalog compatibility, volume and chip validation');
+
+const variants=[
+ {...amp,output:'pdm'},{...buzzer,output:'pdm'},{...classic,output:'pdm',volume:250},
+ {...amp,id:'esp8266-i2s',file:'tracker8266-i2s.bin',profile:'standard',output:'i2s'},
+ {...classic,id:'esp32-i2s',file:'tracker32-i2s.bin',volume:100,output:'i2s'},
+ {...classic,id:'esp32-idac',file:'tracker32-idac.bin',volume:100,output:'idac'}
+];
+const v3={schema:3,commit:manifest.commit,firmware:variants};
+assert.equal(validateManifest(v3),v3);
+for(const f of variants)assert.equal(playerEntry(v3,f.chip,f.profile,f.output),f);
+assert.equal(playerEntry(v3,'esp8266','amp','idac'),null);
+assert.throws(()=>validateManifest({...v3,firmware:variants.slice(0,-1)}),/missing/);
+assert.throws(()=>validateManifest({...v3,firmware:variants.map(f=>f.id==='esp32-idac'?{...f,output:'i2s'}:f)}),/Invalid/);
+const modern=await fetchManifest(async url=>url===OUTPUT_MANIFEST?{ok:true,json:async()=>v3}:{ok:false},'https://test.invalid/firmware/manifest.json');
+assert.equal(modern.manifest,v3);
+console.log('PASS: six output variants, v3 selection and invalid mode rejection');

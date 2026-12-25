@@ -13,3 +13,5 @@ timestamp, auto-scroll, copy, TXT, clear and line send. The ESP8266 uses GPIO3
 for I2S audio, so UART0 RX needs a separate stopped-audio upload mode.
 
 ESP8266 output profiles: choose Buzzer (250%) for the louder rounded-peak player, or Amp (100%) for cleaner peaks. Both contain the same examples and use identical pins and flash layout. The classic ESP32 player retains its existing runtime volume/output behavior. The legacy manifest remains available for cached older flasher pages.
+
+Audio output selection: ESP8266 supports delta-sigma/PDM and external I²S DAC. Classic ESP32 supports delta-sigma/PDM, external I²S DAC and internal DAC. The flasher displays the corresponding pin mapping. The DAC variants start at 100%; the ESP32 internal DAC is for a line input or amplifier, not direct speaker drive. Older manifest versions are retained for cached frontends.

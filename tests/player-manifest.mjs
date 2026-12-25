@@ -64,3 +64,16 @@ test('v2 requires two ESP8266 profiles and one ESP32 image',()=>{
   assert.equal(makePlayerManifest(dir,commit).firmware.length,2);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+test('v3 requires all six build artifacts',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'player-outputs-'));
+ try{
+  const {esp8266,esp32}=images();
+  for(const [file,bytes] of [['tracker8266.bin',esp8266],['tracker8266-buzzer.bin',esp8266],['tracker8266-i2s.bin',esp8266],['tracker32.bin',esp32],['tracker32-i2s.bin',esp32]])writeFileSync(join(dir,file),bytes);
+  assert.throws(()=>makePlayerManifest(dir,commit,3),/ENOENT/);
+  writeFileSync(join(dir,'tracker32-idac.bin'),esp32);
+  const m=makePlayerManifest(dir,commit,3);assert.equal(m.schema,3);
+  assert.deepEqual(m.firmware.map(f=>[f.id,f.output,f.volume]),[['esp8266','pdm',100],['esp8266-buzzer','pdm',250],['esp32','pdm',250],['esp8266-i2s','i2s',100],['esp32-i2s','i2s',100],['esp32-idac','idac',100]]);
+  assert.equal(makePlayerManifest(dir,commit,true).firmware.length,3);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});

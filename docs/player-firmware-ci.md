@@ -6,15 +6,19 @@ chips. The tools use the existing player build scripts, not a separate song
 export. A new example registered in `dist/examples.mjs` is included in both
 binaries on the next successful main build.
 
-All three images are available as GitHub Actions artifacts (two ESP8266 profiles, one ESP32 image) and
+All six images are available as GitHub Actions artifacts (three per chip) and
 deployed atomically alongside the same website revision:
 
+- `firmware/manifest-v3.json` — schema 3; all six audio variants, with output mode and startup volume.
 - `firmware/manifest-v2.json` — schema 2, three profiles; `firmware/manifest.json` — backward-compatible schema 1 with the original two images; source commit SHA; target ID/chip,
   display name, binary filename, flash offset, byte size, SHA-256.
 - `firmware/tracker8266.bin` — ESP8266 Amp (100% volume) complete image, address `0x0`, 4 MB
   flash configuration. The flash-mapped section begins at `0x10000`; the
   firmware must fit the first 1 MiB.
 - `firmware/tracker8266-buzzer.bin` — ESP8266 Buzzer (250% volume, rounded peaks), same GPIO and flash layout.
+- `firmware/tracker8266-i2s.bin` — external I²S DAC, 100% volume.
+- `firmware/tracker32-i2s.bin` — external I²S DAC, 100%.
+- `firmware/tracker32-idac.bin` — classic ESP32 internal DAC, 100%.
 - `firmware/tracker32.bin` — complete classic ESP32 image, address `0x0`,
   4 MB flash configuration. Includes bootloader at `0x1000`, partition table
   at `0x8000`, boot_app0 at `0xE000`, and the player app at `0x10000`.
