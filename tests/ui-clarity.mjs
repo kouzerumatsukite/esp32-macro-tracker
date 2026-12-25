@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {blankMacro} from '../dist/engine.mjs';
+import {linkComponent,makeComponentUnique} from '../dist/macro-components.mjs';
+import {sharedComponentInfo,editorModeInfo} from '../dist/ui-clarity.mjs';
+const macros=[blankMacro('A'),blankMacro('B'),blankMacro('C')];
+assert.deepEqual(sharedComponentInfo(macros,0),[]);
+linkComponent(macros,1,0,'pitch');linkComponent(macros,2,0,'pitch');
+linkComponent(macros,2,0,'volume');
+assert.deepEqual(sharedComponentInfo(macros,0).map(x=>[x.kind,x.count]),[['pitch',3],['volume',2]]);
+makeComponentUnique(macros,1,'pitch');
+assert.deepEqual(sharedComponentInfo(macros,0).map(x=>[x.kind,x.count]),[['pitch',2],['volume',2]]);
+assert.equal(editorModeInfo('macro',true).label,'EDIT');
+assert.match(editorModeInfo('macro',false).hint,/←\/→ macro/);
+assert.match(editorModeInfo('macro',true).hint,/←\/→ component/);
+assert.match(editorModeInfo('sequence',true).hint,/Piano keys/);
+console.log('PASS: mode-specific keyboard guidance and identity-based usage counts');

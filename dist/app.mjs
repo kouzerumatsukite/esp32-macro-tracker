@@ -1,3 +1,4 @@
+import {sharedComponentInfo,editorModeInfo} from './ui-clarity.mjs';
 import {COMPONENT_NAMES,componentUsers,linkComponent,makeComponentUnique,packProject,commitComponentValues} from './macro-components.mjs';
 import {macroPitchPreview,macroPitchRect,macroPlayheads,macroRainLanes,macroModeColor} from './macro-pitch-preview.mjs';
 import {createProjectLibrary,projectEntry,libraryId} from './project-library.mjs';
@@ -416,6 +417,19 @@ function changeBank(copy) {
   });
 }
 
+// Disclosure preferences are UI-only; never stored in the song.
+const advancedOpen=new Set();
+try{for(const id of JSON.parse(browserStorage?.getItem('tracker-advanced-panels')??'[]'))advancedOpen.add(id);}catch{}
+function advancedPanel(id,label,body){
+  return `<details class="advanced-panel" id="${id}" data-advanced-panel ${advancedOpen.has(id)?'open':''}><summary class="button">${label}</summary><div class="advanced-content">${body}</div></details>`;
+}
+function bindAdvancedPanels(root){
+  root.querySelectorAll('[data-advanced-panel]').forEach(el=>el.addEventListener('toggle',()=>{
+    if(!el.isConnected)return;
+    if(el.open)advancedOpen.add(el.id);else advancedOpen.delete(el.id);
+    try{browserStorage?.setItem('tracker-advanced-panels',JSON.stringify([...advancedOpen]));}catch{}
+  }));
+}
 function renderControls() {
   // The previous macro toolbar was moved outside editor-controls. Remove its
   // bank before rebuilding so the selector IDs and handlers remain unique.
@@ -588,7 +602,7 @@ function renderMacroBank() {
   bar.setAttribute('aria-label','Macro bank selector');
   bar.innerHTML = `<h2 class="order-heading">Macro bank</h2>
     <span class="macro-bank-position">${macroId(macroIndex)} · ${project.macros.length} macros</span>
-    <div class="macro-tool-group macro-global-tools" aria-label="Whole macro bank actions"><button class="button" id="copy-macro-bank">Copy bank</button><button class="button" id="paste-macro-bank">Paste bank</button><button class="button" id="export-macro-bank">Export bank</button><button class="button" id="import-macro-bank">Import bank</button></div>
+    ${advancedPanel('macro-advanced','Bank actions',`<div class="macro-tool-group macro-global-tools" aria-label="Whole macro bank actions"><button class="button" id="copy-macro-bank">Copy bank</button><button class="button" id="paste-macro-bank">Paste bank</button><button class="button" id="export-macro-bank">Export bank</button><button class="button" id="import-macro-bank">Import bank</button></div>`)}
     <div class="song-order-editor">
       <div class="order-strip" id="macro-bank-strip" role="group" aria-label="Available macros" title="Drag onto a macro to swap, or between macros to reorder. All song references follow.">
         ${project.macros.map((macro,i)=>`<button type="button" class="order-cell macro-bank-cell" draggable="false" data-macro-index="${i}" style="--order-hue:${macroBankHue(macro,i).toFixed(1)}${macro.bankColor?';--order-custom:'+macro.bankColor:''}" title="${macroId(i)} · ${escape(macro.name)}" aria-label="${macroId(i)} · ${escape(macro.name)}" aria-pressed="${i===macroIndex}" tabindex="${i===macroIndex?0:-1}"><span>${macroId(i)}</span><small>${macro.loopend} stp</small></button>`).join('')}
@@ -599,6 +613,7 @@ function renderMacroBank() {
       </div>
     </div>`;
   bar.querySelector('.macro-bank-actions').prepend(bank);
+  bindAdvancedPanels(bar);
   for(const [id,label] of [['new-item','+ New'],['copy-item','Duplicate']]){
     const button=$(id);button.className='button';button.textContent=label;
   }
@@ -730,7 +745,7 @@ function renderSongControls() {
   </div>
   <button id="song-order" class="button" title="Focus the pattern playback order">Order · ${project.songOrder.length}</button>
   <button id="song-loop" class="button" aria-pressed="${project.songLoop}" title="Loop from the end back to the chosen order occurrence">${project.songLoop ? 'Loop song' : 'Once'}</button>
-  <label class="song-loop-control">Loop to <select id="song-loop-start" class="field-control" aria-label="Song loop start occurrence" title="After the final occurrence, jump back here; the intro plays once.">${project.songOrder.map((pattern,i)=>'<option value="'+i+'" '+(i===(project.songLoopStart??0)?'selected':'')+'>'+digits(i+1,2)+' · '+patternId(pattern)+'</option>').join('')}</select></label>
+
   <label class="tempo-control">Tempo <input id="tempo" inputmode="numeric" type="text" value="${project.tempo}" maxlength="3" title="150 = integer frames per row; other values change sequence tempo only"></label>
   <div class="arrangement-speed" aria-label="Sequence groove">
     <span class="speed-label">Groove <small>frames/row</small></span>
@@ -740,9 +755,10 @@ function renderSongControls() {
       <button id="speed-plus" class="icon" type="button" aria-label="Increase frames per row" title="More frames per row (slower)">+</button>
     </div>
   </div>
-  <label class="voice-count-control">Voices <select id="voice-count" class="field-control" aria-label="Voice count">${Array.from({length:MAX_VOICES},(_,i)=>'<option value="'+(i+1)+'" '+(i+1===VOICES.length?'selected':'')+'>'+(i+1)+'</option>').join('')}</select></label>
+  ${advancedPanel('song-advanced','Advanced · '+VOICES.length+' voices',`<label class="song-loop-control">Loop to <select id="song-loop-start" class="field-control" aria-label="Song loop start occurrence" title="After the final occurrence, jump back here; the intro plays once.">${project.songOrder.map((pattern,i)=>'<option value="'+i+'" '+(i===(project.songLoopStart??0)?'selected':'')+'>'+digits(i+1,2)+' · '+patternId(pattern)+'</option>').join('')}</select></label><label class="voice-count-control">Voices <select id="voice-count" class="field-control" aria-label="Voice count">${Array.from({length:MAX_VOICES},(_,i)=>'<option value="'+(i+1)+'" '+(i+1===VOICES.length?'selected':'')+'>'+(i+1)+'</option>').join('')}</select></label>`)}
   <span id="song-position" class="song-position"></span>
   <div id="song-order-editor" class="song-order-editor">${orderEditorMarkup()}</div>`;
+  bindAdvancedPanels(bar);
   $('play-song').addEventListener('click', () => setPlayMode('song'));
   $('play-pattern').addEventListener('click', () => setPlayMode('pattern'));
   $('song-order').addEventListener('click', () => revealOrderCell(selectedSongOrderIndex(), true));
@@ -862,8 +878,8 @@ function orderEditorMarkup() {
     <button type="button" id="order-left" class="icon order-arrow" aria-label="Move occurrence left" title="Move occurrence left">‹</button>
     <button type="button" id="order-right" class="icon order-arrow" aria-label="Move occurrence right" title="Move occurrence right">›</button>
     <button type="button" id="order-remove" class="icon order-remove" aria-label="Remove occurrence" title="Remove occurrence">×</button>
-    <button type="button" id="order-all" class="button" title="Use every pattern once, in bank order">All</button>
-    <button type="button" id="order-clear" class="button" title="Clear arrangement (keeps pattern bank); click twice to confirm">Clear</button>
+${advancedPanel('order-bulk','Bulk actions',`    <button type="button" id="order-all" class="button" title="Use every pattern once, in bank order">All</button>
+    <button type="button" id="order-clear" class="button" title="Clear arrangement (keeps pattern bank); click twice to confirm">Clear</button>`)}
     </div>
   </div>`;
 }
@@ -1148,7 +1164,16 @@ function renderEditorFooter() {
       if (event.key === 'Enter') baseInput.blur();
     });
   }
+  const mode=document.createElement('span');mode.id='editor-mode-hint';mode.className='editor-mode-hint';$('editor-footer').prepend(mode);
+  updateEditorModeHint();
   updateInspect();
+}
+
+function updateEditorModeHint(){
+  const enabled=tab==='macro'?macroEdit:noteEdit;
+  const info=editorModeInfo(tab,enabled),hint=$('editor-mode-hint');
+  $('grid-scroll').classList.toggle('editor-edit-active',enabled);
+  if(hint){hint.textContent=info.label+' · '+info.hint;hint.dataset.mode=enabled?'edit':'browse';}
 }
 
 function updateNoteEditButton() {
@@ -1157,11 +1182,12 @@ function updateNoteEditButton() {
   $('follow-mode').hidden = tab !== 'sequence';
   $('follow-mode').setAttribute('aria-pressed', String(followMode));
   const enabled=tab==='macro'?macroEdit:noteEdit;
+  updateEditorModeHint();
   button.setAttribute('aria-pressed', String(enabled));
   button.textContent = 'Edit mode: ' + (enabled ? 'On' : 'Off');
   button.title=tab==='macro'?'Toggle macro editing (Space)':'Toggle tracker-style piano keyboard entry';
   const hints=$('keyboard-hints');
-  if(hints)hints.innerHTML=tab==='macro'?'<kbd>Space</kbd> Edit mode <kbd>←</kbd><kbd>→</kbd> '+(macroEdit?'Components':'Macros')+' <kbd>↑</kbd><kbd>↓</kbd> Move steps':'<kbd>Space</kbd> Play / pause <kbd>Shift+Space</kbd> From cursor <kbd>↑</kbd><kbd>↓</kbd> Move rows';
+  if(hints)hints.innerHTML=tab==='macro'?'<kbd>Space</kbd> Edit mode <kbd>←</kbd><kbd>→</kbd> '+(macroEdit?'Components':'Macros')+' <kbd>↑</kbd><kbd>↓</kbd> Move steps':(noteEdit?'<kbd>Piano</kbd> Enter notes <kbd>↑</kbd><kbd>↓</kbd> Move rows <kbd>←</kbd><kbd>→</kbd> Cells':'<kbd>Space</kbd> Play / pause <kbd>Shift+Space</kbd> From cursor <kbd>↑</kbd><kbd>↓</kbd> Move rows');
   $('tracker').classList.toggle('macro-editing',tab==='macro'&&macroEdit);
   if(tab==='macro')$('tracker').querySelectorAll('input.cell-input').forEach(input=>input.readOnly=!macroEdit);
   $('tracker').classList.toggle('note-editing', noteEdit && tab === 'sequence');
@@ -1190,6 +1216,16 @@ function renderNoteOptions() {
     ${tab === 'sequence' ? '<button id="auto-macro" class="button" aria-pressed="' + project.autoMacro + '">Auto Macro</button>' : ''}
     </div>
     `;
+  if(tab==='macro'){
+    const shared=sharedComponentInfo(project.macros,macroIndex);
+    const strip=document.createElement('div');strip.className='component-usage-strip';
+    strip.setAttribute('aria-label','Shared component usage');
+    if(shared.length){
+      strip.innerHTML='<strong>Shared arrays</strong>'+shared.map(info=>'<button type="button" class="component-usage" title="'+escape(info.users.map(macroId).join(', '))+'">'+escape(info.label)+' · Used by '+info.count+' macros</button>').join('');
+      strip.querySelectorAll('button').forEach(button=>button.addEventListener('click',macroComponentsDialog));
+    }else strip.innerHTML='<span>Components are unique to this macro.</span>';
+    target.append(strip);
+  }
   if ($('entry-macro')) {
     $('inspect-macro').addEventListener('click', () => {
       const trigger = currentPattern().rows[selected]?.[selectedVoice];
@@ -1249,7 +1285,7 @@ function macroComponentsDialog(){
   const rows=Object.entries(COMPONENT_NAMES).map(([kind,label])=>{
     const users=componentUsers(macros,id,kind),shared=users.length>1;
     const options=macros.map((m,i)=>users.includes(i)?'':'<option value="'+i+'">'+macroId(i)+' · '+escape(m.name)+'</option>').join('');
-    return '<div class="component-row"><div><strong>'+label+'</strong><small>'+ (shared?'Shared with '+users.filter(i=>i!==id).map(macroId).join(', '):'Unique to '+macroId(id))+'</small></div><select aria-label="'+label+' component" data-component="'+kind+'"><option value="">Keep current array</option>'+(shared?'<option value="unique">Make unique (copy)</option>':'')+options+'</select></div>';
+    return '<div class="component-row"><div><strong>'+label+'</strong><small>'+ (shared?'Used by '+users.length+' macros · '+users.map(macroId).join(', '):'Used by 1 macro · '+macroId(id))+'</small></div><select aria-label="'+label+' component" data-component="'+kind+'"><option value="">Keep current array</option>'+(shared?'<option value="unique">Make unique (copy)</option>':'')+options+'</select></div>';
   }).join('');
   openDialog('Macro components · '+macroId(id),'<p>Link an array to another macro. Edits affect every macro sharing that array. Pitch bytes and ABS/REL are linked together; loop, rate, and release remain independent.</p><div class="component-rows">'+rows+'</div><div class="dialog-actions"><button class="button" id="unique-all-components">Make all unique</button><button class="button play" id="apply-components">Apply</button></div>');
   const apply=all=>{
