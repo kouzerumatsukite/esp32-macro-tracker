@@ -130,6 +130,10 @@
         <div class="scope-meta"><strong>Mix</strong><span>20 ms</span><span id="audition-state" class="audition-state" role="status" title="Live audition status">Ready</span></div>
         <div class="scope-mix" id="scope-mix"><canvas id="audio-scope" role="img" aria-label="Summed audio waveform" title="Actual summed audio signal · automatic vertical scale · 20 ms"></canvas></div>
         <div class="scope-registers" id="scope-registers" aria-label="Voice registers"></div>
+        <div class="touch-piano" id="touch-piano" aria-label="Touch piano for macro audition" hidden>
+          <div class="touch-piano-controls"><strong>Macro piano</strong><span>Hold to audition</span><button type="button" class="button" data-octave="-1" aria-label="Previous octave">−</button><span class="touch-piano-octave" aria-live="polite">C4–B4</span><button type="button" class="button" data-octave="1" aria-label="Next octave">+</button></div>
+          <div class="touch-piano-keys" role="group" aria-label="Piano notes"></div>
+        </div>
       </div>
       <div id="rain-scroll" class="rain-scroll"><div id="rain-content" class="rain-content">
       <div class="rain-voices" id="rain-voices"></div>

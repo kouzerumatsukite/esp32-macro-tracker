@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import {pianoKeys,pianoContacts} from '../dist/touch-piano.mjs';
+import {blankMacro,newAudition,auditionSlot,auditionPress,auditionRelease,auditionStop} from '../dist/engine.mjs';
+const keys=pianoKeys(4);
+assert.equal(keys.length,12);
+assert.deepEqual(keys.map(k=>k.pitch),Array.from({length:12},(_,i)=>144+i*4));
+assert.deepEqual(keys.filter(k=>k.black).map(k=>k.position),[1,2,4,5,6]);
+assert.deepEqual(keys.filter(k=>!k.black).map(k=>k.position),[0,1,2,3,4,5,6]);
+assert.equal(keys[0].label,'C4');assert.equal(keys.at(-1).label,'B4');
+assert.equal(pianoKeys(0)[0].pitch,0);assert.equal(pianoKeys(9).at(-1).pitch,380);
+const state=newAudition(4),hold=blankMacro('silent test',2),tail=blankMacro('silent release',1);hold.releaseMacro=1;
+const macros=[hold,tail], events=[];
+const piano=pianoContacts((id,pitch)=>{
+  const slot=auditionSlot(state,id);assert(slot>=0);
+  auditionPress(state,id,slot,pitch,0,macros);events.push(['press',id,pitch]);
+},id=>{auditionRelease(state,id,macros);events.push(['release',id]);});
+piano.down('finger1',144);piano.down('finger2',144);piano.down('finger3',160);
+assert(!piano.down('finger1',160));assert.equal(state.filter(v=>v?.phase==='held').length,3);
+assert.deepEqual([...piano.pitches()],[144,160]);
+piano.up('finger1');assert.deepEqual([...piano.pitches()],[144,160]);assert.equal(state[0].phase,'release');
+assert(!piano.up('finger1'));
+piano.clear();assert.equal(state.filter(v=>v?.phase==='held').length,0);
+assert.equal(piano.pitches().size,0);
+piano.down('finger4',192);auditionStop(state);const before=events.length;piano.clear(false);
+assert.equal(events.length,before);assert(!piano.up('finger4'));assert.equal(piano.pitches().size,0);
+console.log('PASS: touch piano layout, octave bounds, independent contacts, duplicate protection, release and panic');

@@ -1,3 +1,4 @@
+import {installTouchPiano} from './touch-piano.mjs';
 import {sharedComponentInfo,editorModeInfo} from './ui-clarity.mjs';
 import {COMPONENT_NAMES,componentUsers,linkComponent,makeComponentUnique,packProject,commitComponentValues} from './macro-components.mjs';
 import {macroPitchPreview,macroPitchRect,macroPlayheads,macroRainLanes,macroModeColor} from './macro-pitch-preview.mjs';
@@ -194,7 +195,7 @@ const auditionStreams = Array(AUDITION_COUNT).fill(null);
 const auditionAhead = newAudition(AUDITION_COUNT);
 const auditionState = newAudition(AUDITION_COUNT);
 const auditionDue = Array(AUDITION_COUNT).fill(0);
-let auditionTimer;
+let auditionTimer, touchPiano;
 const waves = new Map();
 
 try {
@@ -1901,6 +1902,8 @@ function syncVoiceLayout(){
   workspace.style.setProperty('--voice-count',String(count));
   workspace.classList.toggle('wide-voices',count>4);
   workspace.dataset.tab=tab;
+  $('touch-piano').hidden=tab!=='macro';
+  setClass($('scope-panel'),'has-touch-piano',tab==='macro');
   panelSplitter?.refresh();
   $('tracker').style.setProperty('--voice-count',String(count));
   $('tracker-brand-subtitle').textContent=count+'-voice PWM sequencer';
@@ -3159,6 +3162,7 @@ function endAudition(key) {
 }
 
 function stopAuditions() {
+  touchPiano?.clear(false);
   clearInterval(auditionTimer);
   auditionTimer = undefined;
   auditionTrails.forEach(trail => { trail.length = 0; });
@@ -3578,7 +3582,7 @@ function showGuide() {
     <p><strong>Panel splitter.</strong> Drag the divider to resize the editor and Rainfall (width side by side, height when stacked). Use arrow keys or double-click / Enter to reset. Sizes are remembered locally. Wide arrangements stack automatically; choose Side by side to override.</p>
     <p><strong>Follow-mode.</strong> In Sequence, keep the audible row and the selection centered, with Rainfall aligned beside it. Turn Follow-mode off to browse and edit without moving the cursor automatically.</p>
     <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Choose 1–16 voices in Song order; older projects default to four. More than four independent hardware PWM pitches may require a software mixer / I²S. Voice color mode uses voice hue, duty saturation (white at extremes) and volume opacity; Duty hue mode maps duty directly to hue, with volume opacity. Macro hue colors by the active macro index consistently across voices, with volume opacity and the same shaded notes. Individual voice scopes appear above the editor; the summed mix and live registers are always visible above Rainfall. Click a voice scope or its register to mute/unmute it; double-click to solo/unsolo it, restoring prior mutes. Unified overlays the four voices on one pitch axis. Pitch view lets you choose Smooth (animated pan/zoom), Snap (one redraw per changed range), or Full range (Unified fixed −128…382, no horizontal zoom). Switching back to Separate selects Snap. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
-    <p><strong>Piano entry.</strong> In Macros, press piano keys to audition the selected macro on the preview voice. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the entire bottom keyboard row one octave (including , L . ; /), or raise the entire top row one octave (including I 9 O 0 P [ = ]). Extended notes above base byte 255 can be auditioned only; they are never wrapped into a sequence. Hold a key to audition the selected Macro at its configured rate, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row. The Play button starts from the cursor when stopped, and the seek bar jumps to a row even while playing.</p>
+    <p><strong>Piano entry.</strong> In Macros, press piano keys or hold the on-screen piano above Rainfall to audition the selected macro. Multiple fingers are independent; the −/+ buttons change octave. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the entire bottom keyboard row one octave (including , L . ; /), or raise the entire top row one octave (including I 9 O 0 P [ = ]). Extended notes above base byte 255 can be auditioned only; they are never wrapped into a sequence. Hold a key to audition the selected Macro at its configured rate, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row. The Play button starts from the cursor when stopped, and the seek bar jumps to a row even while playing.</p>
     <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead (3 seconds while hidden). Playback continues in a background tab or the Macros editor; the browser may still suspend audio when the device sleeps. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison (noise projects require Buffer). Macro Noise 0 disables the gate; 1–255 clocks a separate 15-bit LFSR logarithmically from 16 Hz to 16 kHz whose bit is ANDed with PWM. Stop cancels all scheduled audio, including live audition and release.</p>
     <p><strong>Examples.</strong> Open an original song or a macro experiment from Examples. Each has editable patterns and macros for comparison, playback, and export.</p>
     <p><strong>Editing.</strong> Use Up, Down, or Enter to move through cells. Paste tab-separated sequence pitch, macro and volume columns or macro pitch, duty and volume columns. Save stores a version in this browser. Export JSON for a portable copy.</p>`);
@@ -4025,12 +4029,14 @@ function alignSideBySide() {
   const editorOrigin = $('grid-scroll').getBoundingClientRect().top + $('tracker').tHead.offsetHeight - voices.getBoundingClientRect().height;
   const rainOrigin = $('rainfall').getBoundingClientRect().top + chartAxis - bar.getBoundingClientRect().height;
   const difference = Math.round(editorOrigin - rainOrigin);
-  const voiceHeight = Math.max(80, 106 - difference);
+  const minMix=tab==='macro'?(matchMedia('(pointer:coarse)').matches?218:202):106;
+  const voiceHeight = Math.max(80, minMix - difference);
   const mixHeight = voiceHeight + difference;
   const mixValue = mixHeight + 'px', voiceValue = voiceHeight + 'px';
   if (panels.style.getPropertyValue('--note-bar-height') !== mixValue) panels.style.setProperty('--note-bar-height',mixValue);
   if (panels.style.getPropertyValue('--voice-scope-height') !== voiceValue) panels.style.setProperty('--voice-scope-height',voiceValue);
 }
+touchPiano=installTouchPiano($('touch-piano'),{press:beginMacroAudition,release:endAudition});
 const panelSplitter = installPanelSplitter(document.querySelector('.panels'),$('panel-grip'),$('force-side-by-side'),()=>({voices:VOICES.length,macro:tab==='macro'}));
 const barObserver = new ResizeObserver(alignSideBySide);
 for (const el of [$('grid-scroll'), $('editor-controls'), $('note-options'), $('rain-voices'), $('tracker'), document.querySelector('.editor-head'), document.querySelector('.rain .panel-head')]) barObserver.observe(el);
