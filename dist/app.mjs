@@ -1,5 +1,6 @@
 import {installTouchPiano} from './touch-piano.mjs';
-import {sharedComponentInfo,editorModeInfo} from './ui-clarity.mjs';
+import {sharedComponentInfo,editorModeInfo,slotLabels} from './ui-clarity.mjs';
+import {createQuickBar} from './quick-bar.mjs';
 import {COMPONENT_NAMES,componentUsers,linkComponent,makeComponentUnique,packProject,commitComponentValues} from './macro-components.mjs';
 import {macroPitchPreview,macroPitchRect,macroPlayheads,macroRainLanes,macroModeColor} from './macro-pitch-preview.mjs';
 import {createProjectLibrary,projectEntry,libraryId} from './project-library.mjs';
@@ -12,7 +13,7 @@ import {
   auditionPattern, projectFromJSON, cHeader, noteCell, releasePreset, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
 } from './engine.mjs';
 import {examples, uploadedExamples, initialProject} from './examples.mjs';
-import {BufferedStream} from './audio-buffer.mjs';
+import {AudioCushion, BufferedStream} from './audio-buffer.mjs';
 import {occurrenceForPattern, editOrder, orderHue, transportJump, remapLoopStart, ORDER_PALETTE, orderColors, editOrderColors, nextEmptyPattern, orderColorValid, orderColorHex} from './song-order-controls.mjs';
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
 import {songWindow,songWindowRow,seekHistory,appendFrameHistory} from './song-window.mjs';
@@ -23,7 +24,12 @@ import {installPanelSplitter} from './panel-split.mjs';
 
 const $ = id => document.getElementById(id);
 // Hot-path DOM updates must not invalidate style/layout for unchanged values.
-const setText = (node,value) => { if (node.textContent !== String(value)) node.textContent = value; };
+// Changing the text node in place is cheaper than replacing it, for numbers that change every row.
+const setText = (node,value) => {
+  const next=String(value), only=node.firstChild;
+  if (only?.nodeType===3 && only===node.lastChild && next) { if (only.data!==next) only.data=next; }
+  else if (node.textContent!==next) node.textContent=next;
+};
 const setAttr = (node,key,value) => { const next=String(value); if(node.getAttribute(key)!==next) node.setAttribute(key,next); };
 const setStyle = (node,key,value) => { const next=String(value); if(node.style.getPropertyValue(key)!==next) node.style.setProperty(key,next); };
 const setValue = (node,key,value) => { if(node[key]!==value) node[key]=value; };
@@ -72,14 +78,31 @@ const canvasSizeObserver = new ResizeObserver(entries=>{
 // Panels scrolled out of view are not painted. Playback state still advances;
 // they repaint from it as soon as they come within reach.
 const offscreen=new Set();
-const panelObserver=new IntersectionObserver(entries=>{
+let missedScroll=false;
+const noteVisibility=entries=>{
   for(const {target,isIntersecting} of entries){
     if(isIntersecting)offscreen.delete(target);else offscreen.add(target);
+    target.classList.toggle('resting',!isIntersecting);
+    if(target===gridPanel&&isIntersecting&&missedScroll){
+      // A resting table cannot scroll. Bring the row it moved to into view now.
+      missedScroll=false;
+      updateGridWindow(true,centerScroll(activeGridIndex(selected),stepHeight,gridFollowPad,gridViewportHeight));
+    }
   }
+  transportPaintPending=currentFrame!==null;
   requestPlot();requestScope();
-},{rootMargin:'120px'});
+};
+const panelObserver=new IntersectionObserver(noteVisibility,{rootMargin:'120px'});
+// The three most expensive parts sit close together on a phone, so they get no extra margin.
+// What the bottom bar covers is out of view too.
+const exactObserver=new IntersectionObserver(noteVisibility,{rootMargin:matchMedia('(max-width: 720px)').matches?'0px 0px -52px 0px':'0px'});
 const rainPanel=document.querySelector('.rain'), voiceScopePanel=$('voice-scope-panel');
 panelObserver.observe(rainPanel);panelObserver.observe(voiceScopePanel);
+const gridPanel=$('grid-scroll'), rainChart=$('chart-shell'), transportPanel=document.querySelector('.transport');
+exactObserver.observe(gridPanel);exactObserver.observe(rainChart);panelObserver.observe(transportPanel);
+// Stacked layouts (phones): the table can be out of view while Rainfall plays. It then rests, and
+// catches up in one step when it comes back.
+const gridResting=()=>playing&&offscreen.has(gridPanel);
 function canvasSize(canvas){
   let size=canvasDimensions.get(canvas);
   if(!size){
@@ -443,7 +466,7 @@ function renderControls() {
   const numberBound=(id,label,value,title)=>`<div class="bound-control"><label for="${id}">${label}</label><div class="bound-stepper"><input id="${id}" type="text" inputmode="numeric" value="${value}" title="${title}" maxlength="3"><div class="bound-arrows"><button type="button" data-bound="${id}" data-delta="1" aria-label="Increase ${label.toLowerCase()}" title="Increase ${label.toLowerCase()}">▴</button><button type="button" data-bound="${id}" data-delta="-1" aria-label="Decrease ${label.toLowerCase()}" title="Decrease ${label.toLowerCase()}">▾</button></div></div></div>`;
   $('editor-controls').innerHTML = `
     <div class="bank">
-      <select id="bank" class="field-control" aria-label="${itemName}"><option value="" disabled>${seq ? 'Pattern' : 'Macro'}</option>${items.map((entry, i) => `
+      ${seq ? '<label class="editing-label" id="editing-label" for="bank">Editing</label>' : ''}<select id="bank" class="field-control" aria-label="${seq ? 'Pattern to edit' : itemName}"><option value="" disabled>${seq ? 'Pattern' : 'Macro'}</option>${items.map((entry, i) => `
         <option value="${i}" ${i === itemIndex() ? 'selected' : ''}>${seq ? 'P' + digits(i + 1, 2) : macroId(i)} · ${escape(entry.name)}</option>`).join('')}</select>
       <button id="new-item" class="icon subtle" aria-label="New ${itemName}" title="New ${itemName}">${icon('plus')}</button>
       <button id="copy-item" class="icon subtle" aria-label="Duplicate ${itemName}" title="Duplicate ${itemName}">${icon('copy')}</button>
@@ -863,7 +886,8 @@ function orderEditorMarkup() {
     ${project.songOrder.map((pattern,i)=>`<button type="button" class="order-cell${project.songLoop&&i===(project.songLoopStart??0)?' order-loop-start':''}" data-order-index="${i}" draggable="true" style="--order-hue:${orderHue(pattern).toFixed(1)}${project.songOrderColors?.[i]?';--order-custom:'+project.songOrderColors[i]:''}" title="Order ${i+1} · ${patternId(pattern)} · ${escape(project.patterns[pattern].name)}${project.songLoop&&i===(project.songLoopStart??0)?' · Loop start':''}" aria-label="Occurrence ${i+1}, ${patternId(pattern)}, ${escape(project.patterns[pattern].name)}" aria-pressed="${i===selectedIndex}" tabindex="${i===Math.max(0,selectedIndex)?0:-1}"><span>${patternId(pattern).slice(1)}</span><small>${i+1}</small></button>`).join('')}
   </div>
   <div class="order-actions" aria-label="Edit song order">
-    <select id="order-pattern" class="field-control" aria-label="Pattern for selected occurrence" title="Change the selected order occurrence immediately">
+    <label class="slot-plays" id="slot-plays" for="order-pattern"></label>
+    <select id="order-pattern" class="field-control" aria-label="Pattern played by the selected slot" title="Choose which pattern this slot of the song plays">
       ${project.patterns.map((p,i)=>`<option value="${i}" ${i===pick?'selected':''}>${patternId(i)} · ${escape(p.name)}</option>`).join('')}
     </select>
     <button type="button" id="order-new" class="button" title="Insert the next available blank pattern">+ New</button>
@@ -920,6 +944,14 @@ function disarmOrderClear(){
   const clear=$('order-clear');
   if(clear){delete clear.dataset.armed;clear.classList.remove('clear-armed');clear.textContent='Clear';}
 }
+function syncSlotLabels() {
+  const index = selectedSongOrderIndex(), labels = slotLabels(index, project.songOrder[index], patternIndex);
+  setText($('slot-plays'),labels.plays);
+  if (!$('editing-label')) return;
+  setText($('editing-label'),labels.editing);
+  setClass($('editing-label'),'other-pattern',labels.different);
+  $('editing-label').title = labels.different ? 'This pattern is not the one the selected slot plays' : '';
+}
 function syncOrderActions() {
   const index = selectedSongOrderIndex();
   const picker = $('order-pattern');
@@ -927,6 +959,7 @@ function syncOrderActions() {
   const valid = index >= 0;
   picker.disabled=!valid;
   if(valid)picker.value=String(project.songOrder[index]);
+  syncSlotLabels();
   $('order-new').disabled = project.songOrder.length >= MAX_SONG_ORDER || (project.patterns.length>=MAX_BANK&&nextEmptyPattern(project)>=MAX_BANK);
   $('order-duplicate').disabled = !valid || project.songOrder.length >= MAX_SONG_ORDER;
   $('order-copy').disabled = !valid;
@@ -1147,7 +1180,7 @@ function renderEditorFooter() {
   const current = bankItems()[itemIndex()];
   $('editor-footer').innerHTML = tab === 'sequence'
     ? `<span>${current.rows.length} rows <span class="footer-dot">·</span> Empty note continues · pitch-only changes base</span>`
-    : `<span>${current.loopend} / 256 steps <span class="footer-dot">·</span> ${Number((engineHz(project)*macroRate(current)).toFixed(5))} steps/s <span class="footer-dot">·</span> Duty 0 mutes <span class="footer-dot">·</span> Space: edit · ←/→ macro or component · ↑/↓ step</span><button id="piano-audition" class="button" title="Focus polyphonic keyboard audition">Piano keys</button><div class="base-preview"><label>Preview base<input id="preview-base" type="text" value="${pitchLabel(base)}" aria-label="Preview base pitch"></label></div>`;
+    : `<span>${current.loopend} / 256 steps <span class="footer-dot">·</span> ${Number((engineHz(project)*macroRate(current)).toFixed(5))} steps/s <span class="footer-dot">·</span> Duty 0 mutes</span><button id="piano-audition" class="button" title="Focus polyphonic keyboard audition">Piano keys</button><div class="base-preview"><label>Preview base<input id="preview-base" type="text" value="${pitchLabel(base)}" aria-label="Preview base pitch"></label></div>`;
   if (tab === 'macro') {
     $('piano-audition').addEventListener('click', () => note('Hold several piano keys to audition the selected macro without interrupting the song. Shift changes octave.'));
     const baseInput = $('preview-base');
@@ -1172,7 +1205,7 @@ function renderEditorFooter() {
 
 function updateEditorModeHint(){
   const enabled=tab==='macro'?macroEdit:noteEdit;
-  const info=editorModeInfo(tab,enabled),hint=$('editor-mode-hint');
+  const info=editorModeInfo(tab,enabled,matchMedia('(pointer: coarse)').matches),hint=$('editor-mode-hint');
   $('grid-scroll').classList.toggle('editor-edit-active',enabled);
   if(hint){hint.textContent=info.label+' · '+info.hint;hint.dataset.mode=enabled?'edit':'browse';}
 }
@@ -1558,6 +1591,11 @@ function refreshGridGeometry() {
 }
 
 function gridMarkerTop(row) {
+  if(gridResting()){
+    // Where the row would be, had the table followed it.
+    const index=activeGridIndex(row);
+    return rowTop(index,stepHeight,gridFollowPad,centerScroll(index,stepHeight,gridFollowPad,gridViewportHeight));
+  }
   return rowTop(activeGridIndex(row),stepHeight,gridFollowPad,$('grid-scroll').scrollTop);
 }
 
@@ -2298,6 +2336,7 @@ function updateGridVisualOffset() {
     ? stepHeight * currentFrame.frameInRow / currentFrame.rowFrames : 0;
   const body=$('tracker-rows');
   if(body){
+    if(gridResting())return;
     const transform=gridVisualOffset?'translate3d(0px, '+(-gridVisualOffset)+'px, 0px)':'';
     // CSSOM normalizes fractional precision: cache the input string instead
     // of assigning the style over and over on repeated paints of one tick.
@@ -2518,12 +2557,15 @@ function drawRainAxis(context,width,height,dpr,lane,laneCount,scales){
     context.font = '12px "SFMono-Regular", Consolas, monospace';
     context.fillStyle = '#a5b0c3';
     context.textAlign = 'left';
-    context.fillText(pitchLabel(Math.max(MIN_EFFECTIVE_PITCH, Math.floor(low))), left + 7, 40);
+    const lowText=pitchLabel(Math.max(MIN_EFFECTIVE_PITCH, Math.floor(low))), highText=pitchLabel(Math.min(MAX_EFFECTIVE_PITCH, Math.ceil(high)));
+    // Narrow lanes: leave out the fine steps (+1 to +3) rather than print one label over the other.
+    const crowded=context.measureText(lowText+' '+highText).width>lane-14, shown=text=>crowded?text.replace(/\+\d+$/,''):text;
+    context.fillText(shown(lowText), left + 7, 40);
     context.textAlign = 'right';
-    context.fillText(pitchLabel(Math.min(MAX_EFFECTIVE_PITCH, Math.ceil(high))), left + lane - 7, 40);
+    context.fillText(shown(highText), left + lane - 7, 40);
   }
   context.fillStyle = '#354050';
-  context.fillRect(0, 30, width, 1);
+  context.fillRect(chartGutter, 30, width - chartGutter, 1);
   context.fillRect(0, chartAxis - 1, width, 1);
 }
 
@@ -2610,7 +2652,7 @@ function drawMacroRainHeads(heads,start,offset,scales,lane,height){
 function drawChart(){
   requestScope();
   updateGridVisualOffset();
-  if(offscreen.has(rainPanel))return;
+  if(offscreen.has(rainChart))return;
   const canvas=$('rainfall'),rect=canvasSize(canvas);
   if(!rect.width||!rect.height)return;
   const dpr=window.devicePixelRatio||1,width=rect.width,height=rect.height;
@@ -2690,6 +2732,7 @@ function followSongPattern() {
   if(changed){
     const entry=currentPattern();
     setValue($('bank'),'value',String(patternIndex));
+    syncSlotLabels();
     for(const [id,value] of [['length',entry.rows.length],['loopstart',entry.loopstart],['loopend',entry.loopend]])setValue($(id),'value',String(value));
     setAttr($('loop'),'aria-pressed',entry.loop);
     if($('order-pattern'))setValue($('order-pattern'),'value',String(patternIndex));
@@ -2714,12 +2757,23 @@ function followSongPattern() {
   if(followingRow())centerFollowRow(currentFrame.row);
 }
 
+let restedRow = null;
 function updatePlayingRow(follow = true) {
   if (tab === 'macro') {
     if(lastPlayingRow!==null)playingRow(lastPlayingRow)?.classList.remove('playing');
     lastPlayingRow = null; if($('grid-scroll').classList.contains('follow-active'))setFollowPadding(false); return;
   }
   const row = songMode() && currentFrame?.patternIndex !== patternIndex ? null : chartCursor(currentFrame) ?? null;
+  if (gridResting() && followingRow()) { restedRow = row; return; }
+  if (restedRow !== null) {
+    // Back in view, paused or stopped: the cursor belongs where playback got to.
+    const reached = restedRow;
+    restedRow = null;
+    if (reached < rowCount()) {
+      missedScroll = offscreen.has(gridPanel);
+      centerFollowRow(reached);
+    }
+  }
   const changed = lastPlayingRow !== row;
   if (changed) {
     playingRow(lastPlayingRow)?.classList.remove('playing');
@@ -2746,8 +2800,17 @@ function updateTransport() {
   updateTransportReadout();
 }
 
+const quickBar = createQuickBar({document, onPlay: () => togglePlay()});
+function updateQuickBar() {
+  const index = playing || currentFrame ? transportPatternIndex : patternIndex;
+  quickBar.update({playing, playLabel: playing ? 'Pause' : currentFrame ? 'Resume' : 'Play', playIcon: icon(playing ? 'pause' : 'play'),
+    text: patternId(index) + ' · ' + (project.patterns[index]?.name ?? ''), tableLabel: tab === 'macro' ? 'Steps' : 'Notes'});
+}
+
 function updateTransportReadout() {
   requestScope();
+  updateQuickBar();
+  if (playing && offscreen.has(transportPanel)) { updateSongPosition(); return; }
   const row = currentFrame?.row;
   setText($('seq-step'),row == null ? '---' : formatStepNumber(row));
   setText($('tick'),digits(currentFrame?.tick ?? 0, 4));
@@ -3206,13 +3269,15 @@ function acceptSequenceFrame(entry) {
   recordFrame(entry.frame, entry.compared);
 }
 
+const audioCushion = new AudioCushion(matchMedia('(pointer: coarse)').matches);
+
 function pumpSequenceBuffer() {
   if (!sequenceStream) {
-    sequenceStream = new BufferedStream(audioContext, sequenceDestination, VOICES.length, {lookahead: backgroundAudio ? 3 : .25,timingHz:engineHz(project)});
+    sequenceStream = new BufferedStream(audioContext, sequenceDestination, VOICES.length, {timingHz:engineHz(project)});
     renderClock = copyClock(clock);
     renderCompareClock = copyClock(compareClock);
   }
-  sequenceStream.lookahead = backgroundAudio ? 3 : .25;
+  sequenceStream.lookahead = audioCushion.lookahead(sequenceStream, backgroundAudio);
   return sequenceStream.pump(produceSequenceFrame, acceptSequenceFrame);
 }
 
@@ -3380,7 +3445,7 @@ function updateAudioModeButton() {
   $('audio-mode').disabled=forced;
   $('audio-mode').setAttribute('aria-label', 'Buffered PCM audio');
   $('audio-mode').title = forced ? (noiseModeActive ? 'Buffered PCM required for LFSR noise gating.' : 'Buffered PCM required above 60 Hz for sample-accurate macro timing.') : buffered
-    ? 'Buffered PCM · 250 ms lookahead. Click to use oscillators.'
+    ? 'Buffered PCM, prepared ahead. Click to use oscillators.'
     : 'Oscillator audio. Click to use buffered PCM.';
 }
 
@@ -3583,7 +3648,7 @@ function showGuide() {
     <p><strong>Follow-mode.</strong> In Sequence, keep the audible row and the selection centered, with Rainfall aligned beside it. Turn Follow-mode off to browse and edit without moving the cursor automatically.</p>
     <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Choose 1–16 voices in Song order; older projects default to four. More than four independent hardware PWM pitches may require a software mixer / I²S. Voice color mode uses voice hue, duty saturation (white at extremes) and volume opacity; Duty hue mode maps duty directly to hue, with volume opacity. Macro hue colors by the active macro index consistently across voices, with volume opacity and the same shaded notes. Individual voice scopes appear above the editor; the summed mix and live registers are always visible above Rainfall. Click a voice scope or its register to mute/unmute it; double-click to solo/unsolo it, restoring prior mutes. Unified overlays the four voices on one pitch axis. Pitch view lets you choose Smooth (animated pan/zoom), Snap (one redraw per changed range), or Full range (Unified fixed −128…382, no horizontal zoom). Switching back to Separate selects Snap. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
     <p><strong>Piano entry.</strong> In Macros, press piano keys or hold the on-screen piano above Rainfall to audition the selected macro. Multiple fingers are independent; the −/+ buttons change octave. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the entire bottom keyboard row one octave (including , L . ; /), or raise the entire top row one octave (including I 9 O 0 P [ = ]). Extended notes above base byte 255 can be auditioned only; they are never wrapped into a sequence. Hold a key to audition the selected Macro at its configured rate, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row. The Play button starts from the cursor when stopped, and the seek bar jumps to a row even while playing.</p>
-    <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead (3 seconds while hidden). Playback continues in a background tab or the Macros editor; the browser may still suspend audio when the device sleeps. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison (noise projects require Buffer). Macro Noise 0 disables the gate; 1–255 clocks a separate 15-bit LFSR logarithmically from 16 Hz to 16 kHz whose bit is ANDed with PWM. Stop cancels all scheduled audio, including live audition and release.</p>
+    <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead (750 ms on touch devices, more after a dropout, 3 seconds while hidden). Playback continues in a background tab or the Macros editor; the browser may still suspend audio when the device sleeps. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison (noise projects require Buffer). Macro Noise 0 disables the gate; 1–255 clocks a separate 15-bit LFSR logarithmically from 16 Hz to 16 kHz whose bit is ANDed with PWM. Stop cancels all scheduled audio, including live audition and release.</p>
     <p><strong>Examples.</strong> Open an original song or a macro experiment from Examples. Each has editable patterns and macros for comparison, playback, and export.</p>
     <p><strong>Editing.</strong> Use Up, Down, or Enter to move through cells. Paste tab-separated sequence pitch, macro and volume columns or macro pitch, duty and volume columns. Save stores a version in this browser. Export JSON for a portable copy.</p>`);
 }

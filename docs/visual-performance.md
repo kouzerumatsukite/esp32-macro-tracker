@@ -186,3 +186,20 @@ pitch domain −128…382 and skips automatic pitch-range fitting entirely, so
 ordinary playback only scrolls retained tiles and paints newly needed tiles.
 Returning to Separate selects Snap. Neither option changes the note width, sequence timing, audio, or vertical
 follow-mode. OS reduced-motion preferences also disable animation.
+
+## Resting panels (2026-12-25)
+
+On a phone the note table, the scopes and Rainfall are stacked, so most of them are out of view. An
+`IntersectionObserver` marks those as `resting`: the table stops following and mounting rows, Rainfall
+stops drawing, and `content-visibility: hidden` drops their layers. Playback state keeps advancing. The
+table catches up in one step when it returns (`restedRow`, `missedScroll`).
+
+Measured in headless Chromium, 393 x 780, 4x CPU throttling, one looping pattern of Hat Lab v4 (1920 Hz):
+
+| Looking at | Before | After |
+| --- | --- | --- |
+| Notes | 28 fps, 36 ms per frame | 59 fps, 14 ms |
+| Rainfall | 35 to 40 fps, 27 ms | 52 fps, 19 ms |
+
+About two thirds of a frame is the browser's own paint, layerize and commit work, not JavaScript.
+Hiding the Rainfall tiles alone saved nothing measurable, so drawing them with WebGL would not help speed.

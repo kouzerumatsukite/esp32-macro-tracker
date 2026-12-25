@@ -1,7 +1,8 @@
 # Audio buffer reuse
 
 The 60 Hz tracker timing and 100 ms four-voice PCM chunks are unchanged.
-The foreground lookahead remains 250 ms; hidden playback keeps the existing
+The foreground lookahead starts at 250 ms (750 ms on touch devices) and doubles, up to 1.5 s,
+after every underrun (`AudioCushion`); hidden playback keeps the existing
 3-second lookahead. Each audition still uses its own clock and source
 schedule (50 ms chunks).
 

@@ -7,7 +7,15 @@ export function sharedComponentInfo(macros,id){
     return {kind,label,users,count:users.length};
   }).filter(info=>info.count>1);
 }
-export function editorModeInfo(tab,enabled){
+// The two pattern dropdowns do different jobs: one changes the song, one changes what you edit.
+export function slotLabels(slot,plays,editing){
+  const valid=slot>=0&&plays!=null;
+  return {plays:valid?'Slot '+String(slot+1).padStart(2,'0')+' plays':'No slot',editing:'Editing',different:valid&&plays!==editing};
+}
+export function editorModeInfo(tab,enabled,touch=false){
+  if(touch)return tab==='macro'
+    ? (enabled?{label:'EDIT',hint:'Tap a value to change it'}:{label:'BROWSE',hint:'Tap a macro above · hold the piano to listen'})
+    : (enabled?{label:'EDIT',hint:'Tap a cell to change it'}:{label:'BROWSE',hint:'Tap a row to select it · turn on Edit mode to change notes'});
   if(tab==='macro')return enabled
     ? {label:'EDIT',hint:'Space: exit · ←/→ component · ↑/↓ step'}
     : {label:'BROWSE',hint:'Space: edit · ←/→ macro · ↑/↓ step'};

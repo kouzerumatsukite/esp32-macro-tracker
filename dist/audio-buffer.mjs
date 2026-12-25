@@ -131,6 +131,20 @@ export function audioBufferPool(context) {
   return pool;
 }
 
+// How much sound to prepare ahead while the page is visible. Edits cancel and re-render what is
+// queued, so a longer queue does not delay them. Phones freeze the page for longer (scrolling,
+// switching patterns), so they start with more, and every gap that still happens doubles it.
+export class AudioCushion {
+  constructor(touch = false) { this.seconds = touch ? .75 : .25; }
+  lookahead(stream, background = false) {
+    if (stream.underruns) {
+      stream.underruns = 0;
+      this.seconds = Math.min(1.5, this.seconds * 2);
+    }
+    return background ? 3 : this.seconds;
+  }
+}
+
 export class BufferedStream {
   constructor(context, destination, voices, {lookahead = .25, timingHz = HZ, chunkFrames = Math.max(1,Math.round(timingHz*.1)), lead = .02} = {}) {
     this.context = context;

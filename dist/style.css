@@ -940,3 +940,37 @@ html.split-resizing {overflow-anchor:none;}
 .touch-piano-key.held{background:#a6ee83;color:#14261a;border-color:#a6ee83;box-shadow:inset 0 0 0 2px #75ad60;}
 .touch-piano-key:focus-visible{outline:2px solid #a6ee83;outline-offset:-3px;}
 @media(pointer:coarse){.touch-piano-controls .button{min-height:32px;min-width:36px;}.touch-piano-keys{height:76px;}.audition-bar.has-touch-piano{min-height:218px;}}
+
+/* Which dropdown changes the song, and which one only changes what you edit. */
+.slot-plays,.editing-label {color:var(--muted);font-size:.72rem;white-space:nowrap;}
+.editing-label.other-pattern {color:var(--text);text-decoration:underline dotted;text-underline-offset:3px;}
+
+/* Small screens: play and jump from anywhere. */
+.quick-bar {display:none;}
+@media(max-width:720px){
+  .quick-bar {position:fixed;inset:auto 0 0;z-index:30;display:flex;align-items:center;gap:8px;padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:var(--surface);border-top:1px solid var(--line);}
+  .quick-play {flex:0 0 46px;height:40px;display:grid;place-items:center;border:0;border-radius:8px;background:var(--mint);color:#12200b;}
+  .quick-play svg {width:20px;height:20px;}
+  .quick-now {flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.76rem;color:var(--muted);}
+  .quick-places {display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;}
+  .quick-places button {height:38px;padding:0 11px;border:0;border-left:1px solid var(--line);background:var(--inset);color:var(--muted);font-size:.78rem;}
+  .quick-places button:first-child {border-left:0;}
+  .quick-places button[aria-current=true] {background:var(--raised);color:var(--mint);font-weight:650;}
+  body {padding-bottom:calc(56px + env(safe-area-inset-bottom));}
+  #song-controls,#voice-scope-panel,#rain-panel {scroll-margin-top:6px;}
+}
+@media(pointer:coarse){
+  .bound-stepper {min-height:44px;}
+  .bound-stepper .bound-arrows {width:36px;}
+  .bounds .bound-stepper input {height:auto;}
+  .bound-stepper .bound-arrows button {width:100%;min-height:22px;}
+}
+@media(max-width:580px){
+  /* The slot and its pattern on one line, the buttons under it. */
+  .order-actions:not(.macro-bank-actions) #slot-plays {flex:0 0 auto;}
+  .order-actions:not(.macro-bank-actions) #order-pattern {flex:1 1 calc(100% - 110px);}
+  .order-actions:not(.macro-bank-actions) > .button {flex:1 1 0;}
+}
+/* Out of view: keep the size, drop the layers and the painting. */
+.grid-scroll.resting,.chart-shell.resting {content-visibility:hidden;}
+.voice-scope-panel.resting canvas,.rain.resting canvas {visibility:hidden;}
