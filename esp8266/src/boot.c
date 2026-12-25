@@ -11,7 +11,6 @@ extern void rom_i2c_writeReg(uint8_t block, uint8_t host_id, uint8_t reg_add, ui
 extern void Cache_Read_Enable(uint32_t odd_even, uint32_t mb_count, uint32_t no_idea);
 extern void Cache_Read_Disable(void);
 extern void uart_div_modify(uint8_t uart_no, uint32_t div);
-extern void _xtos_unhandled_exception(void);
 extern void *_xtos_set_exception_handler(int cause, void *fn);
 extern uint32_t _bss_start, _bss_end;
 
@@ -26,6 +25,7 @@ void uart_pump(void) {
     ring_tail = (ring_tail + 1u) & (RING - 1u);
   }
 }
+uint32_t uart_waiting(void) { return ring_tail != ring_head || (REG(0x01C) >> 16 & 0xFFu); }
 static void uart_putc(char c) {
   const uint32_t next = (ring_head + 1u) & (RING - 1u);
   if (next == ring_tail) uart_pump();
@@ -66,6 +66,7 @@ static IRAM void set_clocks(void) {
 // The flash window only allows 32-bit loads. Song data respects that; strings do not, so emulate
 // the byte and halfword loads that raise exception 3 (cf. esp8266/Arduino core_esp8266_non32xfer).
 struct frame { uint32_t epc, ps, sar, unused, a_reg[15], cause; };
+static __attribute__((noreturn)) void crash(struct frame *f, int cause);
 static IRAM __attribute__((optimize("O2"))) void narrow_load(struct frame *f, int cause) {
   (void)cause;
   uint32_t address;
@@ -75,7 +76,7 @@ static IRAM __attribute__((optimize("O2"))) void narrow_load(struct frame *f, in
   const uint32_t insn = (sh ? ((lo >> sh) | (hi << (32u - sh))) : lo) & 0xFFFFFFu, op = insn & 0x00F00Fu;
   const uint32_t mask = op == 0x000002u ? 0xFFu : (op == 0x001002u || op == 0x009002u) ? 0xFFFFu : 0;
   uint32_t reg = (insn >> 4) & 15u;
-  if (!mask || reg == 1u) { _xtos_unhandled_exception(); return; }
+  if (!mask || reg == 1u) crash(f, 3);
   if (reg) --reg;
   uint32_t value = (*(volatile uint32_t *)(address & ~3u) >> ((address & 3u) * 8u)) & mask;
   if (op == 0x009002u && (value & 0x8000u)) value |= 0xFFFF0000u;
@@ -83,9 +84,37 @@ static IRAM __attribute__((optimize("O2"))) void narrow_load(struct frame *f, in
   f->epc += 3u;
 }
 
+// ---- Crashes ---------------------------------------------------------------------------------
+// The boot ROM's message repeats forever, and an interrupt in between spoils its addresses. This one
+// stops everything and says once what happened. It must not touch the flash, which may be the reason.
+static IRAM void crash_putc(uint32_t c) {
+  while (((REG(0x01C) >> 16) & 0xFFu) > 100u) {}
+  REG(0x000) = c;
+}
+static IRAM void crash_hex(uint32_t name, uint32_t n) {
+  crash_putc(' '); crash_putc(name); crash_putc('=');
+  for (uint32_t shift = 32; shift; ) { shift -= 4; const uint32_t v = n >> shift & 15u; crash_putc(v < 10u ? '0' + v : 'A' + v - 10u); }
+}
+static IRAM __attribute__((noreturn)) void crash(struct frame *f, int cause) {
+  uint32_t level, address;
+  __asm__ volatile("rsil %0, 15" : "=a"(level));
+  __asm__ volatile("rsr.excvaddr %0" : "=a"(address));
+  crash_putc('\r'); crash_putc('\n'); crash_putc('C'); crash_putc('R'); crash_putc('A'); crash_putc('S'); crash_putc('H');
+  crash_hex('C', (uint32_t)cause); crash_hex('P', f->epc); crash_hex('V', address);   // cause, program counter, address
+  crash_hex('0', f->a_reg[0]); crash_hex('2', f->a_reg[1]); crash_hex('3', f->a_reg[2]);
+  crash_putc('\r'); crash_putc('\n');
+  for (;;) {}
+}
+
 void __attribute__((section(".nosdk.entry"), noreturn)) nosdk_entry(void) {
   for (uint32_t *p = &_bss_start; p < &_bss_end; ++p) *p = 0;
   _xtos_set_exception_handler(3, (void *)narrow_load);
+  _xtos_set_exception_handler(0, (void *)crash);       // no such instruction
+  _xtos_set_exception_handler(2, (void *)crash);       // code where there is none
+  _xtos_set_exception_handler(9, (void *)crash);       // address not a multiple of 4
+  _xtos_set_exception_handler(20, (void *)crash);
+  _xtos_set_exception_handler(28, (void *)crash);      // nothing to read there
+  _xtos_set_exception_handler(29, (void *)crash);      // or to write
   set_clocks();
   main_loop();
   for (;;) {}

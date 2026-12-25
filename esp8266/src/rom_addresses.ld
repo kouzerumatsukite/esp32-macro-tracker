@@ -4,7 +4,8 @@ PROVIDE ( rom_i2c_writeReg_Mask = 0x4000730c );
 PROVIDE ( Cache_Read_Enable = 0x40004678 );
 PROVIDE ( Cache_Read_Disable = 0x400047f0 );
 PROVIDE ( uart_div_modify = 0x400039d8 );
-PROVIDE ( _xtos_unhandled_exception = 0x4000dc44 );
+PROVIDE ( ets_isr_attach = 0x40000f88 );
+PROVIDE ( ets_isr_unmask = 0x40000fa8 );
 PROVIDE ( _xtos_set_exception_handler = 0x40000454 );
 /* 32 and 64-bit division and multiplication, left out of libgcc on this chip */
 PROVIDE ( __divsi3 = 0x4000dc88 );

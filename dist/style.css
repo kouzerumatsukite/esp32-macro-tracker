@@ -974,3 +974,54 @@ html.split-resizing {overflow-anchor:none;}
 /* Out of view: keep the size, drop the layers and the painting. */
 .grid-scroll.resting,.chart-shell.resting {content-visibility:hidden;}
 .voice-scope-panel.resting canvas,.rain.resting canvas {visibility:hidden;}
+
+/* Per voice: a slot may give a voice another pattern. One column per slot, under its order cell. */
+#slot-voices[open] .advanced-content {display:grid;gap:7px;}
+.lane-grid {display:flex;gap:2px;max-width:100%;max-height:168px;overflow:auto;padding:3px;background:var(--inset);border:1px solid var(--line);border-radius:6px;scrollbar-width:thin;scrollbar-color:#536279 var(--inset);}
+.lane-column {flex:0 0 43px;display:grid;gap:1px;align-content:start;}
+.lane-cell {height:19px;padding:0;border:1px solid transparent;border-radius:3px;background:#161c25;color:#566174;font:600 .72rem/1 var(--mono);cursor:pointer;}
+.lane-cell:hover {background:#222b37;}
+.lane-cell.own {color:var(--voice);background:color-mix(in srgb,var(--voice) 17%,#141a23);}
+.lane-cell.selected {border-color:var(--mint);}
+.lane-line {display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;}
+.lane-voice {color:var(--voice);font:600 .78rem var(--mono);white-space:nowrap;}
+.lane-own {display:inline-flex;align-items:center;gap:6px;font-size:.78rem;color:var(--muted);}
+.lane-own[hidden] {display:none;}
+#lane-rows {width:58px;min-height:28px;padding-inline:7px;}
+#lane-loop[aria-pressed=true] {color:var(--mint);background:#273529;border-color:#3d523a;}
+.lane-used {color:var(--muted);font-size:.78rem;}
+.lane-used:empty {display:none;}
+.lane-groove {display:flex;align-items:center;gap:6px;color:var(--muted);font-size:.78rem;}
+#slot-groove {width:150px;padding-inline:7px;min-height:28px;font-family:var(--mono);}
+.order-cell.order-own small::after {content:' •';color:var(--mint);}
+/* The tag sits inside the header's usual height, so rows never move when a slot has one. */
+.tracker:not(.macro) .voice-head {position:relative;}
+.tracker .voice-head .lane-tag {position:absolute;left:0;right:0;bottom:2px;z-index:1;text-align:center;color:#dfe6f1;font:600 .6rem/1 var(--mono);pointer-events:none;}
+.tracker .voice-head:has(.lane-tag:not([hidden])) .voice-toggle {box-sizing:border-box;padding-bottom:10px;}
+.lane-tag[hidden] {display:none;}
+/* Rows that repeat an earlier one, and rows after a voice has ended. */
+.tracker #tracker-rows .lane-copy {opacity:.45;}
+.tracker #tracker-rows .lane-ended {color:#2b3440 !important;}
+@media(max-width:580px){.lane-column{flex-basis:42px}.lane-cell{height:26px}.lane-line .button,#lane-rows,#slot-groove{min-height:34px}}
+.check-control {display:inline-flex;align-items:center;gap:7px;color:var(--muted);font-size:.8rem;cursor:pointer;}
+.check-control input {accent-color:var(--mint);width:16px;height:16px;margin:0;}
+@media(max-width:580px){.check-control{min-height:34px}}
+#macro-expert>summary {min-height:28px;padding:4px 8px;font-size:.75rem;}
+
+/* Macro table with pan, phase and an ABS/REL switch in every column. */
+.column-cell {display:grid;grid-template-columns:30px minmax(30px,1fr);align-items:center;}
+.column-mode {min-height:26px;padding:0;font-size:.62rem;color:#66758a;}
+.column-mode[data-relative=true] {color:var(--v1);}
+.whole-column {border:0;background:none;padding:2px;font:inherit;color:inherit;cursor:pointer;}
+.whole-column:hover {color:var(--mint);}
+.tracker.macro.full-columns {min-width:760px;}
+.tracker.macro.full-columns col:nth-child(6) {width:15%;}
+.tracker.macro .cell-input[data-field=pan] {color:var(--v2);}
+.tracker.macro .cell-input[data-field=phase] {color:#f0a6c8;}
+.tracker.macro .cell-input[data-field=fine] {color:var(--v0);}
+
+.noise-cell {display:grid;grid-template-columns:32px minmax(28px,1fr);align-items:center;}
+.noise-cell.with-mode {grid-template-columns:30px 28px minmax(30px,1fr);}
+.noise-switch {min-height:26px;padding:0;border:0;background:none;font:inherit;font-size:.62rem;color:#66758a;cursor:pointer;}
+.noise-switch[aria-pressed=true] {color:var(--v3);}
+.tracker.macro .sub-head .whole-column + .whole-column {margin-left:6px;}

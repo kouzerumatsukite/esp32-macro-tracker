@@ -13,17 +13,17 @@ int main(int argc, char **argv) {
     if (p.ended) break;
     for (uint32_t i = 0; i < p.voices; ++i) {
       const Voice *v = &p.v[i];
-      const int16_t out[4] = {v->macro ? v->pitch : -999, v->macro ? v->duty : 0, v->macro ? v->volume : 0, v->macro ? v->noise_freq : 0};
-      fwrite(out, 2, 4, f);
+      const int16_t out[6] = {v->macro ? v->pitch : -999, v->macro ? v->duty : 0, v->macro ? v->volume : 0, v->macro ? v->noise_freq : 0, v->macro ? v->pan : 0, v->macro ? v->fine : 0};
+      fwrite(out, 2, 6, f);
     }
   }
   fclose(f);
   player_start(&p, song, 625000, 13, 100);
   f = fopen(argv[2], "wb");
-  static int32_t mix[480];
+  static int32_t mix[SIDES][AUDIO_BLOCK];
   for (long left = (long)(atof(argv[4]) * 625000 / 13); left > 0; left -= 480) {
     player_render(&p, mix, 480);
-    fwrite(mix, 4, 480, f);
+    for (uint32_t i = 0; i < AUDIO_BLOCK; ++i) for (uint32_t side = 0; side < SIDES; ++side) fwrite(&mix[side][i], 4, 1, f);
   }
   fclose(f);
   return 0;

@@ -21,6 +21,11 @@ export const outputTargets = [
   {id:'esp32-i2s',chip:'esp32',name:'ESP32 external I²S DAC',file:'tracker32-i2s.bin',offset:0,output:'i2s',profile:'standard',volume:100},
   {id:'esp32-idac',chip:'esp32',name:'ESP32 internal DAC',file:'tracker32-idac.bin',offset:0,output:'idac',profile:'standard',volume:100},
 ];
+export const stereoTargets = [
+  ...outputTargets,
+  {id:'esp8266-quad',chip:'esp8266',name:'ESP8266 four-pin stereo (experimental)',file:'tracker8266-quad.bin',offset:0,output:'stereo-pdm',profile:'standard',volume:100},
+  {id:'esp32-stereo',chip:'esp32',name:'ESP32 differential stereo',file:'tracker32-stereo.bin',offset:0,output:'stereo-pdm',profile:'standard',volume:250},
+];
 export function verifyPlayerImage(id, bytes) {
   if (id === 'esp8266') {
     if (bytes.length <= 0x10000 || bytes.length > 0x100000 || bytes[0] !== 0xe9)
@@ -36,20 +41,22 @@ export function verifyPlayerImage(id, bytes) {
 
 export function makePlayerManifest(directory, commit, profiles = false) {
   if (!/^[0-9a-f]{40}$/i.test(commit ?? '')) throw new Error('A full Git commit SHA is required');
-  const firmware = (profiles===3?outputTargets:profiles?profileTargets:targets).map(target => {
+  const firmware = (profiles===4?stereoTargets:profiles===3?outputTargets:profiles?profileTargets:targets).map(target => {
     const bytes = readFileSync(resolve(directory, target.file));
     verifyPlayerImage(target.chip, bytes);
     return { ...target, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
   });
-  return { schema: profiles===3?3:profiles?2:1, commit, firmware };
+  return { schema: profiles===4?4:profiles===3?3:profiles?2:1, commit, firmware };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   const [, , directory, commit] = process.argv;
-  const manifest = makePlayerManifest(directory, commit, 3);
+  const manifest = makePlayerManifest(directory, commit, 4);
+  const outputs = makePlayerManifest(directory, commit, 3);
   const profiles = makePlayerManifest(directory, commit, true);
   const legacy = makePlayerManifest(directory, commit);
-  writeFileSync(resolve(directory, 'manifest-v3.json'), JSON.stringify(manifest, null, 2) + '\n');
+  writeFileSync(resolve(directory, 'manifest-v4.json'), JSON.stringify(manifest, null, 2) + '\n');
+  writeFileSync(resolve(directory, 'manifest-v3.json'), JSON.stringify(outputs, null, 2) + '\n');
   writeFileSync(resolve(directory, 'manifest-v2.json'), JSON.stringify(profiles, null, 2) + '\n');
   writeFileSync(resolve(directory, 'manifest.json'), JSON.stringify(legacy, null, 2) + '\n');
   for (const p of manifest.firmware)

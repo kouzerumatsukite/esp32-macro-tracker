@@ -1,4 +1,5 @@
 import {HZ,ENGINE_HZ_SCALE,engineHzMilli,noiseFrequency} from './engine.mjs';
+import {PAN_CENTER,panGains,fineFrequency} from './macro-columns.mjs';
 
 const gain = 0.12;
 const pitchFrequency = pitch => 32.7032 * 2 ** (pitch / 48);
@@ -38,7 +39,10 @@ export class PwmRenderer {
         output.fill(0, offset, offset + length);
         continue;
       }
-      const increment = pitchFrequency(sample.pitch) / this.sampleRate;
+      const increment = fineFrequency(pitchFrequency, sample.pitch, sample.fine) / this.sampleRate;
+      // A macro may set the wave's phase or turn it, in steps of 1/256 wave, at the start of a step.
+      if (sample.phaseSet !== undefined) this.phases[v] = sample.phaseSet / 256;
+      if (sample.phaseAdd) this.phases[v] = fraction(this.phases[v] + sample.phaseAdd / 256);
       let phase = this.phases[v];
       if(sample.noiseFreq){
         // A second phase accumulator clocks a per-voice LFSR. The digital
@@ -72,6 +76,15 @@ export class PwmRenderer {
       }
       this.phases[v] = phase;
     }
+  }
+}
+
+// Turn rendered voices into left (first half of the channels) and right (second half).
+export function panVoices(channels, offset, length, voices) {
+  const count = channels.length / 2;
+  for (let v = 0; v < count; v++) {
+    const [left, right] = panGains(voices[v]?.pan), l = channels[v], r = channels[v + count];
+    for (let i = offset; i < offset + length; i++) {const x = l[i]; r[i] = x * right; l[i] = x * left;}
   }
 }
 
@@ -146,9 +159,11 @@ export class AudioCushion {
 }
 
 export class BufferedStream {
-  constructor(context, destination, voices, {lookahead = .25, timingHz = HZ, chunkFrames = Math.max(1,Math.round(timingHz*.1)), lead = .02} = {}) {
+  // stereo: where chunks with panned voices go, as twice the channels: every voice's left, then every right.
+  constructor(context, destination, voices, {stereo = null, lookahead = .25, timingHz = HZ, chunkFrames = Math.max(1,Math.round(timingHz*.1)), lead = .02} = {}) {
     this.context = context;
     this.destination = destination;
+    this.stereo = stereo;
     this.voices = voices;
     this.lookahead = lookahead;
     this.timingHz=timingHz;
@@ -215,8 +230,10 @@ export class BufferedStream {
     const rate = this.context.sampleRate;
     const first = sampleBoundary(this.frameCount, rate,this.timingHz);
     const length = sampleBoundary(this.frameCount + entries.length, rate,this.timingHz) - first;
-    const lease=this.pool.acquire(this.voices,length),buffer=lease.buffer;
-    const channels=this.pool.scratchFor(this.voices,length);
+    const panned=this.stereo!==null&&entries.some(entry=>entry.samples.some(sample=>sample?.pan!==undefined&&sample.pan!==PAN_CENTER));
+    const count=panned?this.voices*2:this.voices;
+    const lease=this.pool.acquire(count,length),buffer=lease.buffer;
+    const channels=this.pool.scratchFor(count,length),mono=panned?channels.slice(0,this.voices):channels;
     const start = this.nextTime;
     let source=null,node=null;
     try {
@@ -224,14 +241,15 @@ export class BufferedStream {
         const offset = sampleBoundary(this.frameCount, rate,this.timingHz) - first;
         this.frameCount++;
         const endOffset = sampleBoundary(this.frameCount, rate,this.timingHz) - first;
-        this.renderer.render(channels, offset, endOffset - offset, entry.samples);
+        this.renderer.render(mono, offset, endOffset - offset, entry.samples);
+        if(panned)panVoices(channels, offset, endOffset - offset, entry.samples);
         const record=this.freeFrames.pop()??{phases:new Float64Array(this.voices),noisePhases:new Uint32Array(this.voices),noiseStates:new Uint16Array(this.voices)};
         record.entry=entry;record.start=start+offset/rate;record.end=start+endOffset/rate;
         record.frameCount=this.frameCount;record.phases.set(this.renderer.phases);
         record.noisePhases.set(this.renderer.noisePhases);record.noiseStates.set(this.renderer.noiseStates);
         this.queue.push(record);
       }
-      for(let voice=0;voice<this.voices;voice++){
+      for(let voice=0;voice<count;voice++){
         // copyToChannel copies only as many samples as fit in the exact
         // buffer length, even if the reusable scratch array is larger.
         if(typeof buffer.copyToChannel==='function')buffer.copyToChannel(channels[voice],voice,0);
@@ -239,7 +257,7 @@ export class BufferedStream {
       }
       source = this.context.createBufferSource();
       source.buffer = buffer;
-      source.connect(this.destination);
+      source.connect(!panned?this.destination:typeof this.stereo==='function'?this.stereo():this.stereo);
       node = {source, lease, end: start + length / rate, disconnected:false};
       this.nodes.add(node);
       source.onended = () => {

@@ -2,35 +2,38 @@ import {firmwareHeader} from './player-flash-protocol.mjs';
 export const CANONICAL_MANIFEST='https://kouzerumatsukite.github.io/esp32-macro-tracker/firmware/manifest.json';
 export const PROFILE_MANIFEST=CANONICAL_MANIFEST.replace('manifest.json','manifest-v2.json');
 export const OUTPUT_MANIFEST=CANONICAL_MANIFEST.replace('manifest.json','manifest-v3.json');
+export const STEREO_MANIFEST=CANONICAL_MANIFEST.replace('manifest.json','manifest-v4.json');
 const allowed={
   esp8266:{chip:'esp8266',file:'tracker8266.bin',profile:'amp',volume:100},
   'esp8266-buzzer':{chip:'esp8266',file:'tracker8266-buzzer.bin',profile:'buzzer',volume:250},
   esp32:{chip:'esp32',file:'tracker32.bin',profile:'standard'},
   'esp8266-i2s':{chip:'esp8266',file:'tracker8266-i2s.bin',profile:'standard',volume:100,output:'i2s'},
   'esp32-i2s':{chip:'esp32',file:'tracker32-i2s.bin',profile:'standard',volume:100,output:'i2s'},
+  'esp8266-quad':{chip:'esp8266',file:'tracker8266-quad.bin',profile:'standard',volume:100,output:'stereo-pdm'},
+  'esp32-stereo':{chip:'esp32',file:'tracker32-stereo.bin',profile:'standard',volume:250,output:'stereo-pdm'},
   'esp32-idac':{chip:'esp32',file:'tracker32-idac.bin',profile:'standard',volume:100,output:'idac'},
 };
 export function validateManifest(raw){
-  if(![1,2,3].includes(raw?.schema)||!Array.isArray(raw.firmware)||!/^[0-9a-f]{40}$/i.test(raw.commit))throw new Error('Invalid firmware manifest.');
+  if(![1,2,3,4].includes(raw?.schema)||!Array.isArray(raw.firmware)||!/^[0-9a-f]{40}$/i.test(raw.commit))throw new Error('Invalid firmware manifest.');
   const ids=new Set();
   for(const f of raw.firmware){
     const spec=Object.hasOwn(allowed,f?.id)?allowed[f.id]:null;
     if(!spec||f.chip!==spec.chip||ids.has(f.id)||f.offset!==0||f.file!==spec.file||!Number.isSafeInteger(f.size)||f.size<=0x10000||f.size>(f.chip==='esp8266'?0x100000:0x150000)||!/^[0-9a-f]{64}$/i.test(f.sha256))throw new Error('Invalid player firmware entry.');
-    if(raw.schema<3&&spec.output||raw.schema===1&&f.id==='esp8266-buzzer')throw new Error('Invalid firmware profile.');
-    if(raw.schema>=2&&(f.profile!==spec.profile||f.volume!==(raw.schema===3&&f.id==='esp32'?250:spec.volume)))throw new Error('Invalid firmware profile.');
-    if(raw.schema===3&&f.output!==(spec.output??'pdm'))throw new Error('Invalid audio output.');
+    if(raw.schema<3&&spec.output||raw.schema<4&&spec.output==='stereo-pdm'||raw.schema===1&&f.id==='esp8266-buzzer')throw new Error('Invalid firmware profile.');
+    if(raw.schema>=2&&(f.profile!==spec.profile||f.volume!==(raw.schema>=3&&f.id==='esp32'?250:spec.volume)))throw new Error('Invalid firmware profile.');
+    if(raw.schema>=3&&f.output!==(spec.output??'pdm'))throw new Error('Invalid audio output.');
     ids.add(f.id);
   }
-  if(!ids.has('esp8266')||!ids.has('esp32')||ids.size!==(raw.schema===3?6:raw.schema===2?3:2)||raw.schema>=2&&!ids.has('esp8266-buzzer'))throw new Error('Manifest missing required firmware profiles.');
+  if(!ids.has('esp8266')||!ids.has('esp32')||ids.size!==(raw.schema===4?8:raw.schema===3?6:raw.schema===2?3:2)||raw.schema>=2&&!ids.has('esp8266-buzzer'))throw new Error('Manifest missing required firmware profiles.');
   return raw;
 }
 export function playerEntry(manifest,chip,profile='amp',output='pdm'){
   if(!manifest)return null;
-  const id=output==='pdm'?(chip==='esp8266'&&profile==='buzzer'?'esp8266-buzzer':chip):output==='i2s'?chip+'-i2s':output==='idac'&&chip==='esp32'?'esp32-idac':null;
+  const id=output==='stereo-pdm'?(chip==='esp8266'?'esp8266-quad':chip==='esp32'?'esp32-stereo':null):output==='pdm'?(chip==='esp8266'&&profile==='buzzer'?'esp8266-buzzer':chip):output==='i2s'?chip+'-i2s':output==='idac'&&chip==='esp32'?'esp32-idac':null;
   return manifest.firmware.find(f=>f.id===id)??null;
 }
 export async function fetchManifest(fetcher=fetch,local=new URL('./firmware/manifest.json',location.href).href){
-  const candidates=[local.replace(/manifest\.json$/,'manifest-v3.json'),OUTPUT_MANIFEST,local.replace(/manifest\.json$/,'manifest-v2.json'),PROFILE_MANIFEST,local,CANONICAL_MANIFEST];
+  const candidates=[local.replace(/manifest\.json$/,'manifest-v4.json'),STEREO_MANIFEST,local.replace(/manifest\.json$/,'manifest-v3.json'),OUTPUT_MANIFEST,local.replace(/manifest\.json$/,'manifest-v2.json'),PROFILE_MANIFEST,local,CANONICAL_MANIFEST];
   for(const url of [...new Set(candidates)])try{const r=await fetcher(url,{cache:'no-store'});if(r.ok)return {manifest:validateManifest(await r.json()),url};}catch{}
   throw new Error('No successful firmware build is available yet. You can still load your own merged .bin.');
 }

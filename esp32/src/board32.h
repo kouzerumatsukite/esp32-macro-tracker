@@ -21,6 +21,12 @@
 #ifndef AUDIO_PIN_3
 #define AUDIO_PIN_3 27        // LRC / WS of the DAC, otherwise unused
 #endif
+#ifndef RIGHT_PIN
+#define RIGHT_PIN 27          // STEREO=1: the right side
+#endif
+#ifndef RIGHT_PIN_2
+#define RIGHT_PIN_2 14        // STEREO=1: the right side upside down
+#endif
 #ifndef LED_PIN
 #define LED_PIN 2             // most DevKits; 5 with LED_ON=0 on a Lolin32
 #endif
@@ -45,7 +51,7 @@ static inline uint32_t cycles(void) { uint32_t c; __asm__ volatile("rsr.ccount %
 #define PULL_UP               (1u << 8)
 #define DRIVE_STRONG          (3u << 10)
 static inline volatile uint32_t *pin_mux(uint32_t pin) {
-  static const uint8_t offset[28] = {0x44, 0, 0x40, 0, 0x48, 0x6C, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  static const uint8_t offset[28] = {0x44, 0, 0x40, 0, 0x48, 0x6C, 0, 0, 0, 0, 0, 0, 0, 0, 0x30, 0,
     0, 0, 0x70, 0x74, 0, 0x7C, 0x80, 0x8C, 0, 0x24, 0x28, 0x2C};
   return &REG32(0x3FF49000 + offset[pin]);
 }
@@ -60,9 +66,11 @@ static inline void pin_connect(uint32_t pin, uint32_t signal, uint32_t mux_bits)
 #define TEXT_OF(x) #x
 #define TEXT(x) TEXT_OF(x)
 #if OUTPUT_IDAC
-#define OUTPUT_TEXT ", internal DAC"
+#define OUTPUT_TEXT ", internal DAC, left and right"
 #elif OUTPUT_DAC
 #define OUTPUT_TEXT ", I2S for a DAC module"
+#elif STEREO
+#define OUTPUT_TEXT " (left), " TEXT(RIGHT_PIN) " and " TEXT(RIGHT_PIN_2) " (right)"
 #else
 #define OUTPUT_TEXT ""
 #endif

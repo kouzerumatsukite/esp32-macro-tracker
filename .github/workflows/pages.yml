@@ -91,6 +91,9 @@ jobs:
           OUTPUT_DAC=1 VOLUME=100 OUT_DIR="$RUNNER_TEMP/tracker8266-i2s" bash esp8266/build.sh
           python -m esptool --chip esp8266 image_info "$RUNNER_TEMP/tracker8266-i2s/player-0x00000.bin"
           cp "$RUNNER_TEMP/tracker8266-i2s/tracker8266.bin" player-artifact/tracker8266-i2s.bin
+          QUAD=1 FLASH_MHZ=40 VOLUME=100 OUT_DIR="$RUNNER_TEMP/tracker8266-quad" bash esp8266/build.sh
+          python -m esptool --chip esp8266 image_info "$RUNNER_TEMP/tracker8266-quad/player-0x00000.bin"
+          cp "$RUNNER_TEMP/tracker8266-quad/tracker8266.bin" player-artifact/tracker8266-quad.bin
 
       - name: Build classic ESP32 player (complete current catalog)
         if: matrix.chip == 'esp32'
@@ -105,6 +108,9 @@ jobs:
           OUTPUT_DAC=0 IDAC=1 VOLUME=100 OUT_DIR="$RUNNER_TEMP/tracker32-idac" bash esp32/build.sh
           python -m esptool --chip esp32 image_info "$RUNNER_TEMP/tracker32-idac/app.bin"
           cp "$RUNNER_TEMP/tracker32-idac/tracker32.bin" player-artifact/tracker32-idac.bin
+          STEREO=1 VOLUME=250 OUT_DIR="$RUNNER_TEMP/tracker32-stereo" bash esp32/build.sh
+          python -m esptool --chip esp32 image_info "$RUNNER_TEMP/tracker32-stereo/app.bin"
+          cp "$RUNNER_TEMP/tracker32-stereo/tracker32.bin" player-artifact/tracker32-stereo.bin
 
       - name: Retain flashable binary
         uses: actions/upload-artifact@v4
@@ -140,7 +146,7 @@ jobs:
           pattern: tracker-player-*
           path: dist/firmware
           merge-multiple: true
-      - name: Verify all six complete images and generate manifests
+      - name: Verify all eight complete images and generate manifests
         run: node tools/player-manifest.mjs dist/firmware "$GITHUB_SHA"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

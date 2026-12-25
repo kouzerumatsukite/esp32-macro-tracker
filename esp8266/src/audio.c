@@ -20,6 +20,9 @@ extern void rom_i2c_writeReg_Mask(uint32_t block, uint32_t host_id, uint32_t reg
 
 #define BUFFERS 8u
 #define WORDS (AUDIO_BLOCK * WORDS_PER_SAMPLE)         // at most 1023: the DMA counts bytes in 12 bits
+#if STEREO
+#error "STEREO=1 is for the ESP32. On the ESP8266, QUAD=1 or OUTPUT_DAC=1 gives two sides"
+#endif
 #define SILENCE (OUTPUT_DAC ? 0u : 0xCCCCCCCCu)
 #define DMA_OWNS (0xC0000000u | (WORDS * 4u) << 12 | (WORDS * 4u))    // owner, end-of-frame, two lengths
 typedef struct { uint32_t flags; uint32_t *data; void *next; } Descriptor;

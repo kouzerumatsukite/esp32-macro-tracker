@@ -77,3 +77,10 @@ test('v3 requires all six build artifacts',()=>{
   assert.equal(makePlayerManifest(dir,commit,true).firmware.length,3);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+test('v4 requires eight player images and retains v3 compatibility',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'player-stereo-'));
+ try{const {esp8266,esp32}=images();for(const [file,bytes] of [['tracker8266.bin',esp8266],['tracker8266-buzzer.bin',esp8266],['tracker8266-i2s.bin',esp8266],['tracker32.bin',esp32],['tracker32-i2s.bin',esp32],['tracker32-idac.bin',esp32],['tracker8266-quad.bin',esp8266]])writeFileSync(join(dir,file),bytes);
+ assert.throws(()=>makePlayerManifest(dir,commit,4),/ENOENT/);writeFileSync(join(dir,'tracker32-stereo.bin'),esp32);const m=makePlayerManifest(dir,commit,4);assert.equal(m.schema,4);assert.equal(m.firmware.length,8);assert.deepEqual(m.firmware.slice(-2).map(f=>[f.id,f.output,f.volume]),[['esp8266-quad','stereo-pdm',100],['esp32-stereo','stereo-pdm',250]]);assert.equal(makePlayerManifest(dir,commit,3).firmware.length,6);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});

@@ -25,7 +25,7 @@ static void spi_send(const uint32_t *words, uint32_t bytes) {
   SPI_USER1 = (SPI_USER1 & ~(0x1FFu << 17)) | (bytes * 8u - 1u) << 17;
   SPI_CMD |= SPI_BUSY;
 }
-static void spi_open(void) {
+__attribute__((unused)) static void spi_open(void) {
   for (uint32_t pin = 12; pin <= 13; ++pin) {
     REG(0x328 + 4 * pin) &= 0xFu << 7;                  // push-pull
     GPIO_RELEASE = 1u << pin;
@@ -80,7 +80,9 @@ static uint32_t probe(uint32_t sda_pin, uint32_t scl_pin, uint32_t sda_mux, uint
 }
 
 uint32_t oled_port_start(void) {
+#if !QUAD                                               // there D7 and D6 are the left side
   if (probe(13, 12, 0x808, 0x804, 3)) { oled_sda = 13; oled_scl = 12; spi_open(); return OLED_SPI; }
+#endif
   if (probe(4, 5, 0x83C, 0x840, 0)) { oled_sda = 4; oled_scl = 5; return OLED_GPIO; }
   return OLED_NONE;
 }

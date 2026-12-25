@@ -27,9 +27,21 @@ uint32_t cycles(void);
 #endif
 #define CPU_MHZ 160u
 
-#define BOARD_TEXT "Macro Tracker on ESP8266, no SDK. Audio on GPIO3 (RX). GPIO0: tap = next, hold = back, 2 taps = rain speed, 3 taps = pitch range.\r\n"
+#ifndef QUAD
+#define QUAD 0                // 1 = 1-bit stereo on D7/D6 and S3/S2
+#endif
+#define BUTTON_TEXT "GPIO0: tap = next, hold = back, 2 taps = rain speed, 3 taps = pitch range.\r\n"
+#if QUAD
+#define BOARD_TEXT "Macro Tracker on ESP8266, no SDK. " BUTTON_TEXT \
+  "Keys: n next, b back, f faster rain, s slower rain, w wide pitch range, + louder, - quieter.\r\n"
+#else
+#define BOARD_TEXT "Macro Tracker on ESP8266, no SDK. Audio on GPIO3 (RX). " BUTTON_TEXT
+#endif
 static inline void board_start(void) {
   REG(0x834) = (REG(0x834) & ~0x130u) | 1u << 7;       // GPIO0: input with pull-up
+#if QUAD
+  REG(0x814) = 1u << 7;                                // GPIO3 = U0RXD, for the keys
+#endif
 #if !OUTPUT_DAC
   REG(0x838) &= ~0x130u;                               // GPIO2: LED, lit when low
   REG(0x310) = 1u << 2;
@@ -44,10 +56,19 @@ static inline void board_led(uint32_t on) {
   REG(on ? 0x308 : 0x304) = 1u << 2;
 #endif
 }
+#if QUAD
+static inline char board_key(void) { return REG(0x01C) & 0xFFu ? (char)REG(0x000) : 0; }
+#else
 static inline char board_key(void) { return 0; }       // RX is the audio pin
+#endif
 #endif  // ESP32
 
 void uart_pump(void);
+uint32_t uart_waiting(void);               // 1 while text is on its way out
 void print(const char *s);
 void print_number(uint32_t n, uint32_t digits);
 void main_loop(void) __attribute__((noreturn));
+#ifndef QUAD_TEST
+#define QUAD_TEST 0
+#endif
+void quad_test(void);

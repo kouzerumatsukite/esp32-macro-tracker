@@ -9,23 +9,24 @@ function selectedEntry(){return playerEntry(catalog?.manifest,target,profile,out
 function refresh(){
   $('target-8266').setAttribute('aria-pressed',String(target==='esp8266'));$('target-32').setAttribute('aria-pressed',String(target==='esp32'));$('target-info').textContent=(target==='esp8266'?'ESP8266 · 4 MB flash':'Classic ESP32 · 4 MB flash')+' · merged image @ 0x00000';
     $('profile-row').hidden=target!=='esp8266'||output!=='pdm';
-  for(const mode of ['pdm','i2s','idac']){
+  for(const mode of ['pdm','stereo-pdm','i2s','idac']){
     const btn=$('output-'+mode);btn.hidden=mode==='idac'&&target==='esp8266';btn.setAttribute('aria-pressed',String(mode===output));
     btn.disabled=busy||!playerEntry(catalog?.manifest,target,mode==='pdm'?'amp':'standard',mode);
   }
-  $('pinout-info').textContent=target==='esp8266'?(output==='i2s'?'GPIO3 = DIN · GPIO2 = LRC/WS · GPIO15 = BCLK':'GPIO3 = delta-sigma data (RX)'):
-    output==='i2s'?'GPIO25 = DIN · GPIO26 = BCLK · GPIO27 = LRC/WS':output==='idac'?'GPIO25 and GPIO26 = internal DAC, same signal · line-in / amplifier only':'GPIO25 / GPIO26 = inverted delta-sigma pair';
+  $('pinout-info').textContent=output==='stereo-pdm'?(target==='esp8266'?'Left: D7/GPIO13 + D6/GPIO12 (inverted) · Right: S3/GPIO10 + S2/GPIO9 (inverted) · OLED D2/D1':'Left: GPIO25/26 · Right: GPIO27/14 (inverted pairs)'):target==='esp8266'?(output==='i2s'?'GPIO3 = DIN · GPIO2 = LRC/WS · GPIO15 = BCLK':'GPIO3 = delta-sigma data (RX)'):
+    output==='i2s'?'GPIO25 = DIN · GPIO26 = BCLK · GPIO27 = LRC/WS':output==='idac'?'GPIO25 and GPIO26 = internal DAC · line-in / amplifier only' :'GPIO25 / GPIO26 = inverted delta-sigma pair';
+  $('stereo-warning').hidden=output!=='stereo-pdm'||target!=='esp8266';$('stereo-warning').textContent='Experimental: only boards exposing S2/S3, such as compatible NodeMCU. Test the board first; S2/S3 are flash pins. 40 MHz flash, fallback to left pair if HOLD cannot be disabled. Use series resistors (~150 Ω per wire for piezo); use an appropriate amplifier for magnetic buzzers.';
   $('profile-buzzer').setAttribute('aria-pressed',String(profile==='buzzer'));$('profile-amp').setAttribute('aria-pressed',String(profile==='amp'));
   $('profile-buzzer').disabled=busy||!playerEntry(catalog?.manifest,'esp8266','buzzer');
   $('profile-amp').disabled=busy;
-  if(output!=='pdm')$('target-info').textContent+=' · '+(output==='i2s'?'External I²S DAC':'Internal DAC')+' · 100% volume';else if(target==='esp8266')$('target-info').textContent+=' · '+(profile==='buzzer'?'Buzzer 250% (rounded peaks)':'Amp 100% (cleaner peaks)');else $('target-info').textContent+=' · Delta-sigma/PDM · 250% startup volume';
+  if(output==='stereo-pdm')$('target-info').textContent+=target==='esp8266'?' · Experimental four-pin stereo · 100% volume':' · Differential stereo · 250% volume';else if(output!=='pdm')$('target-info').textContent+=' · '+(output==='i2s'?'External I²S DAC':'Internal DAC')+(catalog?.manifest?.schema>=4?' stereo':'')+' · 100% volume';else if(target==='esp8266')$('target-info').textContent+=' · '+(profile==='buzzer'?'Buzzer 250% (rounded peaks)':'Amp 100% (cleaner peaks)');else $('target-info').textContent+=' · Delta-sigma/PDM · 250% startup volume';
   $('load-latest').disabled=busy||!selectedEntry();$('download-bin').disabled=busy||!image;$('local-bin').disabled=busy;$('target-8266').disabled=busy;$('target-32').disabled=busy;$('reload-build').disabled=busy;
   $('detect').disabled=busy||!transport;$('connect').disabled=busy||!safe||!!transport;$('disconnect').disabled=busy||!transport;$('flash').disabled=busy||!image||loader?.chip!==target;$('reset').disabled=busy||!transport;
   $('monitor').disabled=busy||!transport;$('monitor').textContent=monitor?'Stop monitor':'Start monitor';$('monitor-state').textContent=monitor?'Monitor ON · 115200':'Idle';$('uart-line').disabled=busy||!monitor;$('send-line').disabled=busy||!monitor;
   $('image-info').textContent=image?image.name+' · '+image.bytes.length.toLocaleString()+' B · '+(image.verified?'SHA-256 verified':'Local image · header checked'):'No image loaded.';
   if(transport&&!busy&&loader?.chip)status('Detected '+loader.chip.toUpperCase(),true);
 }
-function choose(chip){target=chip;output='pdm';image=null;refresh();}for(const mode of ['pdm','i2s','idac'])$('output-'+mode).onclick=()=>{output=mode;image=null;refresh();};$('profile-buzzer').onclick=()=>{profile='buzzer';image=null;refresh();};$('profile-amp').onclick=()=>{profile='amp';image=null;refresh();};$('target-8266').onclick=()=>choose('esp8266');$('target-32').onclick=()=>choose('esp32');$('compat').hidden=safe;
+function choose(chip){target=chip;output='pdm';image=null;refresh();}for(const mode of ['pdm','stereo-pdm','i2s','idac'])$('output-'+mode).onclick=()=>{output=mode;image=null;refresh();};$('profile-buzzer').onclick=()=>{profile='buzzer';image=null;refresh();};$('profile-amp').onclick=()=>{profile='amp';image=null;refresh();};$('target-8266').onclick=()=>choose('esp8266');$('target-32').onclick=()=>choose('esp32');$('compat').hidden=safe;
 async function probe(){$('build-info').textContent='Checking the latest successful CI build…';catalog=null;refresh();try{catalog=await fetchManifest();if(!playerEntry(catalog.manifest,'esp8266',profile)){profile='amp';image=null;}if(!selectedEntry()){output='pdm';image=null;}$('build-info').textContent='Published build '+catalog.manifest.commit.slice(0,12)+' · '+catalog.manifest.firmware.length+' images / two chips';}catch(error){$('build-info').textContent=error.message;}refresh();}
 $('reload-build').onclick=probe;
 $('load-latest').onclick=async()=>{const entry=selectedEntry();if(busy||!entry)return;busy=true;refresh();try{image={...await downloadFirmware(entry,catalog.url,fetch,catalog.manifest.commit),name:entry.file,chip:entry.chip};log('Verified '+entry.file+' SHA-256.');}catch(e){image=null;log(e.message);}finally{busy=false;refresh();}};

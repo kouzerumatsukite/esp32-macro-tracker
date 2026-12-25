@@ -17,11 +17,21 @@
 #define MAX_VOICES 16
 #define PITCH_MIN (-128)
 #define PITCH_MAX 382
+#define AUDIO_BLOCK 480u         // samples per buffer, 10 ms
+// Two sides where there are two outputs: the internal DAC, I2S modules, and STEREO=1 on the ESP32.
+#ifndef STEREO
+#define STEREO 0
+#endif
+#if STEREO || OUTPUT_DAC || OUTPUT_IDAC
+#define SIDES 2u
+#else
+#define SIDES 1u
+#endif
 #define FULL_SCALE (1 << 26)   // one bit of the output stream is +/- this
 
 // Song data, written by tools/songs-to-c.mjs. All fields are 32 bits: flash allows nothing smaller.
 typedef struct { uint32_t inc, recip_shift; } PitchStep;           // recip (Q15 of 1/inc) | shift << 16
-typedef struct { const uint32_t *data; uint32_t span, divisor; const uint32_t *noise; } PackedMacro;   // span: loopstart | loopend << 16
+typedef struct { const uint32_t *data; uint32_t span, divisor; const uint32_t *noise, *extra; } PackedMacro;   // span: loopstart | loopend << 16. divisor + 256: a trigger resets the phase
 typedef struct { const uint32_t *data; uint32_t rows; } PackedPattern;
 typedef struct {
   const char *name;
@@ -32,6 +42,8 @@ typedef struct {
   uint32_t unit;              // amplitude of volume 1, levelled so all songs are equally loud
   const uint32_t *groove;      // four (duration - 1) bytes per aligned word; null for constant timing
   uint32_t groove_count;      // 0 for constant timing
+  const uint32_t *data;       // start of the song's words
+  const uint32_t *slot_grooves; // per order entry: 0 = the song's groove, or (word offset + 1) | (length - 1) << 24; null if unused
 } Song;
 extern const PitchStep pitch_steps[];
 extern const uint32_t noise_steps[];
@@ -43,11 +55,17 @@ typedef struct {
   // tracker state
   const uint32_t *macro;      // current macro data, 0 = never triggered
   const uint32_t *noise_data; // optional packed four noise bytes per flash word
+  const uint32_t *extra;      // optional, a word per step: pan | phase << 8 | pan is REL << 16 | phase is ABS << 17 | fine is REL << 18 | fine << 24
   uint16_t loopstart, loopend, step;
   uint8_t hold, divisor, base, inline_volume;
   // what the engine emits this tick
   int16_t pitch;
-  uint8_t duty, volume, noise_freq;
+  uint8_t duty, volume;
+  uint16_t noise_freq, from_noise;    // 0 = no noise, otherwise its value + 1
+  int8_t pan, from_pan;               // -127 left, 0 center, 127 right
+  uint8_t level;              // volume before the pattern's own
+  int8_t fine, from_fine, osc_fine;   // 1/256 pitch step
+  uint8_t from_duty, from_level;   // what REL steps start from: the sound before the trigger
   uint8_t struck;             // a macro was triggered since the last tick
   // oscillator
   int16_t osc_pitch;
@@ -56,7 +74,7 @@ typedef struct {
   uint32_t phase, inc;
   uint32_t noise_phase, noise_inc;
   uint16_t lfsr;
-  uint8_t osc_noise;
+  uint16_t osc_noise;
 } Voice;
 
 typedef struct {
@@ -65,6 +83,8 @@ typedef struct {
   // row clock
   uint32_t frame_in_row, row_frames, tempo_debt;
   uint32_t order_index, rows_left, empty_rows;
+  const uint32_t *groove;     // of the current order entry
+  uint32_t groove_count;
   const uint32_t *stream;
   uint8_t ended;              // the last order entry has finished; macros keep running
   uint32_t row, tick, triggers;
@@ -82,4 +102,4 @@ void player_volume(Player *p, uint32_t percent);              // may change whil
 extern uint32_t rain_wide;                                    // 0: pitch 0 to 255 fills the line, 1: -128 to 382
 void player_rain(Player *p, uint32_t *row);                   // the next line of falling notes, 4 words
 void player_tick(Player *p);                                  // one engine tick
-void player_render(Player *p, int32_t *mix, uint32_t count);  // the next count samples of audio
+void player_render(Player *p, int32_t mix[SIDES][AUDIO_BLOCK], uint32_t count);  // the next count samples of audio

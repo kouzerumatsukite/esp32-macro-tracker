@@ -61,7 +61,7 @@ export function parseBankPayload(raw) {
   const p=validatedMacros(raw.macros,raw.macroKeys??Array(10).fill(null));
   return {schema:1,kind:'macro-bank',macros:p.macros,macroKeys:p.macroKeys};
 }
-const identity=m=>JSON.stringify([m.name,m.loopstart,m.loopend,m.rate??1,m.pitches,m.duties,m.volumes??Array(256).fill(255),m.relative,m.noiseFreq??Array(256).fill(0)]);
+const identity=m=>JSON.stringify([m.name,m.loopstart,m.loopend,m.rate??1,m.pitches,m.duties,m.volumes??Array(256).fill(255),m.relative,m.noiseFreq??(m.noise?[m.noise,m.noiseOn]:Array(256).fill(0)),Boolean(m.resetPhase),m.dutyRelative,m.volumeRelative,m.noiseRelative,m.pan,m.panRelative,m.phase,m.phaseRelative,m.fine,m.fineRelative]);
 export function pasteMacro(project,id,raw) {
   if(!index(id,project.macros.length)||!raw||raw.schema!==1||raw.kind!=='macro'||!raw.macro)throw new Error('Choose a copied macro.');
   const m=validatedMacros([{...raw.macro,releaseMacro:null}]).macros[0];

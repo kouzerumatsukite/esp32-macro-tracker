@@ -7,7 +7,8 @@ import {tmpdir} from 'node:os';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {songsToC, builtInSongs, SAMPLE_RATE} from '../tools/songs-to-c.mjs';
-import {newClock, advanceSong, engineHz, voiceCount, blankMacro, blankPattern, starterProject, resizeProjectVoices} from '../../dist/engine.mjs';
+import {newClock, advanceSong, engineHz, voiceCount, blankMacro, blankPattern, starterProject, resizeProjectVoices, continuingRelease} from '../../dist/engine.mjs';
+import {panMono, panGains} from '../../dist/macro-columns.mjs';
 import {PwmRenderer, sampleBoundary} from '../../dist/audio-buffer.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), dir = mkdtempSync(join(tmpdir(), 'player-'));
@@ -27,47 +28,79 @@ grooveFixture.name='Silent groove timing fixture';
 grooveFixture.groove=[7,5,256,1];grooveFixture.framesPerRow=7;grooveFixture.tempo=215;
 grooveFixture.patterns=[blankPattern('Silent A',5,1),blankPattern('Silent B',3,1)];
 grooveFixture.songOrder=[0,1,0];grooveFixture.songLoop=false;
-const {out, packed} = songsToC([...builtins,fixture,grooveFixture]);
+// Voices with their own sequences (once, looped, shorter, longer, shared) and slots with their own groove.
+const lanesFixture=resizeProjectVoices(starterProject(false),3);
+lanesFixture.name='Lanes fixture';lanesFixture.tempo=170;lanesFixture.groove=[7,5];lanesFixture.framesPerRow=7;
+lanesFixture.patterns=[[16,144],[3,96],[7,60],[24,180]].map(([rows,base],i)=>{
+  const p=blankPattern('L'+i,rows,3);p.loopend=rows;p.loop=true;
+  for(let v=0;v<3;v++)for(let r=v;r<rows;r+=2+v)p.rows[r][v]=r%5===4?{base:null,macro:null,volume:r%16}:{base:base+r+v*8,macro:r%lanesFixture.macros.length};
+  return p;
+});
+lanesFixture.macros[0].resetPhase=true;
+lanesFixture.songOrder=[0,0,1,3,0];lanesFixture.songLoop=false;
+lanesFixture.songSlots=[null,{lanes:[null,{pattern:1,loop:true},{pattern:2,loop:false}],groove:[3,9,4,4,5]},
+  {lanes:[{pattern:3,loop:false},null,null]},{lanes:[{pattern:2,loop:true},{pattern:2,loop:true},{pattern:1,loop:false}],groove:[1]},{groove:Array.from({length:256},(_,i)=>1+i%7)}];
+// Every optional macro column with ABS and REL steps mixed, slow rates, and macros that go on from each other.
+const columnsFixture=resizeProjectVoices(starterProject(false),4);
+let seed=7;const random=n=>(seed=(seed*1103515245+12345)%2147483648)%n;
+const bytes=(n=256)=>Array.from({length:256},()=>random(n)), flags=()=>Array.from({length:256},()=>random(2)===1);
+columnsFixture.name='Columns fixture';columnsFixture.framesPerRow=5;
+columnsFixture.macros=Array.from({length:12},(_,i)=>({...blankMacro('C'+i,3+random(20)),rate:1/2**random(3),pitches:bytes(24),duties:bytes(),volumes:bytes(),
+  ...(i%2?{dutyRelative:flags()}:{}),...(i%3?{volumeRelative:flags()}:{}),...(i%4===1?{noiseFreq:bytes(3).map(v=>v&&bytes()[0])}:i%4?{noise:bytes(),noiseOn:flags(),noiseRelative:flags()}:{}),
+  ...(i%5?{pan:bytes(),panRelative:flags()}:{}),...(i%3===1?{phase:bytes(),phaseRelative:flags()}:{}),...(i%5<3?{fine:bytes(),fineRelative:flags()}:{}),...(i%4===0?{resetPhase:true}:{})}));
+columnsFixture.macros.push(continuingRelease('Release'));
+columnsFixture.patterns=[blankPattern('C',200,4)];columnsFixture.patterns[0].loopend=200;
+for(let r=0;r<200;r++)for(let v=0;v<4;v++)if(random(4)===0)columnsFixture.patterns[0].rows[r][v]={base:60+random(120),macro:random(13),...(random(3)?{}:{volume:random(16)})};
+columnsFixture.songOrder=[0];columnsFixture.songLoop=false;
+const {out, packed} = songsToC([...builtins,fixture,grooveFixture,lanesFixture,columnsFixture]);
 writeFileSync(dir + '/songs.c', out);
-execFileSync(process.env.CC ?? 'gcc', ['-O2', '-I' + here + '/../src', here + '/host.c', here + '/../src/player.c', dir + '/songs.c', '-o', dir + '/host']);
+for (const sides of [1, 2]) execFileSync(process.env.CC ?? 'gcc', ['-O2', '-DSTEREO=' + (sides - 1), '-I' + here + '/../src', here + '/host.c', here + '/../src/player.c', dir + '/songs.c', '-o', dir + '/host' + sides]);
 const SECONDS = 12;
 let ticks = 0, worst = -Infinity;
 packed.forEach(({song, level}, index) => {
-  execFileSync(dir + '/host', [dir + '/ticks', dir + '/pcm', String(index), String(SECONDS)]);
+  for (const sides of [2, 1]) execFileSync(dir + '/host' + sides, [dir + '/ticks', dir + '/pcm' + sides, String(index), String(SECONDS)]);
   const raw = readFileSync(dir + '/ticks'), got = new Int16Array(raw.buffer, raw.byteOffset, raw.length / 2);
   const count = voiceCount(song), once = {...song, songLoop: false}, clock = newClock(count);
   let at = 0;
   for (;; ticks++) {
     const frame = advanceSong(clock, once);
     if (frame.row === null) break;
-    for (let v = 0; v < count; v++, at += 4) {
+    for (let v = 0; v < count; v++, at += 6) {
       const s = frame.voices[v];
-      if ((s ? s.pitch : -999) !== got[at] || (s ? s.duty : 0) !== got[at + 1] || (s ? s.volume : 0) !== got[at + 2] || (s?.noiseFreq ?? 0) !== got[at + 3])
-        assert.fail(song.name + ' tick ' + frame.tick + ' voice ' + (v + 1) + ': tracker ' + JSON.stringify(s && [s.pitch, s.duty, s.volume]) + ', C ' + got.slice(at, at + 4));
+      if ((s ? s.pitch : -999) !== got[at] || (s ? s.duty : 0) !== got[at + 1] || (s ? s.volume : 0) !== got[at + 2] || (s?.noiseFreq ?? 0) !== got[at + 3] || (s?.pan ?? 0) !== got[at + 4] || (s?.fine ?? 0) !== got[at + 5])
+        assert.fail(song.name + ' tick ' + frame.tick + ' voice ' + (v + 1) + ': tracker ' + JSON.stringify(s && [s.pitch, s.duty, s.volume, s.noiseFreq, s.pan, s.fine]) + ', C ' + got.slice(at, at + 6));
     }
   }
   assert.equal(at, got.length, song.name + ': same length');
 
-  const pcmRaw = readFileSync(dir + '/pcm'), pcm = new Int32Array(pcmRaw.buffer.slice(pcmRaw.byteOffset, pcmRaw.byteOffset + pcmRaw.length));
+  const [pcm, pcm2] = [1, 2].map(sides => {const raw = readFileSync(dir + '/pcm' + sides); return new Int32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));});
+  // One output, and the left and right one of the stereo builds.
+  const outputs = [{pcm, step: 1, at: 0, gain: panMono}, {pcm: pcm2, step: 2, at: 0, gain: p => panGains(p)[0]}, {pcm: pcm2, step: 2, at: 1, gain: p => panGains(p)[1]}];
   const web = new PwmRenderer(SAMPLE_RATE, count), clock2 = newClock(count), n = pcm.length;
-  const mix = new Float64Array(n + 8192), channels = Array.from({length: count}, () => new Float64Array(n + 8192));
+  const mixes = outputs.map(() => new Float64Array(n + 8192)), bus = Math.min(1, 4 / count), channels = Array.from({length: count}, () => new Float64Array(n + 8192));
   for (let tick = 0; ; tick++) {
     const from = Math.round(sampleBoundary(tick, SAMPLE_RATE, engineHz(song))), to = Math.round(sampleBoundary(tick + 1, SAMPLE_RATE, engineHz(song)));
     if (from >= n) break;
-    web.render(channels, from, Math.min(to, n + 8000) - from, advanceSong(clock2, once).voices);
+    const voices = advanceSong(clock2, once).voices, end = Math.min(to, n + 8000);
+    web.render(channels, from, end - from, voices);
+    outputs.forEach((o, k) => voices.forEach((s, v) => {
+      const gain = bus * (s?.pan === undefined ? 1 : o.gain(s.pan));
+      for (let i = from; i < end; i++) mixes[k][i] += channels[v][i] * gain;
+    }));
   }
-  const bus = Math.min(1, 4 / count);
-  let error = 0, power = 0;
-  for (let i = 0; i < n; i++) {
-    for (const ch of channels) mix[i] += ch[i] * bus;
-    power += mix[i] ** 2; error += (pcm[i] / 2 ** 26 / level.boost - mix[i]) ** 2;
-  }
-  const db = power ? 10 * Math.log10(error / power) : -Infinity;
-  worst = Math.max(worst, db);
-  if (process.env.VERBOSE) console.log(db.toFixed(1).padStart(7) + ' dB  ' + song.name);
-  assert.ok(!power || db < -20, song.name + ': audio differs from the web renderer, ' + db.toFixed(1) + ' dB');
+  outputs.forEach((o, k) => {
+    const mix = mixes[k];
+    let error = 0, power = 0;
+    for (let i = 0; i < n; i++) {
+      power += mix[i] ** 2; error += (o.pcm[i * o.step + o.at] / 2 ** 26 / level.boost - mix[i]) ** 2;
+    }
+    const db = power ? 10 * Math.log10(error / power) : -Infinity;
+    worst = Math.max(worst, db);
+    if (process.env.VERBOSE) console.log(db.toFixed(1).padStart(7) + ' dB  ' + ['mono ', 'left ', 'right'][k] + '  ' + song.name);
+    assert.ok(!power || db < -20, song.name + ': audio differs from the web renderer, ' + db.toFixed(1) + ' dB');
+  });
 });
-console.log(builtins.length + ' songs + noise and silent groove fixtures, ' + ticks + ' engine ticks identical; audio difference at most ' + worst.toFixed(1) + ' dB');
+console.log(builtins.length + ' songs + noise, silent groove, lanes and columns fixtures, ' + ticks + ' engine ticks identical; mono, left and right audio differ by at most ' + worst.toFixed(1) + ' dB');
 
 execFileSync(process.env.CC ?? 'gcc', ['-O1', '-I' + here + '/../src', here + '/oled.c', here + '/../src/font.c', '-o', dir + '/oled']);
 process.stdout.write('OLED: ' + execFileSync(dir + '/oled'));

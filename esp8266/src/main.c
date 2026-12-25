@@ -8,7 +8,7 @@
 #define BLOCKS_PER_SECOND 100u              // close enough for the interface
 
 static Player player;
-static int32_t mix[AUDIO_BLOCK];
+static int32_t mix[SIDES][AUDIO_BLOCK];
 static uint32_t song_index;
 
 static void print_time(uint32_t seconds) {
@@ -92,15 +92,50 @@ static uint32_t gap_blocks(void) {          // silence before the song, in block
   return (TITLE_SPACE + (64u + title_height) / 2u) * TITLE_BLOCKS + TITLE_REST;
 }
 
+#if QUAD_TEST
+// The real sound output with different settings, for a logic analyzer: songs[0] each time.
+static void sound_check(void) {
+  static const uint8_t settings[][2] = {{25, 1}, {24, 1}, {23, 1}, {25, 0}};
+  for (uint32_t s = 0; s < 4u; ++s) {
+    while (audio_played() != audio_written()) uart_pump();
+    audio_quad_set(settings[s][0], settings[s][1]);
+    print("Sound at 80/"); print_number(settings[s][0], 1); print(settings[s][1] ? ", WP high: " : ", WP low: ");
+    player_start(&player, &songs[0], AUDIO_RATE_NUM, AUDIO_RATE_DEN, audio_volume);
+    for (uint32_t b = 0; !player.ended; ++b) {
+      uint32_t *out;
+      while (!(out = audio_next_buffer())) uart_pump();
+      player_render(&player, mix, AUDIO_BLOCK);
+      audio_encode(out, mix);
+      audio_commit();
+      if (b == 3u) audio_late = audio_underruns = 0;   // after the start
+    }
+    print_number(audio_late, 1); print(" late, "); print_number(audio_underruns, 1); print(" gaps\r\n");
+  }
+  while (audio_played() != audio_written()) uart_pump();
+  audio_quad_set(QUAD_DIV, audio_quad_wp);
+  for (const uint32_t from = cycles(); cycles() - from < 200u * CPU_MHZ; ) uart_pump();   // the end of the test is no gap
+  audio_late = audio_underruns = 0;
+  print("==== end of the test, now the songs ====\r\n");
+  if (song_count > 1u) song_index = 1;
+}
+#endif
+
 void main_loop(void) {
   board_start();
+#if QUAD_TEST
+  quad_test();
+#endif
   print("\r\n\r\n" BOARD_TEXT);
   oled_start();
   if (oled_kind) {
     print("OLED: SDA GPIO"); print_number(oled_sda, 1); print(", SCL GPIO"); print_number(oled_scl, 1);
     print(oled_kind == OLED_SPI ? ", sent by the SPI hardware\r\n" : ", bit-banged\r\n");
   } else print("No OLED found\r\n");
+  audio_encode_start();
   audio_start();
+#if QUAD_TEST
+  sound_check();
+#endif
 
   uint32_t blocks = 0, busy = 0, busiest = 0, drawing = 0, underruns = 0;
   uint32_t fade = 0, fade_length = 0;                  // in blocks; fade_length 0 = playing
@@ -120,14 +155,14 @@ void main_loop(void) {
     const uint32_t from = cycles();
     uint32_t gap_at = gap_length - gap;          // blocks since the gap began
     if (gap) {
-      for (uint32_t i = 0; i < AUDIO_BLOCK; ++i) mix[i] = 0;
+      for (uint32_t i = 0; i < SIDES * AUDIO_BLOCK; ++i) mix[i / AUDIO_BLOCK][i % AUDIO_BLOCK] = 0;
       if (!--gap) start_song();
     } else player_render(&player, mix, AUDIO_BLOCK);
     if (fade_length && !gap) {
       const int32_t level = (int32_t)((fade_length - fade) * 256u / fade_length);
       const int32_t next = (int32_t)((fade_length - fade - 1u) * 256u / fade_length);
-      for (uint32_t i = 0; i < AUDIO_BLOCK; ++i)
-        mix[i] = (mix[i] >> 8) * (level + (next - level) * (int32_t)i / (int32_t)AUDIO_BLOCK);
+      for (uint32_t side = 0; side < SIDES; ++side) for (uint32_t i = 0; i < AUDIO_BLOCK; ++i)
+        mix[side][i] = (mix[side][i] >> 8) * (level + (next - level) * (int32_t)i / (int32_t)AUDIO_BLOCK);
       if (++fade == fade_length) {
         song_index = (song_index + song_count + (uint32_t)step) % song_count;
         fade_length = 0;
@@ -205,6 +240,10 @@ void main_loop(void) {
           print("%, OLED "); print_number(tenths / 10u, 1); print("."); print_number(tenths % 10u, 1);
         }
         print("%, gaps "); print_number(audio_underruns - underruns, 1);
+#if QUAD
+        print(", late "); print_number(audio_late, 1);
+        audio_late = 0;
+#endif
         // The sound clock against the CPU clock: should say 48.0 or 48.1 kHz.
         const uint32_t now = cycles(), blocks_played = audio_played() - report_played;
         const uint32_t hz100 = blocks_played * AUDIO_BLOCK * 10u / ((now - report_at) / (CPU_MHZ * 1000u));

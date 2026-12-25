@@ -10,12 +10,15 @@ import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, mu
 import {
   HZ, normalizeEngineHz, formatTickTime, formatStepNumber, noiseFrequency, MACRO_RATES, engineHz, macroRate, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, MAX_GROOVE_LENGTH, projectGroove, parseGroove, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
   blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
-  auditionPattern, projectFromJSON, cHeader, noteCell, releasePreset, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
+  auditionPattern, projectFromJSON, cHeader, noteCell, continuingRelease, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
 } from './engine.mjs';
 import {examples, uploadedExamples, initialProject} from './examples.mjs';
 import {AudioCushion, BufferedStream} from './audio-buffer.mjs';
 import {occurrenceForPattern, editOrder, orderHue, transportJump, remapLoopStart, ORDER_PALETTE, orderColors, editOrderColors, nextEmptyPattern, orderColorValid, orderColorHex} from './song-order-controls.mjs';
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
+import {withOldNoise,usesNoise,noiseSwitch,writeNoiseSwitch,MACRO_COLUMNS,hasSign,columnRelative,columnValue,showColumn,parseColumn,writeColumn,writeColumnMode,usesFullColumns} from './macro-columns.mjs';
+import {slotCell,slotLane,slotGroove,slotHasLanes,slotPattern,laneRows,laneUses,songSlots,storeSongSlots,editSongSlots,setSlotLane,setSlotGroove,setLaneRows,makeLaneUnique} from './song-slots.mjs';
+import {compactProject,tidyJSON} from './project-file.mjs';
 import {songWindow,songWindowRow,seekHistory,appendFrameHistory} from './song-window.mjs';
 import {RainFrameTiles,RainCanvasTiles,RAIN_TILE_ROWS,rainTileStarts,rainNoteRuns} from './rainfall-tiles.mjs';
 import {RainPitchMotion,pitchProjection,projectionRange,rainGlyphExtent,rainGlyphCenter,RAIN_PITCH_VIEWS,fixedPitchView,fixedPitchScales,pitchMotionEnabled} from './rainfall-pitch.mjs';
@@ -120,7 +123,13 @@ let snapshots = [];
 let tab = 'sequence';
 let noteEdit = false;
 let macroEdit = false, macroField = 'pitch';
-const macroCursorFields=['mode','pitch','duty','volume','noise'];
+// Pan, phase and the ABS/REL switches beside pitch are only shown when asked for, or when a macro uses them.
+let fullColumns=false;
+const fullMacro=()=>fullColumns||usesFullColumns(currentMacro());
+const macroFieldList=()=>fullMacro()?['pitch','duty','volume','noise','pan','phase','fine']:['pitch','duty','volume','noise'];
+const macroCursorFields=()=>['mode',...macroFieldList()];
+// Every macro that shares this column, so that an edit reaches all of them.
+const columnMacros=field=>componentUsers(project.macros,macroIndex,field).map(i=>project.macros[i]);
 let followMode = true;
 let patternIndex = 0;
 let selectedOrderIndex = 0;
@@ -249,15 +258,35 @@ VOICES=voiceLabels(voiceCount(project));
 clock=newClock(VOICES.length);compareClock=newClock(VOICES.length);
 
 const currentPattern = () => project.patterns[patternIndex];
+// In a song the table shows what the selected slot plays: some voices may take their column from another
+// pattern. In Pattern mode, or for a pattern that no slot plays, it is just the pattern (slot -1).
+const viewSlot = () => {
+  const slot = songMode() ? gridSongWindow?.segments.find(s=>s.active)?.orderIndex ?? selectedSongOrderIndex() : -1;
+  return project.songOrder[slot] === patternIndex ? slot : -1;
+};
+function cellPlace(row, voice) {
+  const slot = viewSlot();
+  return slot < 0 ? {pattern: patternIndex, row, copy: false, silent: false} : slotCell(project, slot, row, voice);
+}
+const cellAt = (row, voice) => {
+  const at = cellPlace(row, voice);
+  return at.silent ? null : project.patterns[at.pattern].rows[at.row]?.[voice] ?? null;
+};
+// Edits go to the pattern that the cell comes from; repeated rows change together with their original.
+function editCell(row, voice, next) {
+  const at = cellPlace(row, voice);
+  if (at.silent) return note('Voice ' + (voice + 1) + ' has ended here: ' + patternId(at.pattern) + ' plays once. Choose Loop or more rows in Per voice.');
+  update(() => {project.patterns[at.pattern].rows[at.row][voice] = next;}, false);
+  if (slotHasLanes(project, viewSlot())) updateGridWindow(true);
+}
 const currentMacro = () => project.macros[macroIndex];
 const bankItems = () => tab === 'sequence' ? project.patterns : project.macros;
 const itemIndex = () => tab === 'sequence' ? patternIndex : macroIndex;
 const rowCount = () => tab === 'sequence' ? currentPattern().rows.length : currentMacro().loopend;
 const chartCursor = frame => tab === 'sequence' ? frame?.row : frame?.voices[selectedVoice]?.step;
-const playbackSpeed = () => tab === 'sequence' ? projectGroove(project) : 1;
+const playbackSpeed = () => tab === 'sequence' ? slotGroove(project, viewSlot()) ?? projectGroove(project) : 1;
 const playbackTempo = () => tab === 'sequence' ? project.tempo : DEFAULT_TEMPO;
 const seqFields = ['base','macro','volume'];
-const macroFields = ['pitch','duty','volume','noise'];
 const hexVolume = v => v == null ? '' : v.toString(16).toUpperCase();
 function editSequenceCell(existing, field, value) {
   const next = existing ? {...existing} : {base:null,macro:null};
@@ -278,11 +307,11 @@ function parseInlineVolume(text) {
 }
 const songMode = () => tab === 'sequence' && project.playMode === 'song';
 const transportSongMode = () => project.playMode === 'song';
-let noiseModeActive=project.macros.some(m=>m.noiseFreq?.some(Boolean));
+let noiseModeActive=project.macros.some(usesNoise);
 const previewUsesBuffer = () => audioMode === 'buffer' || engineHz(project)>60 || noiseModeActive;
 function refreshNoiseMode(){
   const before=previewUsesBuffer();
-  noiseModeActive=project.macros.some(m=>m.noiseFreq?.some(Boolean));
+  noiseModeActive=project.macros.some(usesNoise);
   if(before!==previewUsesBuffer()){
     silence(true);stopAuditions();disposeOscillators();rebaseWallClock();
     if(playing)enableAudio();
@@ -300,7 +329,7 @@ const plotRow = frame => tab === 'sequence' ? frame.sequenceIndex : frame.tick;
 const plotFraction = frame => tab === 'sequence' ? frame.frameInRow / frame.rowFrames : 0;
 const plotHeight = frame => tab === 'sequence' ? stepHeight / frame.rowFrames : stepHeight;
 const playbackPattern = (index = itemIndex()) => {
-  if(tab==='sequence')return project.patterns[index];
+  if(tab==='sequence')return index===patternIndex&&viewSlot()>=0?slotPattern(project,viewSlot()):project.patterns[index];
   if(!macroRainNotes.length)return auditionPattern(base,index,selectedVoice,VOICES.length);
   const pattern=blankPattern('',1,rainVoiceCount());pattern.loop=false;
   for(const note of macroRainNotes)pattern.rows[0][note.lane]={base:note.base,macro:index};
@@ -318,7 +347,7 @@ function writeDraft(markDirty=!loadingProject) {
   if(markDirty){draftMeta.dirty=true;draftMeta.time=new Date().toISOString();}
   try {
     if(damagedDraft)throw new Error('Unreadable original draft remains protected.');
-    localStorage.setItem(autosaveKey,JSON.stringify(packProject(project)));
+    localStorage.setItem(autosaveKey,JSON.stringify(compactProject(project)));
     localStorage.setItem(draftMetaKey,JSON.stringify(draftMeta));
     storageOK=true;
   }catch{
@@ -339,7 +368,7 @@ async function saveSnapshot() {
     await projectLibrary.put(projectEntry('saved',savedProject,{id:'saved:'+libraryId(),source:'Manual save',time}),packProject(savedProject));
   }catch{
     const next=[{time,project:savedProject},...snapshots];
-    try{localStorage.setItem(snapshotsKey,JSON.stringify(next.map(item=>({...item,project:packProject(item.project)}))));snapshots=next;}
+    try{localStorage.setItem(snapshotsKey,JSON.stringify(next.map(item=>({...item,project:compactProject(item.project)}))));snapshots=next;}
     catch{note('Browser storage is full or unavailable. Export JSON for a project copy.');return;}
   }
   if(draftMeta.time===before){draftMeta.dirty=false;writeDraft(false);}
@@ -431,7 +460,7 @@ function changeBank(copy) {
     items.push(entry);
     if (tab === 'sequence') {
       patternIndex = index;
-      if (project.songOrder.length < MAX_SONG_ORDER) {project.songOrder.push(index);project.songOrderColors?.push(null);}
+      if (project.songOrder.length < MAX_SONG_ORDER) {project.songOrder.push(index);project.songOrderColors?.push(null);project.songSlots?.push(null);}
     } else macroIndex = index;
     compareIndex = copy && !songMode() ? previous : null;
     selected = 0;
@@ -443,6 +472,7 @@ function changeBank(copy) {
 
 // Disclosure preferences are UI-only; never stored in the song.
 const advancedOpen=new Set();
+try{fullColumns=browserStorage?.getItem('tracker-macro-columns')==='1';}catch{}
 try{for(const id of JSON.parse(browserStorage?.getItem('tracker-advanced-panels')??'[]'))advancedOpen.add(id);}catch{}
 function advancedPanel(id,label,body){
   return `<details class="advanced-panel" id="${id}" data-advanced-panel ${advancedOpen.has(id)?'open':''}><summary class="button">${label}</summary><div class="advanced-content">${body}</div></details>`;
@@ -479,7 +509,9 @@ function renderControls() {
       ${numberBound('loopstart','Loop start',current.loopstart,'First step of loop, inclusive')}
       ${numberBound('loopend','Loop end',current.loopend,'End of loop, exclusive')}
       ${seq ? `<button id="loop" class="icon" aria-label="Loop sequence" title="Loop sequence" aria-pressed="${current.loop}">${icon('loop')}</button>` : ''}
-    </div>`;
+    </div>
+    ${!seq ? advancedPanel('macro-expert','Advanced',`<label class="check-control" title="Every trigger of this macro starts its wave from the beginning. Voices with the same note on the same row then stay exactly in phase. Off: the wave runs on, which is softer for held and overlapping notes."><input type="checkbox" id="macro-reset-phase" ${current.resetPhase?'checked':''}> Reset phase on trigger</label>
+      <label class="check-control" title="More columns in the macro table. Always shown for a macro that uses them."><input type="checkbox" id="macro-full-columns" ${fullMacro()?'checked':''}> Pan, phase, fine and ABS/REL columns</label>`) : ''}`;
   $('bank').addEventListener('change', event => selectItem(Number(event.target.value)));
   $('new-item').addEventListener('click', () => changeBank(false));
   $('copy-item').addEventListener('click', () => changeBank(true));
@@ -502,6 +534,18 @@ function renderControls() {
     update(()=>{current.rate=rate;});
     $('macro-rate')?.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
   };
+  if(!seq)bindAdvancedPanels($('editor-controls'));
+  $('macro-full-columns')?.addEventListener('change',event=>{
+    fullColumns=event.target.checked;
+    if(!fullColumns&&fullMacro()){event.target.checked=true;note('This macro uses these columns, so they stay visible.');}
+    try{browserStorage?.setItem('tracker-macro-columns',fullColumns?'1':'');}catch{}
+    renderGrid();
+  });
+  $('macro-reset-phase')?.addEventListener('change',event=>{
+    stopAuditions();
+    update(()=>{if(event.target.checked)current.resetPhase=true;else delete current.resetPhase;});
+    $('macro-reset-phase')?.focus({preventScroll:true});
+  });
   $('macro-rate')?.addEventListener('click',event=>{
     const button=event.target.closest('button[data-rate]');
     if(button)changeRate(Number(button.dataset.rate));
@@ -668,7 +712,7 @@ function renderMacroBank() {
 
   $('copy-macro-bank').onclick=()=>copyMacroData('bank');
   $('paste-macro-bank').onclick=()=>pasteMacroData('bank');
-  $('export-macro-bank').onclick=()=>download(JSON.stringify(bankPayload(project),null,2)+'\n','-macros.json','application/json');
+  $('export-macro-bank').onclick=()=>download(tidyJSON(bankPayload(project))+'\n','-macros.json','application/json');
   $('import-macro-bank').onclick=importMacroBankFile;
   let drag=null,dropTarget=null,dropCell=null;
   const clearDrop=()=>{dropCell?.classList.remove('macro-drop-before','macro-drop-after','macro-drop-swap');dropCell=null;dropTarget=null;};
@@ -883,7 +927,7 @@ function orderEditorMarkup() {
   const selectedIndex = selectedSongOrderIndex();
   const pick = project.songOrder[selectedIndex] ?? patternIndex;
   return `<div class="order-strip" id="song-order-strip" role="group" aria-label="Song order pattern occurrences">
-    ${project.songOrder.map((pattern,i)=>`<button type="button" class="order-cell${project.songLoop&&i===(project.songLoopStart??0)?' order-loop-start':''}" data-order-index="${i}" draggable="true" style="--order-hue:${orderHue(pattern).toFixed(1)}${project.songOrderColors?.[i]?';--order-custom:'+project.songOrderColors[i]:''}" title="Order ${i+1} · ${patternId(pattern)} · ${escape(project.patterns[pattern].name)}${project.songLoop&&i===(project.songLoopStart??0)?' · Loop start':''}" aria-label="Occurrence ${i+1}, ${patternId(pattern)}, ${escape(project.patterns[pattern].name)}" aria-pressed="${i===selectedIndex}" tabindex="${i===Math.max(0,selectedIndex)?0:-1}"><span>${patternId(pattern).slice(1)}</span><small>${i+1}</small></button>`).join('')}
+    ${project.songOrder.map((pattern,i)=>`<button type="button" class="order-cell${project.songLoop&&i===(project.songLoopStart??0)?' order-loop-start':''}${project.songSlots?.[i]?' order-own':''}" data-order-index="${i}" draggable="true" style="--order-hue:${orderHue(pattern).toFixed(1)}${project.songOrderColors?.[i]?';--order-custom:'+project.songOrderColors[i]:''}" title="Order ${i+1} · ${patternId(pattern)} · ${escape(project.patterns[pattern].name)}${project.songLoop&&i===(project.songLoopStart??0)?' · Loop start':''}${slotHasLanes(project,i)?' · voices play other patterns':''}${slotGroove(project,i)?' · groove '+slotGroove(project,i).join(' '):''}" aria-label="Occurrence ${i+1}, ${patternId(pattern)}, ${escape(project.patterns[pattern].name)}" aria-pressed="${i===selectedIndex}" tabindex="${i===Math.max(0,selectedIndex)?0:-1}"><span>${patternId(pattern).slice(1)}</span><small>${i+1}</small></button>`).join('')}
   </div>
   <div class="order-actions" aria-label="Edit song order">
     <label class="slot-plays" id="slot-plays" for="order-pattern"></label>
@@ -906,9 +950,137 @@ function orderEditorMarkup() {
 ${advancedPanel('order-bulk','Bulk actions',`    <button type="button" id="order-all" class="button" title="Use every pattern once, in bank order">All</button>
     <button type="button" id="order-clear" class="button" title="Clear arrangement (keeps pattern bank); click twice to confirm">Clear</button>`)}
     </div>
+    ${advancedPanel('slot-voices','Per voice',slotVoicesMarkup())}
   </div>`;
 }
 
+// What the selected slot does differently: another pattern for one voice, or its own groove.
+// Closed until someone wants it; the voice is the one selected in the table.
+function slotVoicesMarkup() {
+  return `<div class="lane-grid" id="lane-grid" role="group" aria-label="Pattern of each voice in each slot"></div>
+    <div class="lane-line">
+      <label class="lane-voice" id="lane-voice" for="lane-pattern"></label>
+      <select id="lane-pattern" class="field-control" title="Which pattern this voice plays in this slot"></select>
+      <button type="button" id="lane-new" class="button" title="Give this voice a new, empty sequence in this slot">+ New</button>
+      <span class="lane-own" id="lane-own"><label>Rows <input type="number" id="lane-rows" class="field-control" min="1" max="${MAX_BANK}"></label>
+        <button type="button" id="lane-loop" class="button" aria-pressed="false" title="Loop: repeat until the slot ends. Off: play once, then stay quiet">Loop</button></span>
+      <span class="lane-used" id="lane-used"></span>
+      <button type="button" id="lane-unique" class="button" title="Copy this voice's notes, so that editing them here changes nothing else">Make unique</button>
+    </div>
+    <label class="lane-groove">Slot groove <input type="text" id="slot-groove" class="field-control" list="slot-grooves" autocomplete="off" title="Frames per row while this slot plays, such as 7 5. Empty: the song's groove"></label>
+    <datalist id="slot-grooves"></datalist>`;
+}
+function laneGridMarkup() {
+  return project.songOrder.map((own,slot)=>'<div class="lane-column">'+VOICES.map((_,voice)=>{
+    const lane=slotLane(project,slot,voice);
+    return '<button type="button" tabindex="-1" class="lane-cell'+(lane?' own':'')+'" data-lane-slot="'+slot+'" data-lane-voice="'+voice+'" style="'+voiceStyle(voice)+'" aria-label="Slot '+(slot+1)+', Voice '+(voice+1)+': '
+      +patternId(lane?.pattern??own)+(lane?(lane.loop?', looped':', once'):'')+'">'+(lane?patternId(lane.pattern).slice(1)+(lane.loop?'↻':''):'·')+'</button>';
+  }).join('')+'</div>').join('');
+}
+function syncLaneGrid() {
+  const grid=$('lane-grid');
+  if(!grid||!$('slot-voices').open)return;
+  grid.innerHTML=laneGridMarkup();
+  grid.scrollLeft=$('song-order-strip').scrollLeft;
+  syncSlotVoices();
+}
+function syncLaneTags() {
+  const slot=viewSlot();
+  sequenceTitleNodes.forEach((button,voice)=>{
+    const tag=button.nextElementSibling, lane=slot<0?null:slotLane(project,slot,voice);
+    if(!tag)return;
+    setValue(tag,'hidden',!lane);
+    if(lane){setText(tag,patternId(lane.pattern)+(lane.loop?'↻':''));tag.title='In this slot, Voice '+(voice+1)+' plays '+patternId(lane.pattern)+' · '+project.patterns[lane.pattern].name+(lane.loop?', looped':', once');}
+  });
+}
+function syncSlotVoices() {
+  const picker=$('lane-pattern');
+  if(!picker||!$('slot-voices').open)return;
+  const slot=selectedSongOrderIndex(), voice=selectedVoice, valid=slot>=0, own=project.songOrder[slot];
+  const lane=valid?slotLane(project,slot,voice):null, plays=lane?.pattern??own;
+  const grid=$('lane-grid');
+  grid.querySelector('.lane-cell.selected')?.classList.remove('selected');
+  if(valid)grid.children[slot]?.children[voice]?.classList.add('selected');
+  setText($('lane-voice'),valid?'Slot '+digits(slot+1,2)+' · Voice '+(voice+1):'No slot');
+  $('lane-voice').style.cssText=voiceStyle(voice);
+  const key=JSON.stringify([own,project.patterns.map(p=>p.name)]);
+  if(picker.dataset.key!==key){
+    picker.dataset.key=key;
+    picker.innerHTML=(valid?'<option value="">Same as slot · '+patternId(own)+'</option>':'')+project.patterns.map((p,i)=>i===own?'':'<option value="'+i+'">'+patternId(i)+' · '+escape(p.name)+'</option>').join('');
+  }
+  picker.value=lane?String(lane.pattern):'';
+  for(const id of ['lane-pattern','lane-new','slot-groove'])$(id).disabled=!valid;
+  if(project.patterns.length>=MAX_BANK)$('lane-new').disabled=true;
+  $('lane-own').hidden=!lane;
+  if(lane){
+    if(document.activeElement!==$('lane-rows'))$('lane-rows').value=laneRows(project.patterns[lane.pattern]);
+    setAttr($('lane-loop'),'aria-pressed',lane.loop);
+  }
+  const uses=valid?laneUses(project,plays,voice):0;
+  setText($('lane-used'),uses>1?'used '+uses+'×':'');
+  $('lane-unique').hidden=uses<2;
+  $('lane-unique').disabled=project.patterns.length>=MAX_BANK;
+  const groove=$('slot-groove');
+  if(document.activeElement!==groove)groove.value=(slotGroove(project,slot)??[]).join(' ');
+  groove.placeholder='song: '+projectGroove(project).join(' ');
+  $('slot-grooves').innerHTML=[...new Set((project.songSlots??[]).filter(s=>s?.groove).map(s=>s.groove.join(' ')))].map(g=>'<option value="'+g+'"></option>').join('');
+}
+// These changes are heard while playing; the transport keeps its place where it can.
+function changeSlot(change) {
+  const focus=document.activeElement?.id;
+  update(change);
+  if(focus)$(focus)?.focus({preventScroll:true});
+}
+function bindSlotVoices() {
+  const strip=$('song-order-strip'), grid=$('lane-grid'), panel=$('slot-voices');
+  panel.addEventListener('toggle',syncLaneGrid);
+  strip.addEventListener('scroll',()=>{if(panel.open)grid.scrollLeft=strip.scrollLeft;},{passive:true});
+  grid.addEventListener('scroll',()=>{if(panel.open)strip.scrollLeft=grid.scrollLeft;},{passive:true});
+  grid.addEventListener('click',event=>{
+    const cell=event.target.closest('[data-lane-slot]');
+    if(!cell)return;
+    const slot=Number(cell.dataset.laneSlot);
+    selectedVoice=Number(cell.dataset.laneVoice);
+    if(slot!==selectedSongOrderIndex())chooseOrderOccurrence(slot);
+    setVoiceHeads();updateInspect();
+  });
+  const slot=()=>selectedSongOrderIndex(), lane=()=>slotLane(project,slot(),selectedVoice);
+  $('lane-pattern').addEventListener('change',e=>{
+    const value=e.target.value, pattern=Number(value), at=slot();
+    if(at<0)return;
+    changeSlot(()=>setSlotLane(project,at,selectedVoice,value===''?null:{pattern,loop:lane()?.loop??true}));
+  });
+  $('lane-new').addEventListener('click',()=>{
+    const at=slot();
+    if(at<0||project.patterns.length>=MAX_BANK)return;
+    changeSlot(()=>{
+      const rows=Math.min(16,songPatternEnd(project.patterns[project.songOrder[at]]));
+      const pattern=blankPattern('Pattern '+digits(project.patterns.length+1,2)+' · V'+(selectedVoice+1),rows,VOICES.length);
+      setLaneRows(pattern,rows);project.patterns.push(pattern);
+      setSlotLane(project,at,selectedVoice,{pattern:project.patterns.length-1,loop:true});
+    });
+  });
+  $('lane-loop').addEventListener('click',()=>{const own=lane();if(own)changeSlot(()=>setSlotLane(project,slot(),selectedVoice,{...own,loop:!own.loop}));});
+  $('lane-rows').addEventListener('change',e=>{
+    const own=lane(), rows=Number(e.target.value);
+    if(!own)return;
+    if(!inRange(rows,1,MAX_BANK)){note('A sequence has 1–'+MAX_BANK+' rows.');e.target.value=laneRows(project.patterns[own.pattern]);return;}
+    changeSlot(()=>setLaneRows(project.patterns[own.pattern],rows));
+  });
+  $('lane-unique').addEventListener('click',()=>{
+    let made=null;
+    changeSlot(()=>{made=makeLaneUnique(project,slot(),selectedVoice,MAX_BANK);});
+    if(made!==null)note('Voice '+(selectedVoice+1)+' of slot '+digits(slot()+1,2)+' now has its own notes, '+patternId(made)+'.');
+  });
+  $('slot-groove').addEventListener('change',e=>{
+    const text=e.target.value.trim(), groove=text?parseGroove(text):null, at=slot();
+    if(at<0)return;
+    if(text&&!groove){e.target.value=(slotGroove(project,at)??[]).join(' ');return note('Groove: 1–'+MAX_GROOVE_LENGTH+' entries, each 1–'+MAX_FRAMES_PER_ROW+' frames.');}
+    changeSlot(()=>setSlotGroove(project,at,groove));
+  });
+  $('slot-voices').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('input')){e.preventDefault();e.stopPropagation();e.target.blur();}});
+  syncLaneGrid();
+}
 function revealOrderCell(index, focus=false) {
   const strip = $('song-order-strip'), cell = strip?.children[index];
   if(!cell) return;
@@ -933,6 +1105,7 @@ function chooseOrderOccurrence(index, focus=false) {
   }
   selectedOrderIndex = index;
   updateSongPosition();
+  if(project.songSlots&&tab==='sequence'){renderGrid();refreshPlot();}
   revealOrderCell(index,focus);
 }
 
@@ -972,6 +1145,7 @@ function syncOrderActions() {
   palette.classList.toggle('disabled',!valid);palette.querySelector('summary').setAttribute('aria-disabled',String(!valid));
   $('order-color-swatch').style.background=color;
   $('order-color-custom').value=color;
+  syncSlotVoices();
   if(!valid)palette.open=false;
   disarmOrderClear();
 }
@@ -1003,18 +1177,21 @@ function applyOrderEdit(action, value, source=selectedSongOrderIndex()) {
     color=orderClipboard.color;
     changed={order:[...project.songOrder],selection:source};
     changed.order[source]=orderClipboard.pattern;
-    if(changed.order[source]===project.songOrder[source]&&color===(project.songOrderColors?.[source]??null))return;
+    const slot=JSON.stringify(orderClipboard.slot);
+    if(changed.order[source]===project.songOrder[source]&&color===(project.songOrderColors?.[source]??null)&&slot===JSON.stringify(songSlots(project)[source]))return;
   }else changed=all
     ? (all.length===project.songOrder.length && all.every((v,i)=>v===project.songOrder[i]) ? null : {order:all,selection:Math.min(patternIndex,all.length-1)})
     : editOrder(project.songOrder,source,action,value);
   if(!changed) return;
   const colors=editOrderColors(project,source,editAction,changed,color);
+  const slots=editSongSlots(project,source,editAction,changed,orderClipboard?.slot);
   resetTransport(false);
   update(() => {
     if(newPattern)project.patterns.push(newPattern);
     project.songLoopStart = remapLoopStart(project.songLoopStart,source,editAction,changed);
     project.songOrder = changed.order;
     storeOrderColors(colors);
+    storeSongSlots(project,slots);
     selectedOrderIndex = changed.selection;
     patternIndex = changed.order[changed.selection];
     if (tab === 'sequence') {
@@ -1040,7 +1217,7 @@ function bindOrderEditor() {
   $('order-duplicate').addEventListener('click',()=>applyOrderEdit('duplicate'));
   $('order-copy').addEventListener('click',()=>{
     const i=selectedSongOrderIndex();if(i<0)return;
-    orderClipboard={pattern:project.songOrder[i],color:project.songOrderColors?.[i]??null};
+    orderClipboard={pattern:project.songOrder[i],color:project.songOrderColors?.[i]??null,slot:songSlots(project)[i]};
     syncOrderActions();note('Copied occurrence '+digits(i+1,2)+' · '+patternId(orderClipboard.pattern)+'.');
   });
   $('order-paste').addEventListener('click',()=>applyOrderEdit('paste',orderClipboard?.pattern));
@@ -1116,6 +1293,7 @@ function bindOrderEditor() {
     strip.querySelector('.dragging')?.classList.remove('dragging');
     strip.querySelector('.drop-target')?.classList.remove('drop-target');
   });
+  bindSlotVoices();
   syncOrderActions();
 }
 
@@ -1262,7 +1440,7 @@ function renderNoteOptions() {
   }
   if ($('entry-macro')) {
     $('inspect-macro').addEventListener('click', () => {
-      const trigger = currentPattern().rows[selected]?.[selectedVoice];
+      const trigger = cellAt(selected, selectedVoice);
       if (trigger?.macro == null) return;
       macroIndex = trigger.macro;
       if(trigger.base != null)base = trigger.base;
@@ -1291,7 +1469,7 @@ function renderNoteOptions() {
     stopAuditions();
     const index = project.macros.length;
     update(() => {
-      project.macros.push(releasePreset(selectedMacro.name.slice(0, 70) + ' release'));
+      project.macros.push(continuingRelease(selectedMacro.name.slice(0, 70) + ' release'));
       selectedMacro.releaseMacro = index;
     }, false);
     if (tab === 'macro') render(); else renderNoteOptions();
@@ -1369,16 +1547,16 @@ function selectMacroByKey(slot, target, write) {
   stopAuditions(); macroIndex=index; renderNoteOptions();
   if (write) {
     const row=Number(target.dataset.row), voice=Number(target.dataset.voice);
-    const existing=currentPattern().rows[row][voice];
+    const existing=cellAt(row,voice);
     const next=editSequenceCell(existing,'macro',index);
-    if (existing?.macro !== index) update(()=>{currentPattern().rows[row][voice]=next;},false);
+    if (existing?.macro !== index) editCell(row,voice,next);
     syncRow(row,voice); for (const cell of playingRow(row).querySelectorAll('[data-voice="'+voice+'"]')) cell.defaultValue=cell.value;
     focusSequenceCell(Math.min(row+1,rowCount()-1),voice,'macro');
   }
 }
 
 function focusMacroCell(row,field=macroField){
-  macroField=macroCursorFields.includes(field)?field:'pitch';
+  macroField=macroCursorFields().includes(field)?field:'pitch';
   selectRow(row,undefined,true);
   const cell=playingRow(row)?.querySelector('[data-field="'+macroField+'"]');
   cell?.focus({preventScroll:true});
@@ -1410,10 +1588,10 @@ function enterPianoNote(row, voice, pitch) {
   // High shifted preview keys may exceed the stored unsigned base byte.
   // Audition them at their true pitch, but never wrap or corrupt a project.
   if(pitch!==null&&!inRange(pitch,0,255))return note(pitchLabel(pitch)+' is preview-only: sequence base pitch must fit 0–255.');
-  const old = currentPattern().rows[row][voice];
+  const old = cellAt(row, voice);
   const next = pitch === null ? editSequenceCell(old,'base',null) : noteCell(old, pitch, macroIndex, project.autoMacro);
   if (old?.base !== next?.base || old?.macro !== next?.macro) {
-    update(() => {currentPattern().rows[row][voice] = next;}, false);
+    editCell(row, voice, next);
   }
   syncRow(row, voice);
   for (const cell of playingRow(row).querySelectorAll('[data-voice="' + voice + '"]')) {
@@ -1426,7 +1604,7 @@ function enterPianoNote(row, voice, pitch) {
 function updateInspect() {
   const button = $('inspect-macro');
   if (!button) return;
-  const trigger = currentPattern().rows[selected]?.[selectedVoice];
+  const trigger = cellAt(selected, selectedVoice);
   setValue(button,'disabled',trigger?.macro == null);
   setText(button,trigger?.macro != null ? 'Edit ' + macroId(trigger.macro) : 'Edit macro');
 }
@@ -1472,7 +1650,7 @@ function inputCell(row, field, value, voice = 0) {
   const seq = tab === 'sequence';
   const label = (seq ? 'Voice ' + (voice + 1) + ', ' : '') + field + ', step ' + row;
   const pitch = field === 'base' || field === 'pitch';
-  const help = field === "noise" ? 'title="0 = PWM, 1–255 = independent LFSR frequency"' : "";
+  const help = '';
   const placeholder = field === 'base' ? '···' : seq && field === 'volume' ? '·' : '··';
   return `<input class="cell-input" data-row="${row}" data-field="${field}" data-voice="${voice}" ${seq ? 'readonly inputmode="none"' : ''} ${seq || pitch ? '' : 'inputmode="numeric"'}
     aria-label="${label}" ${help} autocomplete="off" spellcheck="false" maxlength="8" placeholder="${placeholder}" value="${value}">`;
@@ -1488,11 +1666,13 @@ function makeGridRow() {
       body += sequenceCell('base',voice)+sequenceCell('macro',voice)+sequenceCell('volume',voice);
     }
   } else {
+    const full=fullMacro(), cell=field=>'<td>'+(full?'<div class="column-cell"><button type="button" class="mode column-mode" tabindex="-1" data-row="0" data-column="'+field+'"></button>'+inputCell(0,field,0)+'</div>':inputCell(0,field,0))+'</td>';
+    const noiseCell='<td><div class="noise-cell'+(full?' with-mode':'')+'">'+(full?'<button type="button" class="mode column-mode" tabindex="-1" data-row="0" data-column="noise"></button>':'')
+      +'<button type="button" class="noise-switch" tabindex="-1" data-row="0" data-noise-switch></button>'+inputCell(0,'noise','')+'</div></td>';
     body += '<td><button class="mode" data-row="0" data-field="mode">ABS</button></td>'
       + '<td>'+inputCell(0,'pitch',0)+'</td>'
-      + '<td><div class="macro-duty">'+inputCell(0,'duty',0)+'<span class="duty-meter"><i></i></span></div></td>'
-      + '<td>'+inputCell(0,'volume',0)+'</td>'
-      + '<td>'+inputCell(0,'noise',0)+'</td>';
+      + (full?cell('duty'):'<td><div class="macro-duty">'+inputCell(0,'duty',0)+'<span class="duty-meter"><i></i></span></div></td>')
+      + cell('volume')+noiseCell+(full?cell('pan')+cell('phase')+cell('fine'):'');
   }
   node.innerHTML=body;
   if(seq)for(const cell of node.querySelectorAll('.cell-input')){
@@ -1503,11 +1683,71 @@ function makeGridRow() {
     step:node.querySelector('.row-select'),
     inputs:[...node.querySelectorAll('.cell-input')],
     mode:node.querySelector('.mode'),
+    modes:[...node.querySelectorAll('.column-mode')],
+    noiseSwitch:node.querySelector('.noise-switch'),
     duty:node.querySelector('.duty-meter i')
   });
   return node;
 }
 
+const COLUMN_HELP={
+  duty:['0–255','signed change of the duty before this macro was triggered; +0 stays'],
+  volume:['0–255','part of the volume before this macro was triggered; 255 stays, 0 is silent'],
+  noise:['0 = 16 Hz, the lowest; 254 = 16 kHz','signed change of the noise before this macro was triggered; +0 stays, and no noise stays no noise'],
+  pan:['−127 = left, 0 = center, +127 = right','signed change of the pan before this macro was triggered; +0 stays'],
+  phase:['sets the wave to this point; 256 is one whole wave','turns the wave by this much; +0 does nothing'],
+  fine:['fine pitch, −128 to +127: 256 make one pitch step','added to the fine pitch before this macro was triggered; +0 stays']
+};
+// Noise that is switched off shows no value. Typing one switches it on, clearing it switches it off.
+const columnText=(macro,field,row)=>field==='noise'&&!noiseSwitch(macro,row)?'':showColumn(macro,field,row);
+const NO_NOISE=/^(?:off|-+|–|[·.]+)?$/i;
+function syncColumnModes(node,macro,row){
+  const {inputs,modes,duty,noiseSwitch:button}=gridRowParts.get(node);
+  if(button){
+    const on=noiseSwitch(macro,row);
+    setText(button,on?'ON':'OFF');setAttr(button,'aria-pressed',on);
+    setAttr(button,'aria-label','Noise '+(on?'on':'off')+', step '+row);
+  }
+  for(const input of inputs)if(input.dataset.field!=='pitch'){
+    const field=input.dataset.field,relative=columnRelative(macro,field,row),value=columnValue(macro,field,row);
+    setAttr(input,'title',field==='noise'&&!noiseSwitch(macro,row)?'Noise is off: PWM only':field==='noise'&&!relative?noiseFrequency(value+1).toFixed(1)+' Hz LFSR clock':(relative?'REL: ':modes.length?'ABS: ':'')+COLUMN_HELP[field][Number(relative)]);
+  }
+  for(const button of modes){
+    const relative=columnRelative(macro,button.dataset.column,row);
+    setText(button,relative?'REL':'ABS');setAttr(button,'data-relative',relative);
+    setAttr(button,'aria-label','Toggle '+button.dataset.column+' mode, step '+row);
+  }
+  if(duty)setStyle(duty,'--duty',macro.duties[row]/2.55+'%');
+}
+function toggleColumnMode(field,row){
+  if(!macroEdit)return note('Turn on Edit mode to change ABS and REL.');
+  update(()=>writeColumnMode(columnMacros(field),field,[row],!columnRelative(currentMacro(),field,row)),false);
+  syncRow(row,0);
+  for(const cell of playingRow(row)?.querySelectorAll('input')||[])cell.defaultValue=cell.value;
+  focusMacroCell(row,field);
+}
+function toggleNoise(row){
+  if(!macroEdit)return note('Turn on Edit mode to switch noise.');
+  update(()=>writeNoiseSwitch(columnMacros('noise'),[row],!noiseSwitch(currentMacro(),row)),false);
+  syncRow(row,0);
+  for(const cell of playingRow(row)?.querySelectorAll('input')||[])cell.defaultValue=cell.value;
+  focusMacroCell(row,'noise');
+}
+function toggleWholeNoise(){
+  if(!macroEdit)return note('Turn on Edit mode to switch noise.');
+  const macro=currentMacro(),steps=Array.from({length:macro.loopend},(_,i)=>i),on=!steps.every(i=>noiseSwitch(macro,i));
+  update(()=>writeNoiseSwitch(columnMacros('noise'),steps,on),false);
+  renderGrid();
+  note('Noise is '+(on?'on':'off')+' in all steps now.');
+}
+function toggleWholeColumn(field){
+  if(!macroEdit)return note('Turn on Edit mode to change ABS and REL.');
+  const macro=currentMacro(),steps=Array.from({length:STEPS},(_,i)=>i);
+  const relative=steps.slice(0,macro.loopend).some(i=>!columnRelative(macro,field,i));
+  update(()=>writeColumnMode(columnMacros(field),field,steps,relative),false);
+  renderGrid();
+  note('All steps of '+field+' are '+(relative?'REL':'ABS')+' now.');
+}
 function gridSpanCount(){return gridSongWindow?gridSongWindow.end-gridSongWindow.start:rowCount();}
 function gridSpanStart(){return gridSongWindow?.start??0;}
 function activeGridKey(row){return row==null?null:(gridSongWindow?.activeBase??0)+row;}
@@ -1517,7 +1757,7 @@ function refreshGridContext(active){
   const next=active&&songMode()?songWindow(project,currentFrame):null;
   const changed=next?.key!==gridSongWindow?.key;
   gridSongWindow=next;
-  if(changed){gridRange=null;markerGeometry=null;}
+  if(changed){gridRange=null;markerGeometry=null;syncLaneTags();}
   return changed;
 }
 function gridDescriptor(key){
@@ -1551,15 +1791,19 @@ function bindGridRow(node,key,force=false) {
     const {field,voice}=input.dataset;
     setAttr(input,'aria-label',(active?'':'Neighbor '+patternId(patternIndex)+' · ')+(seq?'Voice '+(Number(voice)+1)+', ':'')+field+', step '+row);
   }
+  for(const button of parts.modes)setAttr(button,'data-row',rowKey);
+  if(parts.noiseSwitch)setAttr(parts.noiseSwitch,'data-row',rowKey);
   if(mode){setAttr(mode,'data-row',rowKey);setAttr(mode,'aria-label','Toggle pitch mode, step '+row);}
   const cls=(row%4===0?'stripe ':'')+(active&&row===selected?'selected ':'')+(active&&row===lastPlayingRow?'playing ':'')
     +(looping&&row===entry.loopstart?'loop-start ':'')+(looping&&row===entry.loopend-1?'loop-last ':'')
     +(active?'':'neighbor-row ')+(boundary?'occurrence-boundary':'');
   setValue(node,'className',cls.trim());
+  const slot=!seq?-1:orderIndex??viewSlot(), lanes=slot>=0&&slotHasLanes(project,slot)?project.songSlots[slot].lanes:null;
   // A prefetched row already has its correct values; promotion updates only
   // editability/selection, not the twelve cells of the neighboring sequence.
-  if(!force&&parts.boundEntry===entry&&parts.boundRow===row)return;
-  parts.boundEntry=entry;parts.boundRow=row;
+  if(!force&&parts.boundEntry===entry&&parts.boundRow===row&&parts.boundLanes===lanes)return;
+  const marked=lanes||parts.boundLanes;
+  parts.boundEntry=entry;parts.boundRow=row;parts.boundLanes=lanes;
   function assign(input,value){
     value=String(value);
     setValue(input,'defaultValue',value);
@@ -1567,7 +1811,9 @@ function bindGridRow(node,key,force=false) {
   }
   if(seq){
     for(let voice=0;voice<VOICES.length;voice++){
-      const trigger=entry.rows[row][voice],col=voice*3;
+      const at=lanes?slotCell(project,slot,row,voice):null,col=voice*3;
+      const trigger=!at?entry.rows[row][voice]:at.silent?null:project.patterns[at.pattern].rows[at.row][voice];
+      if(marked)for(let i=col;i<col+3;i++){setClass(inputs[i],'lane-copy',Boolean(at?.copy));setClass(inputs[i],'lane-ended',Boolean(at?.silent));}
       assign(inputs[col],trigger?.base!=null?trackerPitchLabel(trigger.base):'');
       assign(inputs[col+1],trigger?.macro!=null?digits(trigger.macro,2):'');
       assign(inputs[col+2],hexVolume(trigger?.volume));
@@ -1577,11 +1823,8 @@ function bindGridRow(node,key,force=false) {
     setText(mode,relative?'REL':'ABS');
     setAttr(mode,'data-relative',relative);
     assign(inputs[0],relative?signed(entry.pitches[row]):entry.pitches[row]);
-    assign(inputs[1],entry.duties[row]);
-    assign(inputs[2],entry.volumes[row]);
-    assign(inputs[3],entry.noiseFreq?.[row]??0);
-    setAttr(inputs[3], "title", entry.noiseFreq?.[row] ? noiseFrequency(entry.noiseFreq[row]).toFixed(1)+" Hz LFSR clock" : "0 = PWM only; 1–255 = 16 Hz–16 kHz");
-    setStyle(duty,'--duty',entry.duties[row]/2.55+'%');
+    for(let i=1;i<inputs.length;i++)assign(inputs[i],columnText(entry,inputs[i].dataset.field,row));
+    syncColumnModes(node,entry,row);
   }
 }
 
@@ -1651,25 +1894,33 @@ function updateGridWindow(force=false,scrollOverride=null) {
   } finally {gridUpdating=false;}
 }
 
+function macroHead(full) {
+  const columns=[['Duty','0–255','duty'],['Volume','0–255','volume'],['Noise','0–255','noise','LFSR clock from 0, the lowest, with a switch per step'],
+    ...(full?[['Pan','L − · 0 · + R','pan','−127 left, 0 center, +127 right'],['Phase','256 = 1 wave','phase','Applied when a step starts'],['Fine','1/256 step','fine','Fine pitch, −128 to +127: 256 make one pitch step']]:[])];
+  const whole=field=>'<button type="button" class="whole-column" data-whole-column="'+field+'" title="Switch every step of this column between ABS and REL">ABS / REL</button>';
+  return '<tr><th scope="col" class="voice-head" title="Step index (hexadecimal)">Step</th><th scope="col">Mode</th><th scope="col">Pitch byte</th>'
+      +columns.map(([name,,,title])=>'<th scope="col"'+(title?' title="'+title+'"':'')+'>'+name+'</th>').join('')
+      +'</tr><tr><th scope="col" class="sub-head">Index</th><th scope="col" class="sub-head">ABS / REL</th><th scope="col" class="sub-head">¼ semitone</th>'
+      +columns.map(([,range,field])=>'<th scope="col" class="sub-head">'+(full?whole(field):field==='noise'?'':range)+(field==='noise'?'<button type="button" class="whole-column" data-whole-column="noise-switch" title="Switch noise on or off in every step">ON / OFF</button>':'')+'</th>').join('')+'</tr>';
+}
 function renderGrid(force=true) {
   const seq = tab === 'sequence';
   const entry = bankItems()[itemIndex()];
   const table = $('tracker');
-  table.className = 'tracker' + (seq ? (noteEdit ? ' note-editing' : '') : ' macro'+(macroEdit?' macro-editing':''));
+  table.className = 'tracker' + (seq ? (noteEdit ? ' note-editing' : '') : ' macro'+(fullMacro()?' full-columns':'')+(macroEdit?' macro-editing':''));
   table.setAttribute('aria-label', seq ? 'Sequence trigger spreadsheet' : 'Macro step spreadsheet');
 
-  const modeKey=tab+(seq?':'+VOICES.length:'');
+  const full=!seq&&fullMacro(), modeKey=tab+(seq?':'+VOICES.length:full?':full':'');
   if(gridMode!==modeKey){
   const head = seq
     ? '<tr><th rowspan="2" scope="col" title="Step index (hexadecimal)">Step</th>' + VOICES.map((_, voice) =>
-        '<th colspan="3" scope="colgroup" class="voice-head" style="' + voiceStyle(voice) + '"><button class="voice-toggle" data-header-voice="' + voice + '" aria-pressed="false">Voice ' + (voice + 1) + '</button></th>').join('')
+        '<th colspan="3" scope="colgroup" class="voice-head" style="' + voiceStyle(voice) + '"><button class="voice-toggle" data-header-voice="' + voice + '" aria-pressed="false">Voice ' + (voice + 1) + '</button><small class="lane-tag" hidden></small></th>').join('')
       + '</tr><tr>' + VOICES.map(() => '<th scope="col" class="sub-head" title="Base pitch">Note</th><th scope="col" class="sub-head" title="Macro / sound effect">SFX</th><th scope="col" class="sub-head voice-end" title="Inline volume 0–F">V</th>').join('') + '</tr>'
-    : '<tr><th scope="col" class="voice-head" title="Step index (hexadecimal)">Step</th><th scope="col">Mode</th><th scope="col">Pitch byte</th><th scope="col">Duty</th><th scope="col">Volume</th><th scope="col" title="LFSR clock; zero disables the noise gate">Noise</th></tr>'
-      + '<tr><th scope="col" class="sub-head">Index</th><th scope="col" class="sub-head">ABS / REL</th><th scope="col" class="sub-head">¼ semitone</th><th scope="col" class="sub-head">0–255</th><th scope="col" class="sub-head">0–255</th><th scope="col" class="sub-head">0–255</th></tr>';
-  const columns = '<col style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(VOICES.length).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col><col><col><col><col>');
+    : macroHead(full);
+  const columns = '<col style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(VOICES.length).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col>'.repeat(1+macroFieldList().length));
   const spacer = seq ? '<tbody class="follow-spacer" aria-hidden="true"><tr><td colspan="'+(1+3*VOICES.length)+'"></td></tr></tbody>' : '';
 
-    const virtual=(id)=>'<tbody class="virtual-spacer" id="'+id+'" aria-hidden="true" hidden><tr><td colspan="'+(seq?1+3*VOICES.length:6)+'"></td></tr></tbody>';
+    const virtual=(id)=>'<tbody class="virtual-spacer" id="'+id+'" aria-hidden="true" hidden><tr><td colspan="'+(seq?1+3*VOICES.length:3+macroFieldList().length-1)+'"></td></tr></tbody>';
     // Macro and sequence rows use different structures; only switch the header and
     // pool when switching tabs, not when changing the pattern within a tab.
     table.innerHTML='<colgroup>'+columns+'</colgroup><thead>'+head+'</thead>'+spacer+virtual('grid-before')
@@ -1783,7 +2034,7 @@ function selectRow(row, voice, follow = false) {
 
 function specifyCell(row, field, voice, text) {
   if (tab === 'sequence') {
-    const existing = currentPattern().rows[row][voice];
+    const existing = cellAt(row, voice);
     if (text === '' || /^(?:-+|[·.]+)$/.test(text)) return {existing,next:editSequenceCell(existing,field,null)};
     if (field === 'base') {
       const pitch = parsePitch(text);
@@ -1795,19 +2046,23 @@ function specifyCell(row, field, voice, text) {
     if (!inRange(value,0,project.macros.length-1)) throw new Error('Choose an existing macro.');
     return {existing,next:editSequenceCell(existing,field,value)};
   }
-  const relative = currentMacro().relative[row];
+  const macro = currentMacro(), relative = macro.relative[row];
   const value = integer(text.replace(/^\+/, ''));
-  if (field !== 'pitch' && !inRange(value, 0, 255)) throw new Error('Duty, volume and noise must be integers from 0 to 255.');
-  const stored = field === 'pitch' ? macroPitchByte(value,relative) : value;
+  if (field !== 'pitch') {
+    const next = parseColumn(macro, field, row, value);
+    if (next === null) throw new Error(hasSign(macro, field, row) ? (field === 'pan' ? 'Pan takes a number from −127 (left) to +127 (right).' : (field === 'fine' ? 'Fine' : 'A REL step') + ' takes a number from −128 to +127.') : 'Enter a number from 0 to 255.');
+    return {existing: columnValue(macro, field, row), next};
+  }
+  const stored = macroPitchByte(value,relative);
   if (stored === null) throw new Error('Enter a pitch byte from 0 to 255 or a signed REL offset from −128 to +127.');
-  return {existing: field === 'noise' ? (currentMacro().noiseFreq?.[row]??0) : field === 'volume' ? currentMacro().volumes[row] : field === 'duty' ? currentMacro().duties[row] : currentMacro().pitches[row], next: stored};
+  return {existing: macro.pitches[row], next: stored};
 }
 
 function syncRow(row, voice) {
   const node = playingRow(row);
   if (!node) return;
   if (tab === 'sequence') {
-    const trigger = currentPattern().rows[row][voice];
+    const trigger = cellAt(row, voice);
     node.querySelector('[data-voice="' + voice + '"][data-field="base"]').value = trigger?.base != null ? trackerPitchLabel(trigger.base) : '';
     node.querySelector('[data-voice="' + voice + '"][data-field="macro"]').value = trigger?.macro != null ? digits(trigger.macro, 2) : '';
     node.querySelector('[data-voice="' + voice + '"][data-field="volume"]').value = hexVolume(trigger?.volume);
@@ -1817,11 +2072,8 @@ function syncRow(row, voice) {
     mode.textContent = macro.relative[row] ? 'REL' : 'ABS';
     mode.dataset.relative = macro.relative[row];
     node.querySelector('[data-field=pitch]').value = macro.relative[row] ? signed(macro.pitches[row]) : macro.pitches[row];
-    node.querySelector('[data-field=duty]').value = macro.duties[row];
-    node.querySelector('[data-field=volume]').value = macro.volumes[row];
-    const noise=node.querySelector('[data-field=noise]');
-    noise.value=macro.noiseFreq?.[row]??0;noise.title=Number(noise.value)?noiseFrequency(Number(noise.value)).toFixed(1)+' Hz LFSR clock':'0 = PWM only; 1–255 = 16 Hz–16 kHz';
-    node.querySelector('.duty-meter i').style.setProperty('--duty', macro.duties[row] / 2.55 + '%');
+    for(const input of node.querySelectorAll('.cell-input:not([data-field=pitch])'))input.value=columnText(macro,input.dataset.field,row);
+    syncColumnModes(node,macro,row);
   }
 }
 
@@ -1831,18 +2083,24 @@ function commitCell(input) {
   const voice = Number(input.dataset.voice);
   if (input.defaultValue === input.value) return;
   try {
+    if (tab === 'macro' && field === 'noise') {
+      const text=input.value.trim(), off=NO_NOISE.test(text), next=off?null:specifyCell(row,field,voice,text).next;
+      if (off ? noiseSwitch(currentMacro(),row) : true) update(()=>{
+        if(!off)writeColumn(columnMacros('noise'),'noise',row,next);
+        writeNoiseSwitch(columnMacros('noise'),[row],!off);
+      },false);
+    } else {
     const {existing, next} = specifyCell(row, field, voice, input.value.trim());
     const identical = tab === 'sequence'
       ? existing?.base === next?.base && existing?.macro === next?.macro && existing?.volume === next?.volume
       : existing === next;
-    if (!identical) {
+    if (!identical && tab === 'sequence') editCell(row, voice, next);
+    else if (!identical) {
       update(() => {
-        if (tab === 'sequence') currentPattern().rows[row][voice] = next;
-        else if (field === 'pitch') currentMacro().pitches[row] = next;
-        else if(field === 'duty') currentMacro().duties[row] = next;
-        else if(field === 'noise') (currentMacro().noiseFreq??=Array(STEPS).fill(0))[row]=next;
-        else currentMacro().volumes[row] = next;
+        if (field === 'pitch') currentMacro().pitches[row] = next;
+        else writeColumn(columnMacros(field),field,row,next);
       }, false);
+    }
     }
   } catch (error) {
     note(error.message);
@@ -1860,20 +2118,23 @@ function pasteGrid(input, text) {
   const start = Number(input.dataset.row);
   const voiceStart = Number(input.dataset.voice);
   const pastedField=input.dataset.field;
-  const offset = tab === 'sequence' ? voiceStart * 3 + seqFields.indexOf(input.dataset.field) : macroFields.indexOf(input.dataset.field);
+  const offset = tab === 'sequence' ? voiceStart * 3 + seqFields.indexOf(input.dataset.field) : macroFieldList().indexOf(input.dataset.field);
   const seq = tab === 'sequence';
   const entry = bankItems()[itemIndex()];
-  const staged = clone(entry);
+  const staged = seq ? new Map() : clone(entry);
+  const stage = pattern => staged.get(pattern) ?? staged.set(pattern, clone(project.patterns[pattern])).get(pattern);
   try {
     for (let y = 0; y < lines.length; y++) {
       const row = start + y;
-      if (row >= rowCount() || offset + lines[y].length > (seq ? VOICES.length*3 : 4)) throw new Error('The pasted cells do not fit in this sheet.');
+      if (row >= rowCount() || offset + lines[y].length > (seq ? VOICES.length*3 : macroFieldList().length)) throw new Error('The pasted cells do not fit in this sheet.');
       for (let x = 0; x < lines[y].length; x++) {
         const column = offset + x;
         const value = lines[y][x].trim();
         if (seq) {
           const voice = Math.floor(column / 3), field=seqFields[column%3];
-          const existing=staged.rows[row][voice];
+          const at=cellPlace(row,voice);
+          if(at.silent)throw new Error('Voice '+(voice+1)+' has ended at row '+row+' of this slot.');
+          const target=stage(at.pattern).rows[at.row], existing=target[voice];
           const empty=value === '' || /^(?:-+|[·.]+)$/.test(value);
           let parsed=null;
           if(!empty) {
@@ -1881,16 +2142,21 @@ function pasteGrid(input, text) {
             else if(field==='volume') parsed=parseInlineVolume(value);
             else {parsed=integer(value.replace(/^m/i,''));if(!inRange(parsed,0,project.macros.length-1))throw new Error('Unknown macro in pasted row '+row+'.');}
           }
-          staged.rows[row][voice]=editSequenceCell(existing,field,parsed);
+          target[voice]=editSequenceCell(existing,field,parsed);
         } else {
-          const field = macroFields[column];
+          const field = macroFieldList()[column];
+          if(field==='noise'){
+            const off=NO_NOISE.test(value);
+            if(!off)writeColumn([staged],field,row,specifyCell(row,field,0,value).next);
+            writeNoiseSwitch([staged],[row],!off);
+            continue;
+          }
           const {next} = specifyCell(row, field, 0, value);
-          if(field==='noise') (staged.noiseFreq??=Array(STEPS).fill(0))[row]=next;
-          else staged[field === 'pitch' ? 'pitches' : field === 'duty' ? 'duties' : 'volumes'][row] = next;
+          if(field==='pitch')staged.pitches[row]=next;else writeColumn([staged],field,row,next);
         }
       }
     }
-    update(() => { if(seq)Object.assign(entry,staged);else commitComponentValues(entry,staged); }, false);
+    update(() => { if(seq)for(const [pattern,cells] of staged)Object.assign(project.patterns[pattern],cells);else{if(staged.noise)writeNoiseSwitch(columnMacros('noise'),[],true);commitComponentValues(entry,staged);} }, false);
     renderGrid();
     keepRowVisible(start);
     const nextInput = playingRow(start)?.querySelector('[data-field="' + pastedField + '"][data-voice="' + voiceStart + '"]');
@@ -1910,7 +2176,7 @@ function updateButtons() {
 
 function changeVoiceCount(count){
   if(!Number.isInteger(count)||count<1||count>MAX_VOICES||count===VOICES.length)return;
-  const apply=()=>{resetTransport(false);update(()=>resizeProjectVoices(project,count));note('Voice count: '+count);};
+  const apply=()=>{resetTransport(false);orderClipboard=null;update(()=>resizeProjectVoices(project,count));note('Voice count: '+count);};
   if(count<VOICES.length&&project.patterns.some(p=>p.rows.some(r=>r.slice(count).some(c=>c!=null)))){
     $('voice-count').value=String(VOICES.length);
     openDialog('Remove voices?', '<p>Voices '+(count+1)+'–'+VOICES.length+' contain sequence data. Reducing the count removes those cells from all patterns. Undo restores them.</p><div class="dialog-actions"><button id="confirm-voices" class="button">Remove voices</button><button id="cancel-voices" class="button">Cancel</button></div>');
@@ -1927,6 +2193,7 @@ function syncVoiceLayout(){
     for(const bus of voiceBuses)bus.disconnect();
     for(const analyser of voiceAnalysers)analyser.disconnect();
     previewBus?.disconnect();previewAnalyser?.disconnect();
+    sequenceStereo?.disconnect();sequenceStereo=null;
     sequenceDestination=undefined;voiceBuses=[];voiceAnalysers=[];previewBus=undefined;previewAnalyser=undefined;
     VOICES=voiceLabels(count);
     for(let i=count;i<MAX_VOICES;i++)mutedVoices[i]=false;
@@ -2161,6 +2428,7 @@ function setVoiceHeads() {
     button.classList.toggle('voice-muted',voiceMuted(v));
     button.title=(voiceMuted(v)?'Unmute':'Mute')+' Voice '+(v+1);
   });
+  syncLaneTags();syncSlotVoices();
 }
 function refreshMixer() {
   syncVoiceGains();
@@ -2905,6 +3173,22 @@ function enableAudio() {
   }
 }
 
+// Panned voices arrive as separate left and right channels. Each pair goes through the same mute and
+// analyser as its voice. Only made once a song really pans something.
+let sequenceStereo=null;
+function stereoSequence(){
+  if(!sequenceStereo){
+    const count=VOICES.length;
+    sequenceStereo=audioContext.createChannelSplitter(count*2);
+    voiceBuses.forEach((bus,voice)=>{
+      const pair=audioContext.createChannelMerger(2);
+      sequenceStereo.connect(pair,voice,0);sequenceStereo.connect(pair,voice+count,1);
+      pair.connect(bus);
+    });
+  }
+  return sequenceStereo;
+}
+
 function disposeOscillators() {
   for (const {oscillator, gain} of [...audioVoices, ...auditionVoices].filter(Boolean)) {
     oscillator.stop();
@@ -2988,12 +3272,12 @@ function updateScopeRegisters() {
     value('pitch', sample?.pitch == null ? '---' : pitchLabel(sample.pitch));
     value('macro', sample?.macro == null ? '---' : macroId(sample.macro));
     value('step', sample?.step == null ? 'S–' : 'S' + formatStepNumber(sample.step));
-    value('duty', sample?.duty == null ? 'D–' : (sample.noiseFreq ? 'N'+sample.noiseFreq+' ' : '')+'D' + sample.duty);
+    value('duty', sample?.duty == null ? 'D–' : (sample.noiseFreq ? 'N'+(sample.noiseFreq-1)+' ' : '')+'D' + sample.duty);
     value('volume', sample?.volume == null ? 'V–' : 'V' + sample.volume);
     setAttr(card,'data-muted',muted);
     setValue(card,'title','Click to mute/unmute · Double-click to solo/unsolo · Voice ' + (voice+1) + (muted ? ' (muted)' : '') + (sample
       ? ' · pitch ' + pitchLabel(sample.pitch) + ' (effective ' + sample.pitch + ') · macro ' + macroId(sample.macro) +
-        ' · step ' + sample.step + ' · duty ' + sample.duty + '/255 · volume ' + (sample.volume ?? 255) + '/255' + (sample.noiseFreq ? ' · LFSR '+noiseFrequency(sample.noiseFreq).toFixed(1)+' Hz' : '') : ' · idle'));
+        ' · step ' + sample.step + ' · duty ' + sample.duty + '/255 · volume ' + (sample.volume ?? 255) + '/255' + (sample.pan === undefined ? '' : ' · pan ' + signed(sample.pan)) + (sample.fine ? ' · fine ' + signed(sample.fine) : '') + (sample.noiseFreq ? ' · LFSR '+noiseFrequency(sample.noiseFreq).toFixed(1)+' Hz' : '') : ' · idle'));
   });
 }
 
@@ -3142,7 +3426,7 @@ function replaceAuditionBuffer(voice) {
   auditionAhead[voice] = auditionState[voice] && {...auditionState[voice]};
   if (auditionAhead[voice]) {
     auditionStreams[voice] = new BufferedStream(audioContext, auditionDestination(voice), 1,
-      {lookahead:.12,timingHz:engineHz(project),chunkFrames:Math.max(1,Math.round(engineHz(project)*.05)),lead:.012});
+      {stereo:auditionDestination(voice),lookahead:.12,timingHz:engineHz(project),chunkFrames:Math.max(1,Math.round(engineHz(project)*.05)),lead:.012});
   }
 }
 
@@ -3273,7 +3557,7 @@ const audioCushion = new AudioCushion(matchMedia('(pointer: coarse)').matches);
 
 function pumpSequenceBuffer() {
   if (!sequenceStream) {
-    sequenceStream = new BufferedStream(audioContext, sequenceDestination, VOICES.length, {timingHz:engineHz(project)});
+    sequenceStream = new BufferedStream(audioContext, sequenceDestination, VOICES.length, {stereo:stereoSequence, timingHz:engineHz(project)});
     renderClock = copyClock(clock);
     renderCompareClock = copyClock(compareClock);
   }
@@ -3619,16 +3903,16 @@ function download(text, suffix, type) {
 
 function exportDialog() {
   openDialog('Export project', `<div class="options-list">
-    <button class="button" id="export-json"><span>Project JSON</span><span class="option-note">Shared component arrays and editable project</span></button>
+    <button class="button" id="export-json"><span>Project JSON</span><span class="option-note">The project, small and editable. Opens in this version or newer</span></button>
     <button class="button" id="export-legacy-json"><span>Legacy JSON</span><span class="option-note">Flattened macro arrays for older trackers</span></button>
     <button class="button" id="export-shared-h"><span>Shared C header</span><span class="option-note">Macro component pointers and sequence bytes</span></button>
     <button class="button" id="export-h"><span>Legacy C header</span><span class="option-note">Inline macro arrays and sequence bytes</span></button>
   </div><p>The C header contains the data, the engine clock, per-macro rate divisors and groove timing settings, and the loop and trigger conventions.</p>`);
   $('export-json').addEventListener('click', () => {
-    download(JSON.stringify(packProject(project), null, 2) + '\n', '.json', 'application/json');
+    download(tidyJSON(compactProject(project)) + '\n', '.json', 'application/json');
     $('dialog').close();
   });
-  $('export-legacy-json').addEventListener('click',()=>{download(JSON.stringify(project,null,2)+'\n','-legacy.json','application/json');$('dialog').close();});
+  $('export-legacy-json').addEventListener('click',()=>{download(tidyJSON(withOldNoise(project))+'\n','-legacy.json','application/json');$('dialog').close();});
   $('export-shared-h').addEventListener('click',()=>{download(cHeader(project,{shared:true}),'_tracker_shared.h','text/plain');$('dialog').close();});
   $('export-h').addEventListener('click', () => {
     download(cHeader(project), '_tracker.h', 'text/plain');
@@ -3657,7 +3941,7 @@ $('tracker').addEventListener('focusin', event => {
   const target = event.target.closest('[data-row]');
   if (!target) return;
   const voice = target.dataset.voice === undefined ? undefined : Number(target.dataset.voice);
-  if(tab==='macro'&&macroCursorFields.includes(target.dataset.field))macroField=target.dataset.field;
+  if(tab==='macro'&&macroCursorFields().includes(target.dataset.field))macroField=target.dataset.field;
   selectRow(Number(target.dataset.row), voice, true);
 });
 
@@ -3665,10 +3949,14 @@ $('tracker').addEventListener('click', event => {
   if(event.target.closest('.neighbor-row'))return;
   const voiceHeader = event.target.closest('[data-header-voice]');
   if (voiceHeader) {toggleVoiceMute(Number(voiceHeader.dataset.headerVoice)); return;}
+  const whole = event.target.closest('[data-whole-column]');
+  if (whole) return whole.dataset.wholeColumn==='noise-switch'?toggleWholeNoise():toggleWholeColumn(whole.dataset.wholeColumn);
   const target = event.target.closest('button[data-row]');
   if (!target) return;
   const row = Number(target.dataset.row);
   selectRow(row);
+  if (target.matches('.noise-switch')) return toggleNoise(row);
+  if (target.dataset.column) return toggleColumnMode(target.dataset.column,row);
   if (target.dataset.field === 'mode') {
     macroField='mode';
     if(!macroEdit)return;
@@ -3706,6 +3994,12 @@ $('tracker').addEventListener('keydown', event => {
   const seq = tab === 'sequence';
   if(!seq&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.isComposing&&target.matches('[data-row]')){
     if(event.code==='Space'){event.preventDefault();if(!event.repeat)toggleMacroEdit();return;}
+    if(macroEdit&&event.key.toLowerCase()==='n'&&target.dataset.field==='noise'){
+      event.preventDefault();commitCell(target);toggleNoise(Number(target.dataset.row));return;
+    }
+    if(macroEdit&&event.key.toLowerCase()==='r'&&fullMacro()&&MACRO_COLUMNS[target.dataset.field]){
+      event.preventDefault();commitCell(target);toggleColumnMode(target.dataset.field,Number(target.dataset.row));return;
+    }
     if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){
       event.preventDefault();
       if(macroEdit&&target.matches('.cell-input'))commitCell(target);
@@ -3714,8 +4008,8 @@ $('tracker').addEventListener('keydown', event => {
         if(macroEdit)focusMacroCell(row,target.dataset.field||macroField);
         else selectRow(row,undefined,true);
       }else if(macroEdit){
-        const index=macroCursorFields.indexOf(target.dataset.field||macroField);
-        focusMacroCell(row,macroCursorFields[Math.max(0,Math.min(macroCursorFields.length-1,index+(event.key==='ArrowLeft'?-1:1)))]);
+        const fields=macroCursorFields(),index=fields.indexOf(target.dataset.field||macroField);
+        focusMacroCell(row,fields[Math.max(0,Math.min(fields.length-1,index+(event.key==='ArrowLeft'?-1:1)))]);
       }else{
         const next=Math.max(0,Math.min(project.macros.length-1,macroIndex+(event.key==='ArrowLeft'?-1:1)));
         if(next!==macroIndex)selectItem(next);
@@ -3745,16 +4039,16 @@ $('tracker').addEventListener('keydown', event => {
       event.preventDefault();if(event.repeat)return;
       const row=Number(target.dataset.row),voice=Number(target.dataset.voice);
       const value=/^[0-9a-f]$/i.test(event.key)?parseInlineVolume(event.key):null;
-      const next=editSequenceCell(currentPattern().rows[row][voice],'volume',value);
-      update(()=>{currentPattern().rows[row][voice]=next;},false);
+      const next=editSequenceCell(cellAt(row,voice),'volume',value);
+      editCell(row,voice,next);
       syncRow(row,voice);for(const cell of playingRow(row).querySelectorAll('[data-voice="'+voice+'"]'))cell.defaultValue=cell.value;
       if(value!==null)focusSequenceCell(Math.min(row+1,rowCount()-1),voice,'volume');
       return;
     }
     if (noteEdit && target.matches('[data-field=macro]') && ['Delete','Backspace'].includes(event.key)) {
       event.preventDefault();const row=Number(target.dataset.row),voice=Number(target.dataset.voice);
-      const cell=currentPattern().rows[row][voice];
-      if (cell?.macro != null) update(()=>{cell.macro=null;},false);
+      const cell=cellAt(row,voice);
+      if (cell?.macro != null) editCell(row,voice,{...cell,macro:null});
       syncRow(row,voice);return;
     }
     if (target.matches('.cell-input') && ['ArrowLeft','ArrowRight'].includes(event.key)) {
@@ -3986,8 +4280,8 @@ document.addEventListener('keydown', event => {
       const next=Math.max(0,Math.min(rowCount()-1,selected+(event.key==='ArrowUp'?-1:1)));
       if(macroEdit)focusMacroCell(next,macroField);else selectRow(next,undefined,true);
     }else if(macroEdit){
-      const next=Math.max(0,Math.min(macroCursorFields.length-1,macroCursorFields.indexOf(macroField)+(event.key==='ArrowLeft'?-1:1)));
-      focusMacroCell(selected,macroCursorFields[next]);
+      const fields=macroCursorFields(),next=Math.max(0,Math.min(fields.length-1,fields.indexOf(macroField)+(event.key==='ArrowLeft'?-1:1)));
+      focusMacroCell(selected,fields[next]);
     }else{
       const next=Math.max(0,Math.min(project.macros.length-1,macroIndex+(event.key==='ArrowLeft'?-1:1)));
       if(next!==macroIndex)selectItem(next);

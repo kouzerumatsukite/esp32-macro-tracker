@@ -8,6 +8,13 @@ static void open_order_entry(Player *p) {
   p->rows_left = pattern->rows;
   p->empty_rows = 0;
   p->row = 0;
+  p->groove = p->song->groove;
+  p->groove_count = p->song->groove_count;
+  const uint32_t own = p->song->slot_grooves ? p->song->slot_grooves[p->order_index] : 0;
+  if (own) {
+    p->groove = p->song->data + (own & 0xFFFFFFu) - 1;
+    p->groove_count = (own >> 24) + 1u;
+  }
 }
 
 void player_volume(Player *p, uint32_t percent) {
@@ -31,6 +38,8 @@ void player_start(Player *p, const Song *song, uint32_t rate_num, uint32_t rate_
   player_volume(p, volume_percent);
   for (uint32_t i = 0; i < MAX_VOICES; ++i) {
     p->v[i].inline_volume = 15;
+    p->v[i].duty = 128;
+    p->v[i].level = 255;
     p->v[i].lfsr = (uint16_t)(0x7fffu ^ i);
     p->v[i].osc_pitch = PITCH_MIN - 1;
   }
@@ -40,9 +49,9 @@ void player_start(Player *p, const Song *song, uint32_t rate_num, uint32_t rate_
 // Tempo 150 = exactly frames_per_row ticks; others spread the fraction over whole ticks.
 static HOT uint32_t next_row_frames(Player *p) {
   uint32_t speed = p->frames_per_row;
-  if (p->song->groove_count && !p->ended) {
-    const uint32_t i = p->row % p->song->groove_count;
-    speed = ((p->song->groove[i >> 2] >> ((i & 3u) * 8u)) & 255u) + 1u;
+  if (p->groove_count && !p->ended) {
+    const uint32_t i = p->row % p->groove_count;
+    speed = ((p->groove[i >> 2] >> ((i & 3u) * 8u)) & 255u) + 1u;
   }
   const uint32_t ideal = speed * 150u;
   if (ideal <= p->tempo) { p->tempo_debt = 0; return 1; }
@@ -74,9 +83,12 @@ static HOT void next_row(Player *p) {
       const uint32_t span = m->span;
       v->macro = m->data;
       v->noise_data = m->noise;
+      v->extra = m->extra;
+      v->from_duty = v->duty; v->from_level = v->level; v->from_noise = v->noise_freq; v->from_pan = v->pan; v->from_fine = v->fine;
       v->loopstart = (uint16_t)span;
       v->loopend = (uint16_t)(span >> 16);
       v->divisor = (uint8_t)m->divisor;
+      if (m->divisor & 256u) v->phase = 0;
       v->base = (uint8_t)e;
       v->step = 0;
       v->hold = 0;
@@ -104,6 +116,12 @@ void player_rain(Player *p, uint32_t *row) {
   for (uint32_t w = 0; w < 4u; ++w) { row[w] = p->rain[w]; p->rain[w] = 0; }
 }
 
+// A value from before the trigger plus a signed byte.
+static HOT uint32_t change(uint32_t from, uint32_t byte) {
+  const int32_t value = (int32_t)from + (int8_t)byte;
+  return (uint32_t)(value < 0 ? 0 : value > 255 ? 255 : value);
+}
+
 HOT void player_tick(Player *p) {
   if (!p->row_frames || p->frame_in_row >= p->row_frames) next_row(p);
   ++p->frame_in_row;
@@ -113,13 +131,42 @@ HOT void player_tick(Player *p) {
     if (!v->macro) continue;
     const uint32_t s = v->macro[v->step];
     int32_t pitch = (int32_t)(s & 255u);
-    if (s >> 24) pitch = (int32_t)v->base + (int8_t)pitch;
+    uint32_t duty = s >> 8 & 255u, level = s >> 16 & 255u, noise = 0;
+    int32_t pan = 0, fine = 0;
+    if (s & 1u << 28) {
+      const int32_t value = (int32_t)(v->noise_data[v->step >> 2] >> ((v->step & 3u) * 8u) & 255u);
+      noise = (uint32_t)value + 1u;
+      if (s & 1u << 27) {                              // REL: a change of the noise there was, if any
+        const int32_t next = v->from_noise + (int8_t)value;
+        noise = !v->from_noise ? 0 : next < 1 ? 1 : next > 256 ? 256 : (uint32_t)next;
+      }
+    }
+    if (s >> 24 & 7u) {                                // some of it is relative
+      if (s & 1u << 24) pitch = (int32_t)v->base + (int8_t)pitch;
+      if (s & 1u << 25) duty = change(v->from_duty, duty);
+      if (s & 1u << 26) level = (2u * v->from_level * level + 255u) / 510u;
+    }
+    if (v->extra) {
+      const uint32_t x = v->extra[v->step];
+      pan = (int8_t)x + (x & 1u << 16 ? v->from_pan : 0);
+      if (pan > 127) pan = 127;
+      if (pan < -127) pan = -127;
+      fine = (int32_t)x >> 24;
+      if (x & 1u << 18) { fine += v->from_fine; if (fine > 127) fine = 127; if (fine < -128) fine = -128; }
+      if (!v->hold) {
+        if (x & 1u << 17) v->phase = 0;
+        v->phase += (x >> 8 & 255u) << 24;
+      }
+    }
     v->pitch = (int16_t)pitch;
-    v->duty = (uint8_t)(s >> 8);
-    v->noise_freq = v->noise_data ? (uint8_t)(v->noise_data[v->step >> 2] >> ((v->step & 3u)*8u)) : 0;
+    v->duty = (uint8_t)duty;
+    v->level = (uint8_t)level;
+    v->noise_freq = (uint16_t)noise;
+    v->pan = (int8_t)pan;
+    v->fine = (int8_t)fine;
     // round(volume * inline / 15)
-    const uint32_t vi = ((s >> 16) & 255u) * v->inline_volume;
-    v->volume = v->inline_volume == 15u ? (uint8_t)(s >> 16) : (uint8_t)((vi * 2u + 15u) * 34953u >> 20);
+    const uint32_t vi = level * v->inline_volume;
+    v->volume = v->inline_volume == 15u ? (uint8_t)level : (uint8_t)((vi * 2u + 15u) * 34953u >> 20);
     draw_voice(p, v);
     if (++v->hold >= v->divisor) {
       v->hold = 0;
@@ -130,14 +177,35 @@ HOT void player_tick(Player *p) {
 
 // ---- Voices (the same band-limited PWM as PwmRenderer in dist/audio-buffer.mjs) ---------------
 
+#if SIDES == 1
+// One output: a panned voice is the average of its two sides.
+static HOT uint32_t height(const Voice *v, int32_t unit) {
+  const uint32_t amp = (uint32_t)unit * v->volume;
+  if (!v->pan) return amp;
+  return (amp >> 9) * (256u + (uint32_t)(127 - (v->pan < 0 ? -v->pan : v->pan)) * 256u / 127u);
+}
+#else
+#define height(v, unit) ((uint32_t)(unit) * (v)->volume)
+#endif
+
 static HOT void render_voice(Voice *v, int32_t *mix, uint32_t count, int32_t unit) {
   if (!v->macro) return;
-  if (v->pitch != v->osc_pitch) {
+  if (v->pitch != v->osc_pitch || v->fine != v->osc_fine) {
     const PitchStep *s = &pitch_steps[v->pitch - PITCH_MIN];
     v->osc_pitch = v->pitch;
     v->inc = s->inc;
     v->osc_recip = (uint16_t)s->recip_shift;
     v->osc_shift = (uint8_t)(s->recip_shift >> 16);
+    v->osc_fine = v->fine;
+    if (v->fine) {                                       // 1/256 of the way to the next pitch, up or down
+      const int32_t up = v->fine > 0 ? v->pitch < PITCH_MAX : v->pitch == PITCH_MIN;
+      const int32_t gap = (int32_t)(s[up ? 1 : -1].inc - s->inc);
+      uint32_t shift = 0, short_inc = s->inc + (uint32_t)((gap < 0 ? -gap : gap) * v->fine / 256);
+      v->inc = short_inc;
+      while (short_inc >> 16) { short_inc >>= 1; ++shift; }
+      v->osc_shift = (uint8_t)shift;
+      v->osc_recip = (uint16_t)((1u << 30) / short_inc);
+    }
   }
   const uint32_t inc = v->inc;
   uint32_t phase = v->phase;
@@ -149,7 +217,7 @@ static HOT void render_voice(Voice *v, int32_t *mix, uint32_t count, int32_t uni
     }
     uint32_t np = v->noise_phase, ni = v->noise_inc, state = v->lfsr;
     const uint32_t threshold = d * 0x01010101u;
-    const uint32_t amp = (uint32_t)unit * v->volume;
+    const uint32_t amp = height(v, unit);
     const int32_t dc = (int32_t)(((amp >> 11) * d * 257u) >> 6);
     for (int32_t *end = mix + count; mix < end; ++mix, phase += inc) {
       *mix += ((d == 255u || phase < threshold) && (state & 1u) ? (int32_t)amp : 0) - dc;
@@ -163,7 +231,7 @@ static HOT void render_voice(Voice *v, int32_t *mix, uint32_t count, int32_t uni
   if (d == 0 || d == 255u || !v->volume) { v->phase = phase + inc * count; return; }
 
   const uint32_t threshold = d * 0x01010101u;            // duty / 255 of a cycle
-  const uint32_t amp = (uint32_t)unit * v->volume;       // height of the pulse, below 2^27
+  const uint32_t amp = height(v, unit);                  // below 2^27
   const int32_t high = (int32_t)(((amp >> 11) * (255u - d) * 257u) >> 5);
   const int32_t low = high - (int32_t)amp;
   const uint32_t half = amp >> 11, recip = v->osc_recip, shift = v->osc_shift, two = inc * 2u;
@@ -188,19 +256,38 @@ static HOT void render_voice(Voice *v, int32_t *mix, uint32_t count, int32_t uni
   v->phase = phase;
 }
 
-HOT void player_render(Player *p, int32_t *mix, uint32_t count) {
-  for (uint32_t i = 0; i < count; ++i) mix[i] = 0;
-  while (count) {
+HOT void player_render(Player *p, int32_t mix[SIDES][AUDIO_BLOCK], uint32_t count) {
+  uint32_t at = 0;
+#if SIDES == 2
+  static int32_t one[AUDIO_BLOCK];                     // a panned voice on its own
+#endif
+  for (uint32_t i = 0; i < count; ++i) mix[0][i] = 0;
+  while (at < count) {
     if (!p->samples_left) {
       player_tick(p);
       p->samples_left = p->tick_samples;
       p->rem_acc += p->tick_rem;
       if (p->rem_acc >= p->hz_milli) { p->rem_acc -= p->hz_milli; ++p->samples_left; }
     }
-    const uint32_t n = count < p->samples_left ? count : p->samples_left;
-    for (uint32_t i = 0; i < p->voices; ++i) render_voice(&p->v[i], mix, n, p->unit);
-    mix += n;
-    count -= n;
+    const uint32_t n = count - at < p->samples_left ? count - at : p->samples_left;
+#if SIDES == 1
+    for (uint32_t i = 0; i < p->voices; ++i) render_voice(&p->v[i], mix[0] + at, n, p->unit);
+#else
+    // Voices in the center are the same on both sides: mix them once, copy, then add the others.
+    int32_t *left = mix[0] + at, *right = mix[1] + at;
+    for (uint32_t i = 0; i < p->voices; ++i) if (!p->v[i].pan) render_voice(&p->v[i], left, n, p->unit);
+    for (uint32_t i = 0; i < n; ++i) right[i] = left[i];
+    for (uint32_t i = 0; i < p->voices; ++i) {
+      Voice *v = &p->v[i];
+      if (!v->pan || !v->macro) continue;
+      for (uint32_t k = 0; k < n; ++k) one[k] = 0;
+      render_voice(v, one, n, p->unit);
+      const int32_t near = 127 - (v->pan < 0 ? -v->pan : v->pan), part = near * 256 / 127;   // of 256
+      int32_t *full = v->pan < 0 ? left : right, *less = v->pan < 0 ? right : left;
+      for (uint32_t k = 0; k < n; ++k) { full[k] += one[k]; less[k] += (one[k] >> 8) * part; }
+    }
+#endif
+    at += n;
     p->samples_left -= n;
   }
 }

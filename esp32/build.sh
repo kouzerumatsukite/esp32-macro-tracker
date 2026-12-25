@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the bare-metal ESP32 player.   ./build.sh [song.json ...]
-# No songs given: every built-in example. Options: IDAC=1 (internal DAC)  OUTPUT_DAC=1 (I2S module)  VOLUME=100  LED="-DLED_PIN=5 -DLED_ON=0"  OLED=0
+# No songs given: every built-in example. Options: STEREO=1 (right side on GPIO27 and 14)  IDAC=1 (internal DAC)  OUTPUT_DAC=1 (I2S module)  VOLUME=100  LED="-DLED_PIN=5 -DLED_ON=0"  OLED=0  PDM_TABLE=0 (1-bit output bit by bit)
 # Needs node, esptool, and xtensa-esp32-elf-gcc (from ESP-IDF, PlatformIO or the Arduino ESP32 core).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; shared="$here/../esp8266"; out="${OUT_DIR:-$here/build}"
@@ -12,10 +12,11 @@ if ! command -v "${XTENSA32_CC:-xtensa-esp32-elf-gcc}" >/dev/null; then
 fi
 cc="${XTENSA32_CC:-xtensa-esp32-elf-gcc}"
 mkdir -p "$out"
-node "$shared/tools/songs-to-c.mjs" "$out" "$@"
+two=0; for option in "${STEREO:-0}" "${IDAC:-0}" "${OUTPUT_DAC:-0}"; do if [ "$option" = 1 ]; then two=1; fi; done
+SIDES=$((1 + two)) node "$shared/tools/songs-to-c.mjs" "$out" "$@"
 flags=(-Os -std=gnu11 -Wall -Wextra -mlongcalls -mtext-section-literals -ffreestanding -fno-builtin
   -ffunction-sections -fdata-sections -I"$here/src" -I"$shared/src" -DESP32=1
-  -DOUTPUT_DAC="${OUTPUT_DAC:-0}" -DOUTPUT_IDAC="${IDAC:-0}" -DVOLUME="${VOLUME:-$([ "${IDAC:-0}" = 1 ] && echo 100 || echo 250)}" -DOLED="${OLED:-1}" -DRAIN="${RAIN:-2}" -DOLED_KHZ="${OLED_KHZ:-400}" ${LED:-} ${PINS:-})
+  -DSTEREO="${STEREO:-0}" -DOUTPUT_DAC="${OUTPUT_DAC:-0}" -DPDM_TABLE="${PDM_TABLE:-1}" -DOUTPUT_IDAC="${IDAC:-0}" -DVOLUME="${VOLUME:-$([ "${IDAC:-0}" = 1 ] && echo 100 || echo 250)}" -DOLED="${OLED:-1}" -DRAIN="${RAIN:-2}" -DOLED_KHZ="${OLED_KHZ:-400}" ${LED:-} ${PINS:-})
 objects=()
 for f in "$here"/src/{boot32,audio32,oled_port32}.c "$shared"/src/{main,encode,oled,font}.c "$out/songs.c"; do
   "$cc" "${flags[@]}" -c "$f" -o "$out/$(basename "$f" .c).o"; objects+=("$out/$(basename "$f" .c).o")
