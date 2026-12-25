@@ -7,6 +7,7 @@ import {examples,uploadedExamples,initialProject} from '../dist/examples.mjs';
 // Only audit the uploaded modules as source data here. The site loads a
 // composition module after its user selects a card, never on catalog open.
 const expected=[
+ ['tin-can-telephone','Tin Can Telephone','tinCanTelephone','de45bf3178b49074263ebf19f78270774fca3f41a616096357ac9c231208a72a'],
  ['marble-run','Marble Run','marbleRun','58a434b8528c5438ca0cbed88e26486d6167e327fb0a8d288805c10eb4049f7f'],
  ['kouzy-theme',"Peek! (Kouzy's Theme)",'kouzyTheme','d32f0a249b853704b73d664fad8c0c601d9712d54a88272d75deb99edd1ae277'],
  ['no-bar-twice','No Bar Twice','noBarTwice','bb774cfbb88b7e47c47c4647c031cae7f2a48c8769910a1ee93643882532bdc6'],

@@ -234,6 +234,16 @@ export const EXAMPLE_CATALOG = Object.freeze({
       "13 gated macros"
     ]
   },
+  "tin-can-telephone": {
+    "creator": "Claude",
+    "added": "2026-12-25T23:20:00+08:00",
+    "meta": [
+      "240 Hz",
+      "13 slots",
+      "8 voices",
+      "Stereo"
+    ]
+  },
   "small-warm-room": {
     "creator": "Claude",
     "added": "2026-12-25T02:51:05+08:00",
