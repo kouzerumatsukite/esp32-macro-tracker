@@ -48,6 +48,10 @@ The tracker plays stereo. So does the chip player with `STEREO=1` or `IDAC=1` on
 
 Two voices with the same note, one far left and one far right, are heard as one sound without a place when their waves start at different points. Give both macros an ABS phase in step 0, 0 on the left and 64 (a quarter wave) on the right, and leave the other steps at REL +0. A slow fine pitch swing of a few units, opposite on both sides and back at the start when the macro loops, keeps it alive. A quarter wave also survives on one speaker: the sum of both is 3 dB quieter than two equal waves, where half a wave (128) would lose the note itself. *Overture for a Small Fox* does this wherever a player rests; macros ending in “left ear” and “right ear”. The idea is Kouzy's.
 
+## A place around your head
+
+One voice per ear again, but now as a real head hears it: the ear on the far side gets the sound up to 0.66 ms later and quieter. Later is a phase that depends on the note: delay × frequency × 256, so 0.66 ms at A-3 (220 Hz) is 37. Louder on one side alone stays on a line between the speakers; both together sit outside of the head in headphones. It works best below about 700 Hz. *Paws Around You* walks its whole bass line around the listener this way, and ends with two notes a quarter wave apart that turn until they are one.
+
 ## Data
 
 Optional fields of a macro, each with 256 entries: `dutyRelative`, `volumeRelative`, `noise`, `noiseOn`, `noiseRelative`, `pan`, `panRelative`, `phase`, `phaseRelative` (missing = all REL), `fine`, `fineRelative`. Pan and fine are two's complement bytes, like REL pitches. With shared components, an ABS/REL list belongs to its column: a pool entry is then `{"values": […], "relative": […], "on": […]}` with only the lists it needs (`on` is the noise switch), and `pan`, `phase` and `fine` have pools of their own.
