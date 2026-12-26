@@ -64,9 +64,9 @@ static void report(const char *when) {
     const Song *s = files_song(i);
     if (!s) { printf("%snull", turn ? "," : ""); continue; }
 #define AT(p) (long)(s->p ? s->p - s->data : -1)
-    printf("%s{\"i\":%u,\"name\":\"%s\",\"at\":[%ld,%ld,%ld,%ld,%ld,%ld,%ld],\"n\":[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u]", turn ? "," : "", i, s->name,
+    printf("%s{\"i\":%u,\"name\":\"%s\",\"at\":[%ld,%ld,%ld,%ld,%ld,%ld,%ld],\"n\":[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u]", turn ? "," : "", i, s->name,
       AT(bytes), AT(macros), AT(patterns), AT(order), AT(groove), AT(slot_grooves), AT(mix),
-      s->curves_at, s->notes_at, s->order_count, s->voices, s->hz_milli, s->frames_per_row, s->tempo, s->seconds, s->unit, s->groove_count);
+      s->curves_at, s->notes_at, s->order_count, s->voices, s->hz_milli, s->frames_per_row, s->tempo, s->seconds, s->unit, s->groove_count,s->wide);
     uint32_t sum = 0;
     for (const uint32_t *w = s->data; w < (const uint32_t *)s->name; ++w) sum = sum * 31u + *w;
     printf(",\"sum\":%u}", sum);

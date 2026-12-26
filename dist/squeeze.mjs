@@ -8,26 +8,29 @@ const width = range => 32 - Math.clz32(range);                         // bits f
 export const LENGTHS = [0, 1, 2, 4, 8, 16, 32, 64];                    // 0: the next byte holds the length - 1
 export const HOLD = 0, RAMP = 1, DELTA = 1, PLAIN = 8, RAW = 16, SMALL = 17, TABLE = 30, END = 31;   // DELTA and PLAIN + bits per step
 export const SMALL_STEPS = [[1, -1], [2, -2], [2, -1], [2, -3], [3, -4], [3, -7], [4, -8], [1, 0], [2, 0], [3, 0], [3, -3], [5, -16], [1, -2]];   // [bits, lowest change]
-const lengthCode = LENGTHS.reduce((map, n, i) => map.set(n, i), new Map());
+const lengthCode = LENGTHS.reduce((map, n, i) => map.set(n, i), new Map()), HEADS = Array.from({length: 257}, (_, n) => lengthCode.has(n) ? 1 : 2);
 
 function segments(values, from, to) {
-  const n = to - from, cost = Array(n + 1).fill(Infinity), how = []; cost[0] = 0;
+  // cost[i]: the fewest bytes for the first i steps; how[i]: the last segment of that, and where it begins.
+  const n = to - from, cost = new Float64Array(n + 1).fill(Infinity), start = new Int32Array(n + 1), how = Array(n + 1); cost[0] = 0;
+  let here = 0, end = 0;
+  const offer = (price, code, bits, base, coded) => {if (price < cost[end]) {cost[end] = price; start[end] = here; how[end] = (code << 16 | bits << 9 | base + 256) * 2 + (coded ? 1 : 0);}};
   for (let i = 0; i < n; i++) {
-    let low = 127, high = -128, least = 255, most = 0;
+    let low = 127, high = -128, least = 255, most = 0; here = i;
     for (let length = 1; i + length <= n && length <= 256; length++) {
       const k = from + i + length - 1, value = values[k], step = signed(value - values[k - 1]);
-      low = Math.min(low, step); high = Math.max(high, step); least = Math.min(least, value); most = Math.max(most, value);
-      const head = cost[i] + (lengthCode.has(length) ? 1 : 2), bytes = bits => Math.ceil(length * bits / 8);
-      const offer = (extra, code, bits, base, coded) => {if (head + extra < cost[i + length]) {cost[i + length] = head + extra; how[i + length] = {from: i, code, bits, base, coded};}};
-      if (!low && !high) {offer(0, HOLD, 0, 0); continue;}
-      if (low === high) {offer(1, RAMP, 0, low, true); continue;}
-      SMALL_STEPS.forEach(([bits, base], s) => {if (low >= base && high < base + (1 << bits)) offer(bytes(bits), SMALL + s, bits, base);});
-      const change = width(high - low), range = width(most - least);
-      if (change < 8) offer(1 + bytes(change), DELTA + change, change, low, true);
-      if (range < 8) offer(1 + bytes(Math.max(1, range)), PLAIN + Math.max(1, range), Math.max(1, range), least, true); else offer(length, RAW, 8, 0);
+      if (step < low) low = step; if (step > high) high = step; if (value < least) least = value; if (value > most) most = value;
+      const head = cost[i] + HEADS[length]; end = i + length;
+      if (!low && !high) {offer(head, HOLD, 0, 0); continue;}
+      if (low === high) {offer(head + 1, RAMP, 0, low, true); continue;}
+      if (high - low < 32) for (let s = 0; s < SMALL_STEPS.length; s++) {const small = SMALL_STEPS[s], base = small[1]; if (low >= base && high < base + (1 << small[0])) offer(head + (length * small[0] + 7 >> 3), SMALL + s, small[0], base);}
+      const change = width(high - low), range = Math.max(1, width(most - least));
+      if (change < 8) offer(head + 1 + (length * change + 7 >> 3), DELTA + change, change, low, true);
+      if (range < 8) offer(head + 1 + (length * range + 7 >> 3), PLAIN + range, range, least, true); else offer(head + length, RAW, 8, 0);
     }
   }
-  const list = []; for (let i = n; i; i = how[i].from) list.unshift({...how[i], length: i - how[i].from});
+  const list = []; for (let i = n; i; i = start[i]) {const what = how[i] >> 1; list.push({from: start[i], length: i - start[i], code: what >> 16, bits: what >> 9 & 15, base: (what & 511) - 256, coded: how[i] & 1});}
+  list.reverse();
   const out = [];
   for (const {from: i, code, bits, base, coded, length} of list) {
     const l = lengthCode.get(length); out.push(code << 3 | (l ?? 0)); if (l === undefined) out.push(length - 1);
@@ -73,8 +76,9 @@ export function packCurve(list, loopstart) {
 // in this pattern is left out. Kind 7 is a run of empty rows, or "play n events from there", which never points at another one.
 export const TRIGGER_ALL = 0, TRIGGER = 1, AGAIN_BASE_VOLUME = 2, AGAIN_BASE = 3, AGAIN = 4, BASE = 5, VOLUME = 6, OTHER = 7;
 export const LONG_REST = 30, BORROW = 31;
-export function noteTokens(rows) {
-  const tokens = [], known = []; let empty = 0;
+// wide: more macros than a byte can count, so each number takes two.
+export function noteTokens(rows, wide = false) {
+  const number = macro => wide ? [macro & 255, macro >> 8] : [macro], tokens = [], known = []; let empty = 0;
   const rest = () => {for (; empty; empty -= Math.min(empty, 256)) tokens.push(empty < LONG_REST ? [OTHER << 5 | empty] : [OTHER << 5 | LONG_REST, Math.min(empty, 256) - 1]);};
   for (const row of rows) {
     const events = [];
@@ -84,7 +88,7 @@ export function noteTokens(rows) {
       if (cell.volume != null) v.volume = cell.volume;
       if (cell.macro != null) {
         const base = cell.base ?? 0, again = v.macro === cell.macro;
-        if (!again) events.push(volume === null ? [TRIGGER << 5 | voice, cell.macro, base] : [TRIGGER_ALL << 5 | voice, cell.macro, base, volume]);
+        if (!again) events.push(volume === null ? [TRIGGER << 5 | voice, ...number(cell.macro), base] : [TRIGGER_ALL << 5 | voice, ...number(cell.macro), base, volume]);
         else if (volume !== null) events.push([AGAIN_BASE_VOLUME << 5 | voice, base, volume]);
         else events.push(v.base === base ? [AGAIN << 5 | voice] : [AGAIN_BASE << 5 | voice, base]);
         v.macro = cell.macro; v.base = base;

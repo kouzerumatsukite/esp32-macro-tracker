@@ -9,7 +9,7 @@ A browser-based four-voice PWM music workstation inspired by classic trackers, b
 ## Features
 
 - Four independent voices, sequence patterns, song order, loop bounds and a synchronized rainfall pitch visualization.
-- 256-step pitch and duty macros with looping, relative and absolute pitch, release macros and per-voice volume.
+- Pitch and duty macros of up to 16,384 steps, up to 1,024 in a project with Expert limits ([docs/huge-macros.md](docs/huge-macros.md)), with looping, relative and absolute pitch, release macros and per-voice volume.
 - A Mixer tab with volume, pan, name, level meter, mute and solo for each voice.
 - A 60 Hz macro clock independent of sequence speed and tempo; 8-bit pitch wraps across 64 semitones (four fine steps per semitone).
 - Keyboard note entry, live macro audition, undo/redo, Auto Macro, Follow-mode, per-voice mute, four individual scopes above the editor, and the summed mix with registers above Rainfall.

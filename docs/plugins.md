@@ -39,6 +39,17 @@ The tracker works without any. The only kind so far is an importer: it opens fil
 
 `examples` is optional: songs that belong to the plugin. While the plugin is there, the tracker shows them in Examples next to its own. Each file is a project file, with its song notes inside. They are not part of the tracker, its license or the ready-made player firmware.
 
+`options` is optional too: choices for people who want another conversion than the usual one. The tracker shows them under *Expert conversion* in the Open window, and again after an import. The first choice of each is the usual one.
+
+```json
+"options": [{
+  "id": "samples",
+  "name": "Samples",
+  "help": "One sentence that explains it",
+  "choices": [{"id": "pulse", "name": "Pulses and noise (usual)"}, {"id": "wave", "name": "As they are"}]
+}]
+```
+
 `worker` is a file next to `plugin.json`: one ES module without imports. A new `version` makes browsers load it again.
 
 ## What they say to each other
@@ -46,7 +57,8 @@ The tracker works without any. The only kind so far is an importer: it opens fil
 The worker is started for one file and stopped after its answer. It gets
 
 ```js
-{api: 1, name: 'song.ftm', bytes: ArrayBuffer, song: 2}   // song: only after the question below
+{api: 1, name: 'song.ftm', bytes: ArrayBuffer, song: 2, options: {samples: 'wave'}}
+// song: only after the question below. options: only what differs from the usual choices, or nothing at all
 ```
 
 and answers with one of

@@ -1,6 +1,7 @@
+import {ensureMacroBudget} from './macro-budget.mjs';
 import {hasSharedComponents,packMacroComponents,expandMacroComponents} from './macro-components.mjs';
 // Bank edits preserve the identity of every referenced macro.
-import {MAX_BANK,NOISE_TOP,blankPattern,projectFromJSON} from './engine.mjs';
+import {MAX_MACROS,NOISE_TOP,blankPattern,projectFromJSON} from './engine.mjs';
 import {orderHue,orderColorHex} from './song-order-controls.mjs';
 const clone=value=>structuredClone(value);
 export const macroBankHue=(macro,index)=>macro.bankHue??orderHue(index);
@@ -52,7 +53,7 @@ export function singlePayload(project,id) {
   return {schema:1,kind:'macro',noiseTop:NOISE_TOP,macro,release:index(release,project.macros.length)?clone(project.macros[release]):null};
 }
 function validatedMacros(macros,noiseTop,keys=Array(10).fill(null)) {
-  if(!Array.isArray(macros)||!macros.length||macros.length>MAX_BANK)throw new Error('Choose a macro bank with 1–256 macros.');
+  if(!Array.isArray(macros)||!macros.length||macros.length>MAX_MACROS)throw new Error('Choose a macro bank with 1–'+MAX_MACROS+' macros.');
   return projectFromJSON({schema:1,...(noiseTop===undefined?{}:{noiseTop}),name:'Macro bank',macros:macros.map(m=>({...m,releaseMacro:m?.releaseMacro??null})),macroKeys:keys,patterns:[blankPattern('Validation',1)]});
 }
 export function parseBankPayload(raw) {
@@ -66,12 +67,14 @@ export function pasteMacro(project,id,raw) {
   if(!index(id,project.macros.length)||!raw||raw.schema!==1||raw.kind!=='macro'||!raw.macro)throw new Error('Choose a copied macro.');
   const m=validatedMacros([{...raw.macro,releaseMacro:null}],raw.noiseTop).macros[0];
   const match=raw.release?project.macros.findIndex((entry,i)=>i!==id&&identity(entry)===identity(raw.release)):-1;
+  ensureMacroBudget(project.macros.map((entry,i)=>i===id?m:entry));
   project.macros[id]={...m,releaseMacro:match>=0?match:null};
   return {releaseMissing:!!raw.release&&match<0};
 }
 export function appendBank(project,raw) {
   const b=parseBankPayload(raw),offset=project.macros.length;
-  if(offset+b.macros.length>MAX_BANK)throw new Error('The combined bank exceeds 256 macros.');
+  if(offset+b.macros.length>MAX_MACROS)throw new Error('The combined bank exceeds '+MAX_MACROS+' macros.');
+  ensureMacroBudget([...project.macros,...b.macros]);
   project.macros.push(...b.macros.map((m,i)=>({...withHue(m,i),releaseMacro:m.releaseMacro==null?null:m.releaseMacro+offset})));
   return offset;
 }

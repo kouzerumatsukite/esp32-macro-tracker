@@ -12,7 +12,7 @@ export const COLUMN_DEFAULTS = [1, 0, 128, 255, 0, 0, 0, 0];
 
 export function packSong(raw, sides = 2) {
   // Voices that play their own sequence are written out per slot, so the player only knows patterns.
-  const song = flattenLanes(projectFromJSON(JSON.parse(JSON.stringify(raw))));
+  const song = flattenLanes(projectFromJSON(structuredClone(raw)));
   const order = song.songOrder ?? defaultSongOrder(song.patterns);
   const words = [], shared = new Map();
   const add = list => { // identical macro data is stored once
@@ -37,33 +37,36 @@ export function packSong(raw, sides = 2) {
       if (constant !== undefined) return fields.push(constant);
       moving |= 1 << c;
       const key = bytes.join();
-      if (!places.has(key)) {places.set(key, curves.length); curves.push(...bytes);}
+      if (!places.has(key)) {places.set(key, curves.length); for(const b of bytes)curves.push(b);}
       fields.push({at: places.get(key)});
     });
     return [Math.log2(macroDivisor(m)) | (m.resetPhase ? 8 : 0), present, moving, ...fields];
   });
-  if (curves.length > 65536) throw new Error(song.name + ': more than 64 KB of macro curves.');
+  const wide=curves.length>65536||records.length>256;
   const used = new Set(order), streams = [], shape = new Map();        // equal patterns are stored once
   const patterns = song.patterns.map((pattern, index) => {
     if (!used.has(index)) return {stream: null, rows: 0};
-    const rows = songPatternEnd(pattern), tokens = noteTokens(pattern.rows.slice(0, rows)), key = tokens.join('|');
+    const rows = songPatternEnd(pattern), tokens = noteTokens(pattern.rows.slice(0, rows),wide), key = tokens.join('|');
     if (!shape.has(key)) {shape.set(key, streams.length); streams.push(tokens);}
     return {stream: shape.get(key), rows};
   });
   const notes = packNotes(streams), bytes = [], macros = [];
-  for (const record of records) {macros.push(bytes.length); for (const field of record) if (typeof field === 'number') bytes.push(field); else bytes.push(field.at & 255, field.at >> 8);}
+  for (const record of records) {macros.push(bytes.length); for (const field of record) if (typeof field === 'number') bytes.push(field); else bytes.push(field.at & 255, field.at >> 8 & 255,...(wide?[field.at>>16]:[]));}
+  if(bytes.length>65536)throw new Error(song.name+': macro records exceed 64 KiB chip table.');
   const curvesAt = bytes.length, notesAt = curvesAt + curves.length;
-  bytes.push(...curves, ...notes.bytes); while (bytes.length % 4) bytes.push(0);
+  if(notesAt+notes.bytes.length>0xffffff)throw new Error(song.name+': packed chip stream exceeds 24-bit offsets.');
+  for(const list of [curves,notes.bytes])for(const b of list)bytes.push(b);
+  while (bytes.length % 4) bytes.push(0);
   const orderAt = add(order);
   const groove=projectGroove(song), grooveCount=groove.length>1?groove.length:0;
   const addGroove=list=>add(Array.from({length:Math.ceil(list.length/4)},(_,i)=>{
     let word=0;for(let j=0;j<4;j++)word|=((list[i*4+j]??1)-1)<<(j*8);return word>>>0;
   }));
   // Lists with rows longer than 256 frames take two bytes each, marked by a bit of their own.
-  const wide=list=>list.some(n=>n>BYTE_FRAMES_PER_ROW);
-  const addRows=list=>wide(list)?add(Array.from({length:Math.ceil(list.length/2)},(_,i)=>(list[i*2]-1|(list[i*2+1]??1)-1<<16)>>>0)):addGroove(list);
-  const addTiming=list=>addRows(list)|wide(list)<<23;
-  const grooveAt=grooveCount?addRows(groove):null, grooveSize=grooveCount|(grooveCount&&wide(groove))<<16;
+  const long=list=>list.some(n=>n>BYTE_FRAMES_PER_ROW);
+  const addRows=list=>long(list)?add(Array.from({length:Math.ceil(list.length/2)},(_,i)=>(list[i*2]-1|(list[i*2+1]??1)-1<<16)>>>0)):addGroove(list);
+  const addTiming=list=>addRows(list)|long(list)<<23;
+  const grooveAt=grooveCount?addRows(groove):null, grooveSize=grooveCount|(grooveCount&&long(groove))<<16;
   const slotGrooves=order.map((_,slot)=>{const own=slotTiming(song,slot);return own?(addTiming(own)+1|own.length-1<<24)>>>0:0;});
   const slotGroovesAt=slotGrooves.some(Boolean)?add(slotGrooves):null;
   // Tables of positions in the bytes: two 16-bit halves per word for the macros, one word per pattern with its rows.
@@ -71,8 +74,11 @@ export function packSong(raw, sides = 2) {
   const patternsAt=add(patterns.map(q=>(q.stream===null?0:notesAt+notes.starts[q.stream])|Math.max(0,q.rows-1)<<24));
   const mixAt=hasMix(song)?add(Array.from({length:voiceCount(song)},(_,v)=>(Math.round(mixGain(song,v)*256)|(mixOf(song,v).pan&255)<<16)>>>0)):null;
   const bytesAt=words.length;for(let i=0;i<bytes.length;i+=4)words.push((bytes[i]|bytes[i+1]<<8|bytes[i+2]<<16|bytes[i+3]<<24)>>>0);
+  // This exact loudness analysis walks every engine tick and retains two RMS lists.
+  // Bound it explicitly for expert projects, rather than freezing/out-of-memory.
+  if(transportTimeline({...song,playMode:'song'}).ticks>4_000_000)throw new Error('Chip export exceeds 4 million engine ticks for exact loudness analysis. Split the song; the editable project is unchanged.');
   const levels=songLevels(song);
-  return {song, words, macrosAt, patternsAt, bytesAt, curvesAt, notesAt, order, orderAt, grooveAt, grooveSize, slotGroovesAt, mixAt, level: levels[sides - 1], levels,
+  return {song, words, wide, macrosAt, patternsAt, bytesAt, curvesAt, notesAt, order, orderAt, grooveAt, grooveSize, slotGroovesAt, mixAt, level: levels[sides - 1], levels,
     size: words.length*4, parts: {macros: curvesAt+macros.length*2, curves: curves.length, notes: notes.bytes.length}};
 }
 
@@ -114,7 +120,7 @@ export const chipName = name => name.replace(/[^\x20-\x7e]/g, ch => ({'é': 'e',
 
 // ---- Song files (.esptb): the same words behind a header, for a LittleFS partition ----
 // Read by esp8266/src/files.c. The version changes when an older player could not play the song.
-export const SONG_FILE_MAGIC = 0x54505345, SONG_FILE_VERSION = 2, SONG_FILE_HEADER = 24, SONG_FILE_NONE = 0xFFFFFFFF;
+export const SONG_FILE_MAGIC = 0x54505345, SONG_FILE_VERSION = 2, SONG_FILE_EXTENDED = 3, SONG_FILE_HEADER = 24, SONG_FILE_NONE = 0xFFFFFFFF;
 export function songFile(raw) {
   const p = packSong(raw, 2), n = songNumbers(p), name = [...new TextEncoder().encode(chipName(p.song.name))], nameAt = p.words.length;
   const words = [...p.words];
@@ -122,8 +128,11 @@ export function songFile(raw) {
   const at = value => value === null ? SONG_FILE_NONE : value;
   const fields = [p.bytesAt, p.macrosAt, p.patternsAt, p.orderAt, p.curvesAt, p.notesAt, n.orders, n.voices, n.hzMilli, n.framesPerRow, n.tempo, n.seconds,
     p.levels[0].unit, p.levels[1].unit, at(p.grooveAt), p.grooveSize, at(p.slotGroovesAt), at(p.mixAt), nameAt, (p.song.macros.length | p.song.patterns.length << 16) >>> 0];
+  const extended=p.wide||p.song.macros.some(m=>m.loopend>256);
+  if(p.wide)fields[19]=(fields[19]|0x80000000)>>>0;
   const body = [...fields, ...words];
-  const file = Uint32Array.from([SONG_FILE_MAGIC, SONG_FILE_VERSION, 4 + body.length, songFileSum(body), ...body]);
+  if((4+body.length)*4>0x100000)throw new Error('Packed song exceeds the 1 MiB playback file limit; keep the editable project or reduce it.');
+  const file = Uint32Array.from([SONG_FILE_MAGIC, extended?SONG_FILE_EXTENDED:SONG_FILE_VERSION, 4 + body.length, songFileSum(body), ...body]);
   const bytes = new DataView(new ArrayBuffer(file.length * 4));
   file.forEach((word, i) => bytes.setUint32(i * 4, word, true));
   return new Uint8Array(bytes.buffer);

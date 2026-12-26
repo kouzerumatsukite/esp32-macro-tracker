@@ -5,7 +5,7 @@ const ascii = text => Uint8Array.from(text, c => c.charCodeAt(0)), id = 'esp32-m
 assert.equal(importerFor('Song.FTM', ascii('x')).id, id); assert.equal(importerFor('a.0cc', ascii('')).id, id); assert.equal(importerFor('noname', ascii('Dn-FamiTracker Module...')).id, id);
 assert.equal(importerFor('song.json', ascii('{"name":"FamiTracker Module"}')), null); assert(IMPORTERS.every(i => i.home.startsWith('https://')));
 const good = {macroTrackerPlugin: 1, kind: 'importer', id, name: 'FamiTracker importer', version: '1.0.0', worker: 'importer.mjs', extra: 1};
-assert.deepEqual(readManifest(good, id), {id, name: 'FamiTracker importer', version: '1.0.0', worker: 'importer.mjs', examples: []});
+assert.deepEqual(readManifest(good, id), {id, name: 'FamiTracker importer', version: '1.0.0', worker: 'importer.mjs', examples: [], options: []});
 for (const change of [{macroTrackerPlugin: 2}, {kind: 'theme'}, {id: 'other'}, {name: ''}, {version: 3}, {worker: '../evil.mjs'}, {worker: 'https://x.y/a.mjs'}, {worker: undefined}]) assert.equal(readManifest({...good, ...change}, id), null);
 assert.equal(readManifest(null, id), null);
 // Songs of a plugin: complete ones are listed, others left out.
@@ -43,4 +43,10 @@ assert.deepEqual(await many.run(p, {name: 'a', bytes: ascii('')}), {songs: ['Fir
 for (const [reply, message] of [[{error: 'No notes.'}, /No notes\./], ['crash', /stopped working/], ['silent', /too long/], [null, /no project/], [{project: 'x'}, /no project/], [{songs: []}, /no project/]]) {
   const w = world({[site + 'esp32-macro-tracker-ftm/plugin.json']: good}, here, () => reply); await assert.rejects(async () => w.run(await w.find(id), {name: 'a', bytes: ascii('')}), new RegExp(message)); assert.equal(w.log.ended, 1);
 }
-console.log('PASS: plugins next to the tracker, missing, from the website, songs of their own, several songs in a file, errors, nonsense');
+// Choices: described by the plugin, checked, and only sent when they are not the usual ones.
+const choices = [{id: 'samples', name: 'Samples', help: 'How', choices: [{id: 'pulse', name: 'Pulses'}, {id: 'wave', name: 'Waves', more: 1}, {id: 'a b', name: 'Bad'}]}, {id: 'one', name: 'One', choices: [{id: 'x', name: 'X'}]}, {id: '../x', name: 'Bad', choices: []}, null];
+const asked = [], picky = world({[site + 'esp32-macro-tracker-ftm/plugin.json']: {...good, options: choices}}, here, m => {asked.push(m.options); return {project: {}};}), q = await picky.find(id);
+assert.deepEqual(q.options, [{id: 'samples', name: 'Samples', help: 'How', choices: [{id: 'pulse', name: 'Pulses'}, {id: 'wave', name: 'Waves'}]}]); assert.deepEqual(readManifest({...good, options: 'x'}, id).options, []);
+for (const options of [undefined, {samples: 'pulse'}, {samples: 'none', other: 'wave'}, {samples: 'wave', other: 1}]) await picky.run(q, {name: 'a', bytes: ascii(''), options});
+assert.deepEqual(asked, [undefined, undefined, undefined, {samples: 'wave'}]);
+console.log('PASS: plugins next to the tracker, choices, missing, from the website, songs of their own, several songs in a file, errors, nonsense');

@@ -67,7 +67,7 @@ between tracks require target and board tests. ESP8266 JEDEC detection and
 actual scratch placement must be validated before enabling its optional
 write path. The player has no direct USB song uploader in this patch.
 
-## File format (version 2)
+## File format (versions 2 and 3)
 
 32-bit words, little endian. Written by `songFile()` in `dist/song-data.mjs`,
 read by `esp8266/src/files.c` and validated by `esp8266/src/esptb.c`.
@@ -75,7 +75,7 @@ read by `esp8266/src/files.c` and validated by `esp8266/src/esptb.c`.
 | Word | Meaning |
 | --- | --- |
 | 0 | `ESPT` |
-| 1 | version = 2 |
+| 1 | version = 2 (ordinary) or 3 (long macros or wider addresses) |
 | 2 | number of words |
 | 3 | checksum of words 4 onward: rotate left by five, add |
 | 4–9 | byte stream, macro, pattern, order table offsets; curve/note offsets in the byte stream |
@@ -83,12 +83,10 @@ read by `esp8266/src/files.c` and validated by `esp8266/src/esptb.c`.
 | 16, 17 | normalized amplitude per unit for one/two outputs |
 | 18–21 | groove pointer, groove length, slot grooves, mixer; 0xFFFFFFFF = unused |
 | 22 | ASCII zero-terminated title pointer |
-| 23 | macro count in low 16 bits, pattern count in high 16 bits (1–256 each) |
+| 23 | macro count bits 0–15 (1–256 narrow; up to 1,024 wide), pattern count bits 16–30 (1–256), bit 31 = wide encoding (version 3 only) |
 | 24… | [packed song data](song-data.md) |
 
-Data offsets count from word 24. The payload is unchanged from the existing
-native squeezed representation; only the header version/count metadata
-changes.
+Data offsets count from word 24. Ordinary v2 payloads and headers remain unchanged. V3 allows up to 16,384 steps per macro; wide v3 stores 16-bit trigger macro IDs and 24-bit curve positions. Structural validation checks both versions, including bounded backward loop targets.
 
 The `esp8266/tests/files.mjs` fixture creates LittleFS images and compares
 each accepted song against the same packer; it also tests corrupted files

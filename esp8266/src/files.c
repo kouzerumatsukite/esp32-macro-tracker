@@ -25,7 +25,7 @@ static const Song *song_in(const uint32_t *file) {
     .order = WORDS_AT(ORDER_AT), .curves_at = file[CURVES_AT], .notes_at = file[NOTES_AT], .order_count = file[ORDERS], .voices = file[VOICES],
     .hz_milli = file[HZ_MILLI], .frames_per_row = file[FRAMES_PER_ROW], .tempo = file[TEMPO], .seconds = file[SECONDS],
     .unit = file[SIDES == 2u ? UNIT_TWO_SIDES : UNIT_ONE_SIDE], .groove = WORDS_AT(GROOVE_AT), .groove_count = file[GROOVE_COUNT],
-    .data = data, .slot_grooves = WORDS_AT(SLOT_GROOVES_AT), .mix = WORDS_AT(MIX_AT)};
+    .data = data, .slot_grooves = WORDS_AT(SLOT_GROOVES_AT), .wide = file[COUNTS]>>31, .mix = WORDS_AT(MIX_AT)};
   return &song;
 }
 
@@ -113,7 +113,7 @@ static uint32_t ends_with(const char *name, uint32_t length, const char *ending)
 static uint32_t song_file(uint32_t *header, uint32_t room) {
   const uint32_t size = (uint32_t)lfs_file_size(&fs->lfs, &fs->file);
   if (size%4u || !read_file(header, 16u) || header[MAGIC] != MAGIC_WORD || header[WORDS] != size/4u || header[WORDS] <= HEADER) { print("damaged"); return 0; }
-  if (header[VERSION] != 2u) { print("made for another version of the player, please export it again"); return 0; }
+  if (header[VERSION] != 2u && header[VERSION] != 3u) { print("made for another version of the player, please export it again"); return 0; }
   if (size > room) { print("no room left for its "); print_number(size / 1024u, 1); print(" KB"); return 0; }
   return size;
 }
@@ -292,7 +292,7 @@ const Song *files_song(uint32_t index) {
   for(;;){
    if(at>=free_at||free_at-at<HEADER*4u)return 0;
    const uint32_t *file=flash_window(at),words=file[WORDS];
-   if(file[MAGIC]!=MAGIC_WORD||file[VERSION]!=2||words<=HEADER||words>(free_at-at)/4u)return 0;
+   if(file[MAGIC]!=MAGIC_WORD||(file[VERSION]!=2&&file[VERSION]!=3)||words<=HEADER||words>(free_at-at)/4u)return 0;
    if(!index)return esptb_valid(memory_word,(void*)file,words)?song_in(file):0;
    at+=(words*4u+SECTOR-1u)&~(SECTOR-1u);--index;
   }

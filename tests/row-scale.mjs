@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {rowHeights,rowScale,shiftScale,windowScaledRows,PLAIN_ROWS,ROW_HEIGHT,MIN_ROW_HEIGHT,MAX_ROW_HEIGHT} from '../dist/row-scale.mjs';
+import {rowHeights,rowScale,shiftScale,windowScaledRows,PLAIN_ROWS,ROW_HEIGHT,MIN_ROW_HEIGHT,MAX_ROW_HEIGHT,mergedLabelHeight,layeredLabelHeight,followsShortRow} from '../dist/row-scale.mjs';
 
 assert.deepEqual(rowHeights([6,6,12,3,1,9999],[6]),[28,28,56,14,5,MAX_ROW_HEIGHT]);
 assert.deepEqual(rowHeights([6,1,12],[6],10),[10,MIN_ROW_HEIGHT,20]);         // zoomed out
@@ -30,3 +30,24 @@ for(let scroll=0;scroll<s.y(200);scroll+=3){
 }
 assert(changes<150,'remounted '+changes+' times');
 console.log('PASS: proportional row heights, loops, both directions, mounted window');
+
+// A 4px event followed by a merged hold paints legible text without
+// borrowing from the following event, occurrence or lane-loop boundary.
+const merged=rowScale([4,40,4,4,4,28,30]);
+assert.equal(mergedLabelHeight(merged,0,2),28);
+assert.equal(mergedLabelHeight(merged,0,1),0);
+assert.equal(mergedLabelHeight(merged,2,3),12);
+assert.equal(mergedLabelHeight(merged,5,2),0);
+assert.equal(mergedLabelHeight(shiftScale(merged,-100),100,2),28);
+assert.deepEqual([merged.y(0),merged.y(1),merged.y(2)],[0,4,44]);
+
+// Minimum 18px event ink, larger merged labels, later labels in the same
+// lane paint over older ink; the last occurrence is clipped safely.
+assert.equal(layeredLabelHeight(merged,0,1,7),18);
+assert.equal(layeredLabelHeight(merged,0,2,7),28);
+assert.equal(layeredLabelHeight(merged,2,3,7),18);
+assert.equal(layeredLabelHeight(merged,2,1,3),4);
+assert.equal(followsShortRow(merged,1,0),true);
+assert.equal(followsShortRow(merged,2,0),false);
+assert.equal(followsShortRow(merged,5,2),true);
+assert.equal(followsShortRow(merged,5,5),false);

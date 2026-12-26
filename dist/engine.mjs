@@ -1,3 +1,4 @@
+import {ensureMacroBudget,MAX_MACRO_STEPS,MAX_MACRO_BANK} from './macro-budget.mjs';
 import {mixerFromJSON, hasMix, mixOf} from './mixer.mjs';
 import {expandMacroComponents,restoreComponentLinks,packMacroComponents} from './macro-components.mjs';
 import {usesNoise, widenNoise, noiseSwitch, columnValue, stepSound, soundBefore, sampleExtras, columnsValid, keptColumns, makeContinuing, MACRO_COLUMNS, columnRelative} from './macro-columns.mjs';
@@ -88,7 +89,10 @@ export function nextRowFrames(clock, speed, tempo = DEFAULT_TEMPO) {
   return frames;
 }
 export const effectiveVolume = (macroVolume = 255, inlineVolume = 15) => Math.round(macroVolume * inlineVolume / 15);
-export const STEPS = 256;
+export const STEPS = 256;                      // a macro has this many steps to write in, or as many as it plays
+export const MAX_STEPS = MAX_MACRO_STEPS;
+export const MAX_MACROS = MAX_MACRO_BANK;
+export const macroRows = macro => Math.max(STEPS, macro.loopend);
 export const VOICES = ['Lead', 'Arp', 'Bass', 'Pulse']; // legacy labels
 export const DEFAULT_VOICES=4, MAX_VOICES=16;
 export const voiceCount=project=>project?.voiceCount??project?.patterns?.[0]?.rows?.[0]?.length??DEFAULT_VOICES;
@@ -174,10 +178,10 @@ export function parsePitch(text) {
 export function blankMacro(name, loopend = 16) {
   return {
     name, loopstart: 0, loopend, releaseMacro: null, rate:1,
-    pitches: Array(STEPS).fill(0),
-    duties: Array(STEPS).fill(0),
-    volumes: Array(STEPS).fill(255),
-    relative: Array(STEPS).fill(true)
+    pitches: Array(Math.max(STEPS, loopend)).fill(0),
+    duties: Array(Math.max(STEPS, loopend)).fill(0),
+    volumes: Array(Math.max(STEPS, loopend)).fill(255),
+    relative: Array(Math.max(STEPS, loopend)).fill(true)
   };
 }
 
@@ -191,7 +195,7 @@ export function releasePreset(name = 'Default release') {
 export const continuingRelease = name => makeContinuing(blankMacro(name));
 
 export function addDefaultRelease(macros) {
-  if (macros.length >= MAX_BANK) return;
+  if (macros.length >= MAX_MACROS) return;
   const index = macros.length;
   macros.push(releasePreset());
   for (let i = 0; i < index; i++) macros[i].releaseMacro = index;
@@ -456,12 +460,14 @@ export function projectFromJSON(raw) {
   raw=expandMacroComponents(expandProject(raw));
   const int = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
   const name = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 80;
-  const bank = list => Array.isArray(list) && list.length >= 1 && list.length <= MAX_BANK;
-  const vector = (list, check) => Array.isArray(list) && list.length === STEPS && list.every(check);
+  const bank = (list, most = MAX_BANK) => Array.isArray(list) && list.length >= 1 && list.length <= most;
+  let steps = STEPS;                                                       // of the macro that is checked
+  const vector = (list, check) => {if(!Array.isArray(list)||list.length<steps||list.length>MAX_STEPS)return false;for(const value of list)if(!check(value))return false;return true;};
   const bounds = (entry, length) => int(entry.loopend, 1, length) && int(entry.loopstart, 0, entry.loopend - 1);
-  if (!raw || raw.schema !== 1 || !name(raw.name) || !bank(raw.macros) || !bank(raw.patterns)) {
+  if (!raw || raw.schema !== 1 || !name(raw.name) || !bank(raw.macros, MAX_MACROS) || !bank(raw.patterns)) {
     throw new Error('Choose a valid Macro Tracker project.');
   }
+  ensureMacroBudget(raw.macros,raw.macros.reduce((n,m)=>n+(!m?.volumes?Math.max(STEPS,Math.min(MAX_STEPS,m?.loopend||0)):0),0));
   if (raw.noiseTop !== undefined && raw.noiseTop !== NOISE_TOP) throw new Error('This project uses a noise range that this tracker does not know.');
   const count=raw.voiceCount===undefined?voiceCount(raw):raw.voiceCount;
   if(!int(count,1,MAX_VOICES))throw new Error('Voice count must be 1–16.');
@@ -481,10 +487,11 @@ export function projectFromJSON(raw) {
   const legacyRelease = raw.macros.every(m => m && m.releaseMacro === undefined);
   const autoMacro = raw.autoMacro === undefined ? true : raw.autoMacro;
   const macroKeys = raw.macroKeys === undefined ? defaultMacroKeys() : raw.macroKeys;
-  if (!Array.isArray(macroKeys) || macroKeys.length !== 10 || !macroKeys.every(key => key === null || int(key,0,MAX_BANK-1))) throw new Error('Macro shortcuts need ten valid macro slots.');
+  if (!Array.isArray(macroKeys) || macroKeys.length !== 10 || !macroKeys.every(key => key === null || int(key,0,MAX_MACROS-1))) throw new Error('Macro shortcuts need ten valid macro slots.');
   if (typeof autoMacro !== 'boolean') throw new Error('Auto Macro must be on or off.');
   for (const [index, macro] of raw.macros.entries()) {
-    if (!macro || !name(macro.name) || !bounds(macro, STEPS)
+    steps = Math.max(STEPS, macro?.loopend || 0);
+    if (!macro || !name(macro.name) || !bounds(macro, MAX_STEPS)
       || (macro.bankHue!==undefined&&(!Number.isFinite(macro.bankHue)||macro.bankHue<0||macro.bankHue>=360))
       || (macro.bankColor!==undefined&&(typeof macro.bankColor!=='string'||!/^#[0-9a-f]{6}$/i.test(macro.bankColor))) || (macro.rate!==undefined&&!MACRO_RATES.includes(macro.rate))
       || !vector(macro.pitches, (n) => int(n, -128, 255)) || !vector(macro.duties, n => int(n, 0, 255))
@@ -494,7 +501,7 @@ export function projectFromJSON(raw) {
       || !vector(macro.relative, value => typeof value === 'boolean')
       || !macro.pitches.every((n,step)=>n>=0||macro.relative[step])
       || (macro.releaseMacro != null && (!int(macro.releaseMacro, 0, raw.macros.length - 1) || macro.releaseMacro === index))) {
-      throw new Error('Each macro needs valid loop bounds and 256 pitch, duty, and relative-mode entries.');
+      throw new Error('Each macro needs valid loop bounds, and at least 256 pitch, duty, and relative-mode entries, or as many as it has steps.');
     }
   }
   for (const pattern of raw.patterns) {
@@ -531,7 +538,7 @@ export function projectFromJSON(raw) {
   const result = {
     schema: 1, ...(raw.voiceCount!==undefined||count!==DEFAULT_VOICES?{voiceCount:count}:{}), timingHz, framesPerRow, ...(groove!==undefined?{groove:[...groove]}:{}), tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), ...(raw.notes != null ? {notes: raw.notes} : {}), ...(mixer ? {mixer} : {}), songOrder: [...songOrder], ...(songOrderColors!==undefined?{songOrderColors:[...songOrderColors]}:{}), ...(songSlots?{songSlots}:{}), songLoop, ...(raw.songLoopStart!==undefined?{songLoopStart}:{}), playMode, macroKeys: [...macroKeys], name: raw.name, noiseTop: NOISE_TOP,
     macros: raw.macros.map(({name, loopstart, loopend, pitches, duties, volumes, relative, releaseMacro, rate, noiseFreq,bankHue,bankColor,resetPhase,...rest}) => (
-      {name, loopstart, loopend, pitches:pitches.map(n=>n<0?wrap(n):n), duties, volumes: volumes ?? Array(STEPS).fill(255), relative, releaseMacro: releaseMacro ?? null, rate:rate??1, ...(resetPhase?{resetPhase:true}:{}), ...(bankHue!==undefined?{bankHue}:{}), ...(bankColor!==undefined?{bankColor}:{}), ...(noiseFreq?.some(Boolean) && !rest.noise ? {noiseFreq:[...noiseFreq]} : {}), ...keptColumns(rest)}
+      {name, loopstart, loopend, pitches:pitches.map(n=>n<0?wrap(n):n), duties, volumes: volumes ?? Array(Math.max(STEPS, loopend)).fill(255), relative, releaseMacro: releaseMacro ?? null, rate:rate??1, ...(resetPhase?{resetPhase:true}:{}), ...(bankHue!==undefined?{bankHue}:{}), ...(bankColor!==undefined?{bankColor}:{}), ...(noiseFreq?.some(Boolean) && !rest.noise ? {noiseFreq:[...noiseFreq]} : {}), ...keptColumns(rest)}
     )),
     patterns: raw.patterns.map(({name, loop, loopstart, loopend, frames, merges, rows}) => (
       {name, loop, loopstart, loopend, ...(frames?.some(n => n !== null) ? {frames: [...frames]} : {}), ...(merges?.length ? {merges: merges.map(m => [...m])} : {}), rows: rows.map(row => row.map(cell => cell && {base: cell.base, macro: cell.macro, ...(cell.volume != null ? {volume:cell.volume} : {})}))}
@@ -546,6 +553,9 @@ export function projectFromJSON(raw) {
 
 export function cHeader(project,{shared=false}={}) {
   project=flattenLanes(project); // voices with their own sequence become ordinary patterns
+  // Lists of more than 256 steps have lengths of their own, so they stand outside of the macros.
+  if(project.macros.some(m=>m.loopend>STEPS||Object.values(m).some(v=>Array.isArray(v)&&v.length>STEPS)))shared=true;
+  const manyMacros=project.macros.length>256;
   const slotGrooves=project.songOrder.map((_,slot)=>slotTiming(project,slot)), ownGrooves=slotGrooves.filter(Boolean);
   const longRows=ownGrooves.some(g=>g.some(v=>v>BYTE_FRAMES_PER_ROW)), longGroove=projectGroove(project).some(v=>v>BYTE_FRAMES_PER_ROW);
   const array = (values, indent = '  ') => '{\n' + Array.from(
@@ -589,9 +599,9 @@ static inline uint16_t tracker_slot_row_frames(uint16_t slot, uint16_t row) {
   const noiseData = hasNoise&&!shared ? project.macros.map((m,i)=>usesNoise(m) ? "static const uint8_t tracker_noise_"+i+"[] = "+array(noiseList(m))+";\n" : "").join("") : "";
   const componentData=shared?Object.entries(packed.macroComponents).flatMap(([kind,list])=>list.flatMap((entry,i)=>{
     if(kind==='noise'&&!hasNoise)return [];
-    if(kind==='pitch')return ['static const uint8_t tracker_pitch_'+i+'[256] = '+array(entry.pitches)+';','static const uint8_t tracker_relative_'+i+'[256] = '+array(entry.relative.map(Number))+';'];
+    if(kind==='pitch')return ['static const uint8_t tracker_pitch_'+i+'['+entry.pitches.length+'] = '+array(entry.pitches)+';','static const uint8_t tracker_relative_'+i+'['+entry.relative.length+'] = '+array(entry.relative.map(Number))+';'];
     if(['pan','phase','fine'].includes(kind))return []; // with the other rarely used columns below
-    return ['static const uint8_t tracker_component_'+kind+'_'+i+'[256] = '+array(!Array.isArray(entry)?entry.values:kind==='noise'&&switched?entry.map(n=>n?n-1:0):entry)+';'];
+    return ['static const uint8_t tracker_component_'+kind+'_'+i+'['+(Array.isArray(entry)?entry:entry.values).length+'] = '+array(!Array.isArray(entry)?entry.values:kind==='noise'&&switched?entry.map(n=>n?n-1:0):entry)+';'];
   })).join('\n\n')+'\n\n':'';
   const macros = project.macros.map((macro,index) => shared ? (()=> {
     const c=packed.macros[index].components;
@@ -608,7 +618,7 @@ static inline uint16_t tracker_slot_row_frames(uint16_t slot, uint16_t row) {
     const masks = pattern.rows.map(row => row.reduce((mask, cell, v) => mask | (cell?.macro != null ? 1 << v : 0), 0));
     const pitchMasks = pattern.rows.map(row => row.reduce((mask, cell, v) => mask | (cell?.base != null ? 1 << v : 0), 0));
     const volumes = pattern.rows.flatMap(row => row.map(cell=>cell?.volume ?? 255));
-    return 'static const uint8_t tracker_sequence_' + index + '[] = ' + array(bytes) + ';\n'
+    return 'static const ' + (manyMacros ? 'uint16_t' : 'uint8_t') + ' tracker_sequence_' + index + '[] = ' + array(bytes) + ';\n'
       + 'static const '+maskType+' tracker_trigger_mask_' + index + '[] = ' + array(masks) + ';\n'
       + 'static const '+maskType+' tracker_pitch_mask_' + index + '[] = ' + array(pitchMasks) + ';\n'
       + 'static const uint8_t tracker_volume_' + index + '[] = ' + array(volumes) + ';';
@@ -720,7 +730,7 @@ static inline int16_t tracker_effective_pitch(uint8_t base, uint8_t pitch, uint8
 }
 
 typedef struct {
-  const uint8_t *sequence;     /* [row][voice][base pitch, macro index] */
+  const ${manyMacros?'uint16_t':'uint8_t'} *sequence;     /* [row][voice][base pitch, macro index] */
   const ${maskType} *trigger_mask; /* One bit per voice per row, bit 0 = Voice 1 */
   uint16_t length;
   uint16_t loopstart;

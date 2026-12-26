@@ -18,12 +18,13 @@ console.log('PASS: mode-specific keyboard guidance and identity-based usage coun
 const {macroNumber,macroIndexFromText,inlineVolumeFromText}=await import('../dist/ui-clarity.mjs');
 for(let i=0;i<256;i++){const label=macroNumber(i);assert.equal(label.length,2);assert.equal(macroIndexFromText(label),i);assert.equal(macroIndexFromText('M'+label),i);}
 assert.equal(macroNumber(10),'0A');assert.equal(macroNumber(255),'FF');
-for(const text of ['M100','-1','GG','0xA','M',''])assert(Number.isNaN(macroIndexFromText(text)));
+for(const i of [256,1023]){assert.equal(macroIndexFromText('M'+macroNumber(i)),i);assert.equal(macroIndexFromText(macroNumber(i,true),true),i);}
+for(const text of ['M400','-1','GG','0xA','M',''])assert(Number.isNaN(macroIndexFromText(text)));
 for(let i=0;i<16;i++)assert.equal(inlineVolumeFromText('v'+i.toString(16)),i);
 console.log('PASS: all 256 hexadecimal macro labels roundtrip; optional v volume prefixes');
 
 for(let i=0;i<256;i++){assert.equal(macroIndexFromText('M'+macroNumber(i,true),true),i);}
-assert.equal(macroNumber(10,true),'10');assert.equal(macroNumber(255,true),'255');assert.equal(macroIndexFromText('10',true),10);assert.equal(macroIndexFromText('10',false),16);assert(Number.isNaN(macroIndexFromText('M0A',true)));assert(Number.isNaN(macroIndexFromText('256',true)));
+assert.equal(macroNumber(10,true),'10');assert.equal(macroNumber(255,true),'255');assert.equal(macroIndexFromText('10',true),10);assert.equal(macroIndexFromText('10',false),16);assert(Number.isNaN(macroIndexFromText('M0A',true)));assert(Number.isNaN(macroIndexFromText('1024',true)));
 console.log('PASS: macro IDs use the selected row radix, with strict bounded parsing');
 
 const {volumeNumber}=await import('../dist/ui-clarity.mjs');

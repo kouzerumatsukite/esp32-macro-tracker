@@ -53,4 +53,8 @@ One byte per event, `kind << 5 | last of its row << 4 | voice`, followed by what
 
 A phrase is only borrowed from notes that are written out, so the player has one place to return to.
 
-Tests: `tests/song-data.mjs` unpacks it in JavaScript, `esp8266/tests/player.mjs` compares `player.c` with the tracker on every tick of every built-in song.
+## Big songs
+
+With more than 256 macros, or more than 64 KB of curves, macro numbers in the notes take two bytes and the positions of curves three (`wide` in `Song`). A song file then has version 3 with bit 31 of header word 23 set. Long macros without wide addresses also use version 3, but with that bit clear. Validated version 2 files retain the original count metadata and narrow byte encoding.
+
+Tests: `tests/song-data.mjs` unpacks it in JavaScript, `esp8266/tests/player.mjs` compares `player.c` with the tracker on every tick of every built-in song, and of one with 300 macros of up to 16,384 steps at 1920 Hz.

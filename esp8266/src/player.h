@@ -47,6 +47,7 @@ typedef struct {
   const uint32_t *slot_grooves; // per order entry: 0 = the song's groove, or (word offset + 1) | wide << 23 | (length - 1) << 24; null if unused.
                                 // wide = two (duration - 1) halves per word instead of four bytes
   const uint32_t *mix;        // per voice: gain, 256 = as written, | (pan & 255) << 16; null if the mixer is not used
+  uint32_t wide;              // big songs: macro numbers in the notes have two bytes, positions of curves three
 } Song;
 extern const PitchStep pitch_steps[];
 extern const uint32_t noise_steps[];

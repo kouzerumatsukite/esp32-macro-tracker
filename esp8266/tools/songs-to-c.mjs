@@ -41,7 +41,7 @@ export function songsToC(list, sides = 2) {
   });
   out += '\nconst Song songs[] FLASH = {\n' + packed.map((p, i) => {
     const n = songNumbers(p);
-    return '  {' + [c(p.song.name), ...[p.bytesAt, p.macrosAt, p.patternsAt, p.orderAt].map(at => 'data_' + i + ' + ' + at), p.curvesAt, p.notesAt, n.orders, n.voices, n.hzMilli, n.framesPerRow, n.tempo, n.seconds, p.level.unit,p.grooveAt===null?'0':'data_'+i+' + '+p.grooveAt,p.grooveSize,'data_'+i,p.slotGroovesAt===null?'0':'data_'+i+' + '+p.slotGroovesAt,p.mixAt===null?'0':'data_'+i+' + '+p.mixAt].join(', ') + '}';
+    return '  {' + [c(p.song.name), ...[p.bytesAt, p.macrosAt, p.patternsAt, p.orderAt].map(at => 'data_' + i + ' + ' + at), p.curvesAt, p.notesAt, n.orders, n.voices, n.hzMilli, n.framesPerRow, n.tempo, n.seconds, p.level.unit,p.grooveAt===null?'0':'data_'+i+' + '+p.grooveAt,p.grooveSize,'data_'+i,p.slotGroovesAt===null?'0':'data_'+i+' + '+p.slotGroovesAt,p.mixAt===null?'0':'data_'+i+' + '+p.mixAt,Number(p.wide)].join(', ') + '}';
   }).join(',\n')
     + '\n};\nconst uint32_t song_count = ' + packed.length + ';\n';
   return {out, packed};

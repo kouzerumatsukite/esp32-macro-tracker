@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {builtInSongs, packSong} from '../tools/songs-to-c.mjs';
+import {blankMacro,starterProject} from '../../dist/engine.mjs';
 import {songFile, songFileSum, songNumbers, chipName, SONG_FILE_HEADER} from '../../dist/song-data.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), src = join(here, '../src'), dir = mkdtempSync(join(tmpdir(), 'files-'));
@@ -15,15 +16,21 @@ const u32 = bytes => new Uint32Array(bytes.buffer);
 const put = (name, bytes) => {const path = join(dir, name); writeFileSync(path, bytes); return path;};
 
 const mixed = structuredClone(by('Peek!')); mixed.mixer = [{name: 'Bell', volume: 60, pan: -90}]; mixed.name = 'Büro — 4 é';
+// Synthetic register-only fixtures; duty remains zero. Exercise both extended formats.
+const long=starterProject(false);long.name='Long narrow fixture';long.macros=[blankMacro('Long',5000)];long.macros[0].volumes=long.macros[0].volumes.map((_,i)=>i%256);long.macros[0].loopstart=3000;long.patterns[0].rows[0][0]={base:127,macro:0};
+const wide=starterProject(false);wide.name='Wide bank fixture';wide.macros=Array.from({length:300},(_,i)=>blankMacro('M'+i,i===299?16384:2));wide.macros[299].volumes=wide.macros[299].volumes.map((_,i)=>(i%7)*30);wide.macros[299].loopstart=16000;wide.patterns[0].rows[0][0]={base:127,macro:299};
+const longFile=songFile(long),wideFile=songFile(wide);
+assert.equal(u32(longFile)[1],3);assert.equal(u32(longFile)[23]>>>31,0);
+assert.equal(u32(wideFile)[1],3);assert.equal(u32(wideFile)[23]>>>31,1);
 const list = [['01 overture.esptb', by('Overture for a Small Fox')], ['02 groove.ESPTB', by('Rainy Café v2')], ['03 mixer.esptb', mixed], ['a.esptb', by('Plainland')],
-  ['songs/01 first there.esptb', by('Afterglow')]];
+  ['songs/01 first there.esptb', by('Afterglow')],['songs/02 long narrow.esptb',long],['songs/03 wide bank.esptb',wide]];
 const args = list.map(([name, song], i) => name + '=' + put(i + '.esptb', songFile(song)));
 const old = u32(songFile(by('Plainland'))); old[1] = 99;
 const extra = ['b damaged.esptb:x=' + join(dir, '0.esptb'), 'c other version.esptb=' + put('old', old), 'd short.esptb=' + put('short', songFile(by('Plainland')).slice(0, 1000)),
   'e nothing.esptb=' + put('nothing', new Uint8Array(0)), 'f.esptm=' + put('project', JSON.stringify(by('Plainland'))), 'notes.txt=' + put('txt', 'hello'), 'songs/' + 'x'.repeat(150) + '.esptb=' + join(dir, '3.esptb')];
 // A checksum is not structural validation: malformed files recompute it deliberately.
-const malicious = (name, change) => {
- const bytes=songFile(by('Plainland')), words=u32(bytes);
+const malicious = (name, change,source=by('Plainland')) => {
+ const bytes=songFile(source), words=u32(bytes);
  change(words, new DataView(bytes.buffer)); words[3]=songFileSum(words.slice(4));
  return name+'.esptb='+put(name,bytes);
 };
@@ -41,6 +48,9 @@ const maliciousFiles=[
  malicious('n bad version',w=>w[1]=1),
  malicious('o bad macro offset',w=>w[24+w[5]]|=65535),
  malicious('p overlong name',w=>w[22]=0xffffffff),
+ malicious('q wide flag missing',w=>w[23]&=0x7fffffff,wide),
+ malicious('r invalid wide index',(w,v)=>{const row=w[24+w[6]+w[24+w[7]]]&0xffffff,at=(24+w[4])*4+row;v.setUint16(at+1,65535,true);},wide),
+ malicious('s invalid narrow version',w=>w[1]=2,long),
 ];
 extra.push(...maliciousFiles);
 // "Too many" for the ESP8266: more than the 560 KB behind the program.
@@ -50,7 +60,7 @@ const packs = new Map(), pack = song => {if (!packs.has(song)) packs.set(song, p
 const seen = (song, sides) => {
   const p = pack(song), n = songNumbers(p), at = v => v ?? -1;
   return {name: chipName(song.name), at: [p.bytesAt, p.macrosAt, p.patternsAt, p.orderAt, at(p.grooveAt), at(p.slotGroovesAt), at(p.mixAt)],
-    n: [p.curvesAt, p.notesAt, n.orders, n.voices, n.hzMilli, n.framesPerRow, n.tempo, n.seconds, p.levels[sides - 1].unit, p.grooveSize],
+    n: [p.curvesAt, p.notesAt, n.orders, n.voices, n.hzMilli, n.framesPerRow, n.tempo, n.seconds, p.levels[sides - 1].unit, p.grooveSize,Number(p.wide)],
     sum: p.words.reduce((sum, word) => Math.imul(sum, 31) + word >>> 0, 0)};
 };
 const flags = ['-O1', '-g', '-fsanitize=undefined', '-fno-sanitize-recover', '-std=gnu11', '-Wall', '-Wextra', '-I' + src, '-DTRACKER_SCRATCH_START=0x74000', '-DLFS_NO_MALLOC', '-DLFS_NO_DEBUG', '-DLFS_NO_WARN', '-DLFS_NO_ERROR'];
@@ -84,10 +94,10 @@ for (const chip of [8266, 32]) for (const sides of [1, 2]) {
       assert(r.log.split('\r\n').some(line => line.includes(name) && line.includes(says)), name + ' should be ' + says + ':\n' + r.log);
   }
   const many = run(chip === 32 ? 4096 : 8192, chip === 32 ? 0x210000 : 0x200000, [...big, ...args.slice(1)]);
-  if (chip === 32) assert.equal(many.first.songs.length, 16);
+  if (chip === 32) assert.equal(many.first.songs.length,big.length+args.length-1);
   else {
     // Those that fit still play, also a small one after a large one that did not fit.
-    assert(many.first.songs.length < 16 && many.first.songs.some(s => s.name === 'Plainland') && many.log.includes('no room'), many.log);
+    assert(many.first.songs.length < big.length+args.length-1 && many.first.songs.some(s => s.name === 'Plainland') && many.log.includes('no room'), many.log);
   }
   assert(many.first.songs.every(Boolean));
 }
@@ -109,5 +119,12 @@ for (const song of songs) {
 }
 const directExe=join(dir,'esptb');
 execFileSync(process.env.CC??'gcc',[...flags,join(here,'esptb.c'),join(src,'esptb.c'),'-o',directExe]);
+// More than 64 KiB of curves but fewer than 256 macros: wide curve addresses.
+const curveBig=starterProject(false);curveBig.name='Wide curves fixture';let seed=1;
+const byte=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed>>>24;};
+curveBig.macros=Array.from({length:5},(_,i)=>{const m=blankMacro('Curve'+i,16384);m.pitches=m.pitches.map(()=>byte());m.volumes=m.volumes.map(()=>byte());m.loopstart=12345;return m;});
+curveBig.patterns[0].rows[0][0]={base:127,macro:4};
+const curvePack=packSong(curveBig);assert(curvePack.parts.curves>65536&&curvePack.wide);
+direct.push(put('extended-narrow',longFile),put('extended-bank',wideFile),put('extended-curves',songFile(curveBig)));
 process.stdout.write(execFileSync(directExe,direct));
 console.log('LittleFS songs: '+ checks + ' partitions read back exactly, ' + songs.length + ' files checked');

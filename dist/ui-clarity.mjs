@@ -28,8 +28,8 @@ export function editorModeInfo(tab,enabled,touch=false){
 export const macroNumber = (index,decimal=false) => index.toString(decimal?10:16).toUpperCase().padStart(2,'0');
 export function macroIndexFromText(text,decimal=false){
   const token=text.trim().replace(/^m/i,'');
-  if(!(decimal?/^[0-9]{1,3}$/:/^[0-9a-f]{1,2}$/i).test(token))return NaN;
-  const index=parseInt(token,decimal?10:16);return index<=255?index:NaN;
+  if(!(decimal?/^[0-9]{1,4}$/:/^[0-9a-f]{1,3}$/i).test(token))return NaN;
+  const index=parseInt(token,decimal?10:16);return index<1024?index:NaN;
 }
 export const volumeNumber=(value,decimal=false)=>value==null?'':value.toString(decimal?10:16).toUpperCase();
 export function inlineVolumeFromText(text,decimal=false){

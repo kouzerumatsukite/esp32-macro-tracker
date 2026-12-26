@@ -1,3 +1,4 @@
+import {ensureMacroBudget,macroValues,manualMacroLimits,growthValues} from './macro-budget.mjs';
 import {installTouchPiano} from './touch-piano.mjs';
 import {sharedComponentInfo,editorModeInfo,slotLabels,macroNumber as formatMacroNumber,macroIndexFromText,inlineVolumeFromText,volumeNumber,showPatternLoopControls} from './ui-clarity.mjs';
 import {createQuickBar} from './quick-bar.mjs';
@@ -8,7 +9,7 @@ import {EXAMPLE_CATALOG} from './example-catalog.mjs';
 import {macroBankHue,macroBankColor,macroUsage,bankOrder,remapBank,deleteMacro,bankPayload,singlePayload,parseBankPayload,pasteMacro,appendBank,replaceBank} from './macro-bank.mjs';
 import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, muteVoice, soloVoice, scopeGestures, voiceTitleGlow} from './voice-visuals.mjs';
 import {
-  HZ, normalizeEngineHz, formatTickTime, formatStepNumber, noiseFrequency, MACRO_RATES, engineHz, macroRate, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, MAX_GROOVE_LENGTH, projectGroove, parseGroove, rowFrames, setRowFrames, parseRowFrames, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
+  HZ, normalizeEngineHz, formatTickTime, formatStepNumber, noiseFrequency, MACRO_RATES, engineHz, macroRate, MAX_STEPS, macroRows, MAX_MACROS, MAX_BANK, MAX_FRAMES_PER_ROW, MAX_GROOVE_LENGTH, projectGroove, parseGroove, rowFrames, setRowFrames, parseRowFrames, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
   blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_NOTES, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
   auditionPattern, projectFromJSON, cHeader, noteCell, continuingRelease, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
 } from './engine.mjs';
@@ -17,8 +18,8 @@ import {AudioCushion, BufferedStream} from './audio-buffer.mjs';
 import {occurrenceForPattern, editOrder, orderHue, transportJump, remapLoopStart, ORDER_PALETTE, orderColors, editOrderColors, nextEmptyPattern, orderColorValid, orderColorHex} from './song-order-controls.mjs';
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
 import {mergeAt, mergeCells, unmergeCells, eventsBelow, tidyMerges, growBlock,cellEdge} from './cell-merges.mjs';
-import {rowScale, rowHeights, shiftScale, windowScaledRows, PLAIN_ROWS, ROW_HEIGHT, ZOOMS} from './row-scale.mjs';
-import {withOldNoise,usesNoise,noiseSwitch,writeNoiseSwitch,MACRO_COLUMNS,hasSign,columnRelative,columnValue,showColumn,parseColumn,writeColumn,writeColumnMode,usesFullColumns} from './macro-columns.mjs';
+import {rowScale, rowHeights, shiftScale, windowScaledRows, PLAIN_ROWS, ROW_HEIGHT, ZOOMS, mergedLabelHeight, layeredLabelHeight, followsShortRow} from './row-scale.mjs';
+import {withOldNoise,usesNoise,noiseSwitch,writeNoiseSwitch,MACRO_COLUMNS,hasSign,columnRelative,columnValue,showColumn,parseColumn,writeColumn,writeColumnMode,usesFullColumns,lengthenMacro} from './macro-columns.mjs';
 import {slotCell,slotLane,slotGroove,slotHasLanes,slotPattern,laneRows,laneUses,songSlots,storeSongSlots,editSongSlots,setSlotLane,setSlotGroove,setLaneRows,makeLaneUnique} from './song-slots.mjs';
 import {compactProject,tidyJSON} from './project-file.mjs';
 import {songWindow,songWindowRow,seekHistory,appendFrameHistory} from './song-window.mjs';
@@ -28,7 +29,7 @@ import {RainPitchMotion,pitchProjection,projectionRange,rainGlyphExtent,rainGlyp
 import {installPanelSplitter} from './panel-split.mjs';
 import {createNotesPanel, rowForTime} from './notes-panel.mjs';
 import {createMixer, voiceLevel} from './mixer-panel.mjs';
-import {createPlugins, importerFor, IMPORTERS} from './plugins.mjs';
+import {createPlugins, importerFor, chosenOptions, IMPORTERS} from './plugins.mjs';
 import {mixOf, mixGain, setMix, panned} from './mixer.mjs';
 
 const $ = id => document.getElementById(id);
@@ -186,6 +187,18 @@ let transportPaintPending=false;
 let statusTimer;
 let storageOK = true;
 let past = [];
+// Bound undo/redo by materialized array values rather than by macro count.
+// Large projects retain at least one snapshot, never six huge copies.
+const historySize=p=>macroValues(p.macros,{unique:true})+p.patterns.reduce((n,x)=>n+x.rows.length*voiceCount(p)*4,0);
+function rememberHistory(target=past){
+  const size=historySize(project), budget=Math.max(size,12_000_000);
+  let held=target.reduce((n,p)=>n+historySize(p),0);
+  while(target.length&&(target.length>=60||held+size>budget))held-=historySize(target.shift());
+  const saved=clone(project);target.push(saved);return saved;
+}
+let expertLimits=false;
+try{expertLimits=browserStorage?.getItem('tracker-expert-limits')==='1';}catch{}
+const manualLimits=()=>manualMacroLimits(project,expertLimits);
 let future = [];
 let clock = newClock();
 let compareClock = newClock();
@@ -508,10 +521,9 @@ function clampSelection() {
 
 function update(change, full = true) {
   trimSequenceBuffer();
-  past.push(clone(project));
-  if (past.length > 60) past.shift();
+  const saved=rememberHistory();
   future = [];
-  change();
+  try{change();ensureMacroBudget(project.macros);}catch(error){project=saved;past.pop();note(error.message);render();return;}
   project.patterns.forEach(tidyMerges);
   refreshNoiseMode();updateAudioModeButton();
   timelineCache = null;rowScales.clear();
@@ -531,7 +543,7 @@ function restore(backward) {
   const source = backward ? past : future;
   if (!source.length) return;
   const target = backward ? future : past;
-  target.push(clone(project));
+  rememberHistory(target);
   const onlyMixer = mixerSteps.has(source.at(-1));
   if (onlyMixer) mixerSteps.add(target.at(-1));
   project = source.pop();
@@ -578,13 +590,16 @@ function selectItem(index) {
 
 function changeBank(copy) {
   const items = bankItems();
-  if (items.length >= MAX_BANK) return note('This bank is full (256 entries).');
+  const most = tab === 'sequence' ? MAX_BANK : manualLimits().bank;
+  if (items.length >= most) return note(tab==='macro'&&!expertLimits?'Enable Advanced → Expert limits to add more than 256 macros.':'This bank is full ('+most+' entries).');
   const index = items.length;
   const label = tab === 'sequence' ? 'Pattern ' + digits(index + 1, 2) : 'Macro ' + macroNumber(index);
   const source = items[itemIndex()];
+  if(tab==='macro'&&copy&&source.loopend>256&&!expertLimits)return note('Enable Advanced → Expert limits to duplicate a long macro.');
   const entry = copy
     ? {...clone(source), ...(tab==='macro'?{bankHue:macroBankHue(source,itemIndex())}:{}), name: source.name.slice(0, 74) + ' copy'}
-    : tab === 'sequence' ? blankPattern(label, source.rows.length,VOICES.length) : blankMacro(label, source.loopend);
+    : tab === 'sequence' ? blankPattern(label, source.rows.length,VOICES.length) : blankMacro(label, expertLimits?source.loopend:Math.min(256,source.loopend));
+  if(tab==='macro')try{ensureMacroBudget([...project.macros,entry]);}catch(error){return note(error.message);}
   const previous = itemIndex();
   if (tab === 'sequence') resetTransport(false); else stopAuditions();
   update(() => {
@@ -624,7 +639,7 @@ function renderControls() {
   const current = items[itemIndex()];
   const seq = tab === 'sequence';
   const itemName = seq ? 'pattern' : 'macro';
-  const numberBound=(id,label,value,title)=>`<div class="bound-control"><label for="${id}">${label}</label><div class="bound-stepper"><input id="${id}" type="text" inputmode="numeric" value="${value}" title="${title}" maxlength="3"><div class="bound-arrows"><button type="button" data-bound="${id}" data-delta="1" aria-label="Increase ${label.toLowerCase()}" title="Increase ${label.toLowerCase()}">▴</button><button type="button" data-bound="${id}" data-delta="-1" aria-label="Decrease ${label.toLowerCase()}" title="Decrease ${label.toLowerCase()}">▾</button></div></div></div>`;
+  const numberBound=(id,label,value,title)=>`<div class="bound-control"><label for="${id}">${label}</label><div class="bound-stepper"><input id="${id}" type="text" inputmode="numeric" value="${value}" title="${title}" maxlength="5"><div class="bound-arrows"><button type="button" data-bound="${id}" data-delta="1" aria-label="Increase ${label.toLowerCase()}" title="Increase ${label.toLowerCase()}">▴</button><button type="button" data-bound="${id}" data-delta="-1" aria-label="Decrease ${label.toLowerCase()}" title="Decrease ${label.toLowerCase()}">▾</button></div></div></div>`;
   $('editor-controls').innerHTML = `
     <div class="bank">
       ${seq ? '<label class="editing-label" id="editing-label" for="bank">Editing</label>' : ''}<select id="bank" class="field-control" aria-label="${seq ? 'Pattern to edit' : itemName}"><option value="" disabled>${seq ? 'Pattern' : 'Macro'}</option>${items.map((entry, i) => `
@@ -644,7 +659,9 @@ function renderControls() {
       </div>
     </div>
     ${!seq ? advancedPanel('macro-expert','Advanced',`<label class="check-control" title="Every trigger of this macro starts its wave from the beginning. Voices with the same note on the same row then stay exactly in phase. Off: the wave runs on, which is softer for held and overlapping notes."><input type="checkbox" id="macro-reset-phase" ${current.resetPhase?'checked':''}> Reset phase on trigger</label>
-      <label class="check-control" title="More columns in the macro table. Always shown for a macro that uses them."><input type="checkbox" id="macro-full-columns" ${fullMacro()?'checked':''}> Pan, phase, fine and ABS/REL columns</label>`) : ''}`;
+      <label class="check-control" title="More columns in the macro table. Always shown for a macro that uses them."><input type="checkbox" id="macro-full-columns" ${fullMacro()?'checked':''}> Pan, phase, fine and ABS/REL columns</label>
+      <label class="check-control" title="Unlock manual creation of up to 1,024 macros and 16,384 steps per macro. Existing imports are never shortened."><input type="checkbox" id="macro-expert-limits" ${expertLimits?'checked':''}> Expert limits</label>`) : ''}`;
+  $('macro-expert-limits')?.addEventListener('change',event=>{expertLimits=event.target.checked;try{browserStorage?.setItem('tracker-expert-limits',expertLimits?'1':'0');}catch{}renderControls();});
   $('bank').addEventListener('change', event => selectItem(Number(event.target.value)));
   $('new-item').addEventListener('click', () => changeBank(false));
   $('copy-item').addEventListener('click', () => changeBank(true));
@@ -778,7 +795,7 @@ function chooseBankImport(raw) {
   let data;
   try{data=parseBankPayload(raw);}catch(error){note(error.message);return;}
   openDialog('Import macro bank',`<p>${data.macros.length} macros. Append to protect the existing song, or replace the bank and keep existing sequence indices. A replacement may change the song's sounds and is rejected if an index would be missing.</p>
-    <div class="dialog-actions"><button id="append-macro-bank" class="button play" ${data.macros.length+project.macros.length>MAX_BANK?'disabled':''}>Append bank</button><button id="replace-macro-bank" class="button">Replace bank</button></div>`);
+    <div class="dialog-actions"><button id="append-macro-bank" class="button play" ${data.macros.length+project.macros.length>MAX_MACROS?'disabled':''}>Append bank</button><button id="replace-macro-bank" class="button">Replace bank</button></div>`);
   $('append-macro-bank').onclick=()=>{$('dialog').close();editMacroBank(next=>appendBank(next,data),'Macro bank appended; existing references unchanged.');};
   $('replace-macro-bank').onclick=()=>{$('dialog').close();editMacroBank(next=>replaceBank(next,data),'Macro bank replaced. Undo is available.');};
 }
@@ -829,7 +846,7 @@ function renderMacroBank() {
     if(!orderColorValid(color))return;
     const macro=project.macros[macroIndex];
     if((macro.bankColor??null)===color)return;
-    past.push(clone(project));if(past.length>60)past.shift();future=[];
+    rememberHistory();future=[];
     macro.bankHue=macroBankHue(macro,macroIndex);
     if(color)macro.bankColor=color;else delete macro.bankColor;
     writeDraft();updateButtons();
@@ -1288,7 +1305,7 @@ function applyOrderColor(color){
   if(index<0||!orderColorValid(color)||color===(project.songOrderColors?.[index]??null))return;
   const colors=orderColors(project);colors[index]=color;
   // Color is visual metadata only: do not stop playback or alter patterns.
-  past.push(clone(project));if(past.length>60)past.shift();future=[];
+  rememberHistory();future=[];
   storeOrderColors(colors);writeDraft();updateButtons();
   const cell=$('song-order-strip')?.children[index];
   if(color)cell?.style.setProperty('--order-custom',color);else cell?.style.removeProperty('--order-custom');
@@ -1431,8 +1448,8 @@ function bindOrderEditor() {
 }
 
 function boundRange(key,current=bankItems()[itemIndex()]) {
-  const max=tab==='sequence'?current.rows.length:STEPS;
-  return key==='loopstart'?[0,current.loopend-1]:key==='loopend'?[current.loopstart+1,max]:[1,STEPS];
+  const max=tab==='sequence'?current.rows.length:manualLimits().steps(current);
+  return key==='loopstart'?[0,current.loopend-1]:key==='loopend'?[current.loopstart+1,max]:[1,MAX_BANK];
 }
 function syncBoundSteppers() {
   const current=bankItems()[itemIndex()];
@@ -1459,7 +1476,7 @@ function changeBound(input) {
   const current = bankItems()[itemIndex()];
   const value = integer(input.value.trim());
   const seq = tab === 'sequence';
-  const max = seq ? current.rows.length : STEPS;
+  const max = seq ? current.rows.length : manualLimits().steps(current);
   const old = key === 'length' ? max : current[key];
   const bounds = boundRange(key,current);
   if (!inRange(value, ...bounds)) {
@@ -1469,9 +1486,11 @@ function changeBound(input) {
   }
   if (value === old) return;
   if (seq) resetTransport(false); else stopAuditions();
+  if(!seq&&key==='loopend'&&value>current.loopend)try{ensureMacroBudget(project.macros,growthValues(project.macros,current,value));}catch(error){input.value=old;return note(error.message);}
   update(() => {
     if (key !== 'length') {
       current[key] = value;
+      if (!seq) lengthenMacro(current);
       return;
     }
     const followedEnd = current.loopend === max;
@@ -1494,7 +1513,7 @@ function renderEditorFooter() {
   $('editor-footer').innerHTML = tab === 'sequence'
     ? `<span>${current.rows.length} rows <span class="footer-dot">·</span> Empty note continues · pitch-only changes base</span>
       <span class="row-zoom"><button id="row-zoom-out" class="icon" type="button" aria-label="Zoom out rows" title="Zoom out (Ctrl + scroll wheel)">−</button><input id="row-zoom" type="range" min="0" max="${ZOOMS.length-1}" step="1" aria-label="Row zoom" title="Row height (Ctrl + scroll wheel)"><button id="row-zoom-in" class="icon" type="button" aria-label="Zoom in rows" title="Zoom in (Ctrl + scroll wheel)">+</button><button id="row-zoom-value" type="button" title="Back to 100%"></button></span>`
-    : `<span>${current.loopend} / 256 steps <span class="footer-dot">·</span> ${Number((engineHz(project)*macroRate(current)).toFixed(5))} steps/s <span class="footer-dot">·</span> Duty 0 mutes</span><button id="piano-audition" class="button" title="Focus polyphonic keyboard audition">Piano keys</button><div class="base-preview"><label>Preview base<input id="preview-base" type="text" value="${pitchLabel(base)}" aria-label="Preview base pitch"></label></div>`;
+    : `<span>${current.loopend.toLocaleString('en')} step${current.loopend===1?'':'s'} <span class="footer-dot">·</span> ${Number((engineHz(project)*macroRate(current)).toFixed(5))} steps/s <span class="footer-dot">·</span> Duty 0 mutes</span><button id="piano-audition" class="button" title="Focus polyphonic keyboard audition">Piano keys</button><div class="base-preview"><label>Preview base<input id="preview-base" type="text" value="${pitchLabel(base)}" aria-label="Preview base pitch"></label></div>`;
   if (tab === 'sequence') {
     $('row-zoom').addEventListener('input',event=>setRowZoom(Number(event.target.value)));
     $('row-zoom-out').addEventListener('click',()=>setRowZoom(ZOOMS.indexOf(rowZoom)-1));
@@ -1605,9 +1624,9 @@ function renderNoteOptions() {
     renderNoteOptions();
     if (noteEdit && tab === 'sequence') focusPitch(selected, selectedVoice);
   });
-  $('new-release').disabled = project.macros.length >= MAX_BANK;
+  $('new-release').disabled = project.macros.length >= manualLimits().bank;
   $('new-release').addEventListener('click', () => {
-    if (project.macros.length >= MAX_BANK) return;
+    if (project.macros.length >= manualLimits().bank) return;
     stopAuditions();
     const index = project.macros.length;
     update(() => {
@@ -1772,7 +1791,7 @@ const sequenceCellProperties={
       if(next===this.cellValue)return;
       if(!next!==!this.cellValue)this.classList.toggle('empty',!next);
       this.cellValue=next;
-      this.firstChild.data=next||SEQUENCE_PLACEHOLDER[this.dataset.field];
+      (this.firstChild.nodeType===3?this.firstChild:this.firstChild.firstChild).data=next||SEQUENCE_PLACEHOLDER[this.dataset.field];
     }
   }
 };
@@ -1890,7 +1909,7 @@ function toggleWholeNoise(){
 }
 function toggleWholeColumn(field){
   if(!macroEdit)return note('Turn on Edit mode to change ABS and REL.');
-  const macro=currentMacro(),steps=Array.from({length:STEPS},(_,i)=>i);
+  const macro=currentMacro(),steps=Array.from({length:macroRows(macro)},(_,i)=>i);
   const relative=steps.slice(0,macro.loopend).some(i=>!columnRelative(macro,field,i));
   update(()=>writeColumnMode(columnMacros(field),field,steps,relative),false);
   renderGrid();
@@ -1948,7 +1967,7 @@ function bindGridRow(node,key,force=false) {
   setValue(node,'className',cls.trim());
   const slot=!seq?-1:orderIndex??viewSlot();
   if(parts.frames)bindFrames(parts.frames,entry,row,slot,active);
-  if(seq)bindBlocks(parts,patternIndex,row,slot,active);
+  if(seq)bindBlocks(parts,patternIndex,row,slot,active,key,descriptor.end??entry.rows.length);
   const lanes=slot>=0&&slotHasLanes(project,slot)?project.songSlots[slot].lanes:null;
   // A prefetched row already has its correct values; promotion updates only
   // editability/selection, not the twelve cells of the neighboring sequence.
@@ -2087,23 +2106,49 @@ function markBlock(parts,row){
   }
   setClass(parts.step.parentNode,'in-block',Boolean(inside&&block.all));
 }
+// Dense event labels layer within their own voice. Reuse a span once a
+// pooled cell needs it; ordinary cells stay bare text nodes.
+function bindMergeLabel(cell,height,front){
+  setClass(cell,'merge-label-spill',height>0);
+  setClass(cell,'label-front',height>0&&front);
+  if(!height)return;
+  if(cell.firstChild.nodeType===3){
+    const label=document.createElement('span');
+    label.className='merge-label';
+    label.append(cell.firstChild);cell.append(label);
+  }
+  setStyle(cell,'--merge-label-height',height+'px');
+}
 // Merged look of a row: the top cell has the text, the rest is blank, and the lines between them are gone.
-function bindBlocks(parts,patternIndex,row,slot,active){
-  const lanes=slot>=0&&slotHasLanes(project,slot);
-  if(lanes||project.patterns[patternIndex].merges||parts.merged){
-    let any=false;
+function bindBlocks(parts,patternIndex,row,slot,active,key,end){
+  const lanes=slot>=0&&slotHasLanes(project,slot),scale=scaledRows()?tableScale():null;
+  const priorShort=scale&&followsShortRow(scale,key,key-row);
+  const short=scale&&scale.height(key)<18;
+  if(lanes||project.patterns[patternIndex].merges||parts.merged||parts.labelLayer||priorShort||short){
+    let any=false,spill=false;
     for(let voice=0;voice<VOICES.length;voice++){
       const at=lanes?slotCell(project,slot,row,voice):{pattern:patternIndex,row}, merge=at.silent?null:mergeAt(project.patterns[at.pattern],at.row,voice);
       any||=Boolean(merge);
+      const lane=lanes?slotLane(project,slot,voice):null;
+      const remaining=lane?laneRows(project.patterns[lane.pattern])-at.row:end-key;
+      const trigger=at.silent?null:project.patterns[at.pattern].rows[at.row][voice];
+      const covered=merge?Math.min(merge.rows,end-key,remaining):1;
+      const starts=!merge||at.row===merge.row;
+      const height=scale&&starts&&trigger&&(short||priorShort)
+        ?layeredLabelHeight(scale,key,covered,end)
+        :scale&&merge&&starts?mergedLabelHeight(scale,key,covered):0;
+      spill||=height>0;
       for(let i=voice*seqStride();i<(voice+1)*seqStride();i++){
         const cell=parts.inputs[i];
         setClass(cell,'merged',Boolean(merge));
         setClass(cell,'merge-under',Boolean(merge&&at.row>merge.row));
         setClass(cell,'merge-open',Boolean(merge&&at.row<merge.row+merge.rows-1));
+        bindMergeLabel(cell,height,Boolean(trigger&&(priorShort||short&&height>scale.height(key))));
         if(merge&&at.row===merge.row)setAttr(cell,'aria-rowspan',merge.rows);else if(cell.hasAttribute('aria-rowspan'))cell.removeAttribute('aria-rowspan');
       }
     }
-    parts.merged=any;
+    parts.merged=any;parts.labelLayer=spill;
+    setClass(parts.step.closest('tr'),'merge-label-row',spill);
   }
   if(active)markBlock(parts,row);
   else if(parts.blockMarked){parts.blockMarked=false;for(const cell of parts.inputs)setClass(cell,'in-block',false);setClass(parts.step.parentNode,'in-block',false);}
@@ -2425,7 +2470,7 @@ function updateGridWindow(force=false,scrollOverride=null) {
   if(gridUpdating||!gridEntry||!$('tracker-rows'))return;
   const box=$('grid-scroll'),body=$('tracker-rows'),base=gridSpanStart(),count=gridSpanCount();
   const scaled=scaledRows(), scale=tableScale(), origin=scale.y(base), top=index=>scale.y(base+index)-origin;
-  const range=scaled?windowScaledRows(count,top,y=>scale.at(y+origin)-base,gridFollowPad,scrollOverride??box.scrollTop,gridViewportHeight,force?null:gridRange)
+  const range=scaled?windowScaledRows(count,top,y=>scale.at(y+origin)-base,gridFollowPad,scrollOverride??box.scrollTop,gridViewportHeight,force?null:gridRange,8,7)
     :windowRows(count,stepHeight,gridFollowPad,scrollOverride??box.scrollTop,gridViewportHeight,force?null:gridRange);
   if(!force&&range===gridRange&&scrollOverride===null)return;
   gridUpdating=true;
@@ -2486,7 +2531,7 @@ function renderGrid(force=true) {
   $('rain-steps').innerHTML=stepHeading();
   const head = seq
     ? '<tr>' + (framesShown ? '<th rowspan="2" scope="col" class="frames-head" title="How many steps each row lasts. One step is one tick of the engine clock. Dim: from the groove. Bright: set for this row.">Steps</th>' : '') + '<th rowspan="2" scope="col" class="steps-head">' + stepHeading() + '</th>' + VOICES.map((_, voice) =>
-        '<th colspan="'+seqStride()+'" scope="colgroup" class="voice-head" style="' + voiceStyle(voice) + '"><button class="voice-toggle" data-header-voice="' + voice + '" aria-pressed="false">Voice ' + (voice + 1) + '</button><small class="lane-tag" hidden></small></th>').join('')
+        '<th colspan="'+seqStride()+'" scope="colgroup" class="voice-head" style="' + voiceStyle(voice) + '"><button class="voice-toggle" data-header-voice="' + voice + '" aria-pressed="false"><span class="voice-label-full">Voice ' + (voice + 1) + '</span><span class="voice-label-short" aria-hidden="true">V' + (voice + 1) + '</span></button><small class="lane-tag" hidden></small></th>').join('')
       + '</tr><tr>' + VOICES.map(() => '<th scope="col" class="sub-head'+(compactView?' voice-end':'')+'" title="Base pitch">Note</th>'+(compactView?'':'<th scope="col" class="sub-head macro-head" title="Macro" aria-label="Macro">Mac<span>ro</span></th><th scope="col" class="sub-head voice-end vol-head" title="Inline volume '+(decimalSteps?'0–15 (0–F keys)':'0–F')+'" aria-label="Volume">V<span>ol</span></th>')).join('') + '</tr>'
     : macroHead(full);
   const columns = (seq&&framesShown?'<col class="frames-col">':'') + '<col class="row-col" style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(VOICES.length).fill('<col class="note-col">'+(compactView?'':'<col class="sfx-col"><col class="vol-col">')).join('') : '<col>'.repeat(1+macroFieldList().length));
@@ -3027,7 +3072,7 @@ function setVoiceHeads() {
   const axis=$('rain-axis-voices');
   syncRainAxisMode();
   if(axis.children.length!==count)axis.innerHTML=labels.map((_,v)=>
-    '<button type="button" class="rain-axis-voice" data-voice="'+v+'" style="'+voiceStyle(v)+'">Voice '+(v+1)+'</button>').join('');
+    '<button type="button" class="rain-axis-voice" data-voice="'+v+'" style="'+voiceStyle(v)+'"><span class="voice-label-full">Voice '+(v+1)+'</span><span class="voice-label-short" aria-hidden="true">V'+(v+1)+'</span></button>').join('');
   rainAxisNodes=Array.from(axis.children);
   rainAxisNodes.forEach((button,v)=>{
     setAttr(button,'aria-pressed',rainMuted(v));
@@ -3038,8 +3083,9 @@ function setVoiceHeads() {
     setValue(button,'title',chord?'Independent preview voice '+(v+1):'Click to mute/unmute · Shift-click to select Voice '+(v+1));
   });
 
+  if(chord)rainAxisNodes.forEach((button,v)=>setText(button.firstElementChild,'Voice '+(v+1)));
   // Names from the mixer
-  if(!chord){for(const [v,button] of rainTitleNodes.entries()){setText(button.firstElementChild,voiceTitle(v));}rainAxisNodes.forEach((button,v)=>setText(button,voiceTitle(v)));}
+  if(!chord){for(const [v,button] of rainTitleNodes.entries()){setText(button.firstElementChild,voiceTitle(v));}rainAxisNodes.forEach((button,v)=>setText(button.firstElementChild,voiceTitle(v)));}
   sequenceTitleNodes=Array.from($('tracker').querySelectorAll('[data-header-voice]'));
   sequenceTitleNodes.forEach(button=>{
     const v=Number(button.dataset.headerVoice);
@@ -3047,7 +3093,7 @@ function setVoiceHeads() {
     button.setAttribute('aria-label',(voiceMuted(v)?'Unmute':'Mute')+' Voice '+(v+1)+' sequence');
     button.closest('.voice-head').dataset.selected = String(v === selectedVoice);
     button.classList.toggle('voice-muted',voiceMuted(v));
-    setText(button,voiceTitle(v));
+    setText(button.firstElementChild,voiceTitle(v));
     button.title=(voiceMuted(v)?'Unmute':'Mute')+' Voice '+(v+1)+(mixOf(project,v).name?' · '+mixOf(project,v).name:'');
   });
   syncLaneTags();syncSlotVoices();
@@ -3111,40 +3157,46 @@ function drawMacroPreview(){
   macroPreviewRequest=0;if(tab!=='macro')return;
   const canvas=$('macro-preview-canvas'),stage=$('macro-preview-scroll'),inner=$('macro-preview-inner');
   const preview=macroPitchPreview(currentMacro()),{range,values,count,loopstart}=preview;
-  const width=count*macroPreviewZoom;
+  const stepW=macroPreviewZoom,width=count*stepW;
   if(inner.style.width!==width+'px')inner.style.width=width+'px';
-  const w=canvas.clientWidth,h=canvas.clientHeight;
+  const selectionKey=macroIndex+':'+selected+':'+macroPreviewZoom;
+  if(macroPreviewSelection!==selectionKey){
+    macroPreviewSelection=selectionKey;const x=selected*stepW;
+    if(x<stage.scrollLeft)stage.scrollLeft=x;
+    else if(x+stepW>stage.scrollLeft+stage.clientWidth)stage.scrollLeft=x+stepW-stage.clientWidth;
+  }
+  // Long macros can be >1 million CSS px at high zoom. Only a viewport-sized
+  // canvas is allocated; the parent retains the logical scroll extent.
+  const origin=stage.scrollLeft,w=Math.min(width,stage.clientWidth),h=inner.clientHeight;
   if(!w||!h)return;
+  for(const layer of [canvas,$('macro-preview-heads')]){
+    layer.style.width=w+'px';layer.style.left=origin+'px';
+  }
   const dpr=window.devicePixelRatio||1,rw=Math.round(w*dpr),rh=Math.round(h*dpr);
   if(canvas.width!==rw||canvas.height!==rh){canvas.width=rw;canvas.height=rh;}
   const ctx=canvas.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
   setText($('macro-preview-range'),'±'+range+' · '+count+' steps');
   setAttr(canvas,'aria-label','Macro pitch preview; '+count+' steps, centered zero, range ±'+range+' pitch bytes');
   ctx.fillStyle='#1b2430';ctx.fillRect(0,0,w,h);
-  ctx.fillStyle='#273443';ctx.fillRect(loopstart*w/count,0,(count-loopstart)*w/count,h);
-  ctx.fillStyle='#252f3e';for(let i=0;i<count;i+=16){ctx.fillRect(i*w/count,0,1,h);}
-  for(const {step,value,relative} of values){
-    const r=macroPitchRect(value,range,w,h,step,count);
-    ctx.fillStyle=relative?'#bd9bfa':'#9bdf9a';
-    ctx.fillRect(r.x+.2,r.y,Math.max(.7,r.width-.4),r.height);
+  ctx.fillStyle='#273443';ctx.fillRect(Math.max(0,loopstart*stepW-origin),0,Math.max(0,width-Math.max(origin,loopstart*stepW)),h);
+  const first=Math.max(0,Math.floor(origin/stepW)),end=Math.min(count,Math.ceil((origin+w)/stepW)+1);
+  ctx.fillStyle='#252f3e';for(let i=Math.floor(first/16)*16;i<end;i+=16)ctx.fillRect(i*stepW-origin,0,1,h);
+  for(let step=first;step<end;step++){
+    const {value,relative}=values[step],r=macroPitchRect(value,range,stepW,h,0,1);
+    ctx.fillStyle=relative?'#bd9bfa':'#9bdf9a';ctx.fillRect(step*stepW-origin+.2,r.y,Math.max(.7,stepW-.4),r.height);
   }
   ctx.fillStyle='#f8b86a';ctx.fillRect(0,h/2-.5,w,1);
-  if(loopstart>0){ctx.strokeStyle='#d2dbea';ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(loopstart*w/count+.5,0);ctx.lineTo(loopstart*w/count+.5,h);ctx.stroke();ctx.setLineDash([]);}
-  if(selected>=0&&selected<count){ctx.strokeStyle='#e2e8f0';ctx.lineWidth=1;ctx.strokeRect(selected*w/count+.5,.5,Math.max(1,w/count-1),h-1);}
-  const selectionKey=macroIndex+':'+selected+':'+macroPreviewZoom;
-  if(macroPreviewSelection!==selectionKey){
-    macroPreviewSelection=selectionKey;
-    const x=selected*w/count;
-    if(x<stage.scrollLeft)stage.scrollLeft=x;
-    else if(x+w/count>stage.scrollLeft+stage.clientWidth)stage.scrollLeft=x+w/count-stage.clientWidth;
-  }
-  macroPreviewGeometry={w,h,dpr,rw,rh,count,index:macroIndex};
+  const loopX=loopstart*stepW-origin;
+  if(loopstart>0&&loopX>=0&&loopX<w){ctx.strokeStyle='#d2dbea';ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(loopX+.5,0);ctx.lineTo(loopX+.5,h);ctx.stroke();ctx.setLineDash([]);}
+  const selectedX=selected*stepW-origin;
+  if(selected>=0&&selected<count&&selectedX+stepW>=0&&selectedX<w){ctx.strokeStyle='#e2e8f0';ctx.lineWidth=1;ctx.strokeRect(selectedX+.5,.5,Math.max(1,stepW-1),h-1);}
+  macroPreviewGeometry={w,h,dpr,rw,rh,count,index:macroIndex,origin,stepW};
   drawMacroHeads(true);
 }
 function drawMacroHeads(force=false){
   const geom=macroPreviewGeometry;
   if(tab!=='macro'||!geom||geom.index!==macroIndex)return;
-  const {w,h,dpr,rw,rh,count}=geom;
+  const {w,h,dpr,rw,rh,count,origin,stepW}=geom;
   const heads=macroPlayheads(macroIndex,count,playing?currentFrame?.voices:null,auditionState,auditionMeters);
   const sig=heads.map(p=>p.kind[0]+p.slot+':'+p.step).join('|');
   if(!force&&sig===macroHeadsSignature)return;
@@ -3153,9 +3205,8 @@ function drawMacroHeads(force=false){
   const ctx=canvas.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
   const grouped=new Map();
   for(const head of heads){if(!grouped.has(head.step))grouped.set(head.step,[]);grouped.get(head.step).push(head);}
-  const stepW=w/count;
   for(const [step,group] of grouped){
-    const x=step*stepW;
+    const x=step*stepW-origin;if(x+stepW<0||x>=w)continue;
     ctx.fillStyle='rgba(236,248,255,.28)';ctx.fillRect(x,0,Math.max(1.5,stepW),h);
     // Multiple notes at the exact same step get separate colored ticks.
     const segment=h/group.length;
@@ -3168,7 +3219,7 @@ function drawMacroHeads(force=false){
 }
 $('macro-preview-canvas').addEventListener('click',e=>{
   if(tab!=='macro')return;
-  const canvas=e.currentTarget,step=Math.floor(e.offsetX/canvas.clientWidth*currentMacro().loopend);
+  const step=Math.floor(($('macro-preview-scroll').scrollLeft+e.offsetX)/macroPreviewZoom);
   const row=Math.max(0,Math.min(currentMacro().loopend-1,step));
   if(macroEdit)focusMacroCell(row,macroField);else{selectRow(row,undefined,true);$('piano-audition')?.focus({preventScroll:true});}
 });
@@ -3181,7 +3232,8 @@ for(const [id,mul] of [['macro-preview-minus',.8],['macro-preview-plus',1.25]]){
     requestMacroPreview();
   });
 }
-new ResizeObserver(requestMacroPreview).observe($('macro-preview-canvas'));
+new ResizeObserver(requestMacroPreview).observe($('macro-preview-scroll'));
+$('macro-preview-scroll').addEventListener('scroll',requestMacroPreview,{passive:true});
 
 function refreshPlot() {
   requestMacroPreview();
@@ -4572,13 +4624,19 @@ async function fileDialog() {
   openDialog('Project dashboard',`<div class="dialog-actions project-dashboard-actions"><button class="button" id="import-json">${icon('open')}Import file</button><button class="button" id="new-project">${icon('plus')}New blank</button><button class="button play" id="open-example">Browse examples</button></div>
     <p class="dashboard-note">Projects are stored in this browser. Unsaved drafts are preserved before you open something else.</p>
     <p class="dashboard-note" id="dashboard-plugins" hidden></p>
+    <div id="dashboard-expert"></div>
     <div id="project-dashboard-grid" class="project-dashboard-grid"><p>Loading projects…</p></div>`);
   $('dialog').classList.add('dashboard-dialog');
   const grid=$('project-dashboard-grid'), guard=()=>grid.isConnected&&$('dialog').open;
   $('import-json').onclick=()=>$('import-file').click();
   Promise.all(IMPORTERS.map(async importer=>[importer,await plugins.find(importer.id)])).then(list=>{
-    const line=$('dashboard-plugins');if(!line)return;
+    const line=$('dashboard-plugins');if(!line||!guard())return;
     line.innerHTML=list.map(([importer,plugin])=>'<a href="'+importer.home+'" target="_blank" rel="noopener">'+escape(importer.id)+'</a> '+(plugin?escape(plugin.version)+' is here: Import file also opens '+escape(importer.extensions.join(', '))+(plugin.examples.length?', and Browse examples has '+(plugin.examples.length===1?'one more song':plugin.examples.length+' more songs'):'')+'.':'is not here. With this plugin, Import file also opens '+escape(importerFiles(importer))+'.')).join('<br>');line.hidden=false;
+    for(const [importer,plugin] of list)if(plugin?.options.length){
+      const box=document.createElement('details');box.className='expert';box.open=Object.keys(chosenOptions(plugin,expert[plugin.id])).length>0;
+      box.innerHTML='<summary>Expert conversion · '+escape(importer.name)+'</summary>'+expertForm(plugin);
+      $('dashboard-expert').append(box);bindExpert(box,plugin);
+    }
   });
   $('new-project').onclick=async()=>{try{if(await loadProject(starterProject(false),{source:'New blank',guard}))$('dialog').close();}catch(error){note(error.message);}};
   $('open-example').onclick=exampleDialog;
@@ -4696,6 +4754,30 @@ function exportWave(format) {
   }catch(error){failure(error.message??String(error));}
 }
 
+let chipExportWorker=null;
+function cancelChipExport(){if(chipExportWorker){chipExportWorker.terminate();chipExportWorker=null;}}
+$('dialog').addEventListener('close',cancelChipExport);
+function exportChipSong(){
+  cancelChipExport();const title=project.name;
+  openDialog('Export song for chip','<p>Compressing in the background. Your editable project stays unchanged.</p><p id="chip-export-status" role="status">Preparing…</p><div class="dialog-actions"><button class="button" id="chip-export-cancel">Cancel</button></div>');
+  const status=$('chip-export-status'),button=$('chip-export-cancel');
+  button.onclick=()=>{cancelChipExport();exportDialog();};
+  const fail=message=>{cancelChipExport();setText(status,message);setText(button,'Back');};
+  try{
+    const worker=chipExportWorker=new Worker(new URL('./song-export-worker.mjs',import.meta.url),{type:'module'});
+    worker.onmessage=event=>{
+      if(chipExportWorker!==worker||!status.isConnected||!$('dialog').open)return;
+      const result=event.data;
+      if(result.type==='error')return fail(result.message);
+      if(result.type!=='done')return;
+      downloadBlob(new Blob([result.bytes],{type:'application/octet-stream'}),'.esptb',title);
+      cancelChipExport();$('dialog').close();
+      note('Saved '+title+' · '+(result.bytes.length/1024).toFixed(1)+' KiB. '+(result.bytes.length>98304?'Too large for the ESP32 96 KiB song area; ESP8266 needs reserved scratch.':'Requires compatible player firmware and configured storage.'));
+    };
+    worker.onerror=()=>fail('Chip export failed in this browser.');
+    worker.postMessage({project});
+  }catch(error){fail(error.message??String(error));}
+}
 function exportDialog() {
   openDialog('Export project', `<div class="options-list">
     <button class="button" id="export-json"><span>Project file (.esptm)</span><span class="option-note">The whole project, small and editable. Opens in this version or newer</span></button>
@@ -4712,15 +4794,7 @@ function exportDialog() {
   });
   $('export-wav').addEventListener('click',()=>exportWave('pcm16'));
   $('export-wav-float').addEventListener('click',()=>exportWave('float32'));
-  $('export-song-file').addEventListener('click', async () => {
-    const button=$('export-song-file');button.disabled=true;button.querySelector('.option-note').textContent='Squeezing…';
-    await new Promise(done=>setTimeout(done,30));                       // long songs take a second or two
-    try{
-      const {songFile}=await import('./song-data.mjs'),bytes=songFile(project);
-      download(bytes,'.esptb','application/octet-stream');$('dialog').close();
-      note('Saved '+project.name+' for the chip, '+(bytes.length/1024).toFixed(1)+' KB.');
-    }catch(error){$('dialog').close();note(error.message);}
-  });
+  $('export-song-file').addEventListener('click',exportChipSong);
   $('export-legacy-json').addEventListener('click',()=>{download(tidyJSON(withOldNoise(project))+'\n','-legacy.json','application/json');$('dialog').close();});
   $('export-shared-h').addEventListener('click',()=>{download(cHeader(project,{shared:true}),'_tracker_shared.h','text/plain');$('dialog').close();});
   $('export-h').addEventListener('click', () => {
@@ -4736,7 +4810,7 @@ function showGuide() {
     <p><strong>Volume.</strong> The inline sequence V column accepts hexadecimal 0–F in Edit mode. Blank leaves the volume unchanged, and volume-only edits never retrigger a macro. Macro Volume is 0–255 per step. Output amplitude = macro volume × inline volume / 15; PWM duty remains independent. Hardware needs separate amplitude control to reproduce this.</p>
     <p><strong>Mixer.</strong> A fader (0–200 %), a pan and a name for each voice. They come after macros and patterns, so nothing in the song has to be rewritten, and they are saved, exported and undone like any other change. The pan is added to that of the macros. Mute and solo are only for listening. Double-click a slider to set it back.</p>
     <p><strong>Tempo.</strong> At tempo 150, the Groove is steps/row. Other tempos distribute Groove × 150 / tempo across whole steps; macro timing is unchanged.</p>
-    <p><strong>Macros.</strong> Edit <code>pitches[256]</code> and <code>duties[256]</code> with ABS or REL on each step. A byte spans 64 semitones in four fine steps each. ABS is an unsigned byte (0–255). REL is a signed byte (−128 to +127) added to the unsigned base, yielding effective pitch −128 to 382 without wrapping. Existing files keep their two’s-complement byte encoding. Sequence pitch also accepts notes such as C4+1.</p>
+    <p><strong>Macros.</strong> Edit <code>pitches[256]</code> and <code>duties[256]</code> with ABS or REL on each step. A byte spans 64 semitones in four fine steps each. ABS is an unsigned byte (0–255). REL is a signed byte (−128 to +127) added to the unsigned base, yielding effective pitch −128 to 382 without wrapping. Existing files keep their two’s-complement byte encoding. Sequence pitch also accepts notes such as C4+1. Enable Advanced → Expert limits to create up to 16,384 steps per macro and 1,024 macros, within the aggregate memory limit. Existing imported projects are not shortened.</p>
     <p><strong>Timing.</strong> Set the engine clock in the transport to 12–1920 Hz. A macro uses its own Rate (×1, 1/2, 1/4, 1/8, 1/16, 1/32), holding every step for 1, 2, 4, 8, 16 or 32 engine ticks. Fractional Hz is supported to 0.001 Hz. The sequence advances one row per Groove steps (6 = 10 rows/second at 60 Hz, tempo 150). Buffered PCM is required above 60 Hz for exact audio timing. Changing the Groove during playback takes effect at the next row. Loop end is exclusive. In a macro it also sets the active length. Duty 0 mutes that step while its macro clock advances. When a finite sequence ends, the macros keep looping. Stop resets all voices to muted.</p>
     <p><strong>Views.</strong> The green row is the one that plays; the white line shows which of its steps does. Click a row number to move the player there, or the space below the number in a tall row to move it to that step. Click Rows to number them in hexadecimal or decimal. + and − beside the oscilloscopes set how much sound they show; the numbers next to them are the step inside the row and how many it has. Zoomed rows and oscilloscopes show ↺: click it to go back.</p>
     <p><strong>Panel splitter.</strong> Drag the divider to resize the editor and Rainfall (width side by side, height when stacked). Use arrow keys or double-click / Enter to reset. Sizes are remembered locally. Wide arrangements stack automatically; choose Side by side to override.</p>
@@ -5137,7 +5211,7 @@ function notesTime() {
 // The mixer moves while the song plays: volume at once, pan by rendering what is queued again.
 let mixerTrim=0;
 function editMixer(voice,change,first){
-  if(first){past.push(clone(project));mixerSteps.add(past.at(-1));if(past.length>60)past.shift();future=[];}
+  if(first){mixerSteps.add(rememberHistory());future=[];}
   setMix(project,voice,change,VOICES.length);
   if(change.volume!==undefined)syncVoiceGains(true);
   if(change.pan!==undefined&&!mixerTrim)mixerTrim=requestAnimationFrame(()=>{mixerTrim=0;trimSequenceBuffer();});
@@ -5193,12 +5267,21 @@ $('close-dialog').addEventListener('click', () => $('dialog').close());
 // Files of other programs are opened by plugins, which are only loaded when somebody chooses such a file.
 const plugins=createPlugins({page:location.href,fetch:(...args)=>fetch(...args),Worker,URL,Blob});
 const importerFiles=importer=>importer.name+' files ('+importer.extensions.join(', ')+')';
+// What a plugin can do differently, if somebody wants that. Kept until the page is closed.
+const expert={};
+const expertForm=plugin=>plugin.options.map(o=>'<label class="expert-option"><span><strong>'+escape(o.name)+'</strong><small>'+escape(o.help)+'</small></span><select class="field-control" data-expert="'+escape(o.id)+'">'
+  +o.choices.map(c=>'<option value="'+escape(c.id)+'"'+(expert[plugin.id]?.[o.id]===c.id?' selected':'')+'>'+escape(c.name)+'</option>').join('')+'</select></label>').join('');
+function bindExpert(box,plugin){
+  box.querySelectorAll('[data-expert]').forEach(select=>select.addEventListener('change',()=>{(expert[plugin.id]??={})[select.dataset.expert]=select.value;}));
+}
 async function importWithPlugin(importer,name,bytes) {
   const plugin=await plugins.find(importer.id);
   if(!plugin)return openDialog('Plugin needed','<p>'+escape(importerFiles(importer))+' are opened by the '+escape(importer.id)+' plugin, and it was not found next to this tracker or on the website. Check your connection and try again, or get the plugin here:</p><div class="dialog-actions"><a class="button" href="'+importer.home+'" target="_blank" rel="noopener">'+escape(importer.id)+'</a></div>');
   const open=async song=>{
     try {
-      const {songs,project:incoming,notes}=await plugins.run(plugin,{name,bytes,song});
+      const options=chosenOptions(plugin,expert[plugin.id]);
+      if(Object.keys(options).length)note('Converting '+name+' with expert options. This can take a while…');
+      const {songs,project:incoming,notes}=await plugins.run(plugin,{name,bytes,song,options});
       if(songs){
         openDialog('Choose a song','<div class="dialog-actions">'+songs.map((title,i)=>'<button class="button" type="button" data-plugin-song="'+i+'">'+(i+1)+' · '+escape(title)+'</button>').join('')+'</div>');
         $('dialog').querySelectorAll('[data-plugin-song]').forEach(button=>button.addEventListener('click',()=>open(Number(button.dataset.pluginSong))));
@@ -5207,8 +5290,12 @@ async function importWithPlugin(importer,name,bytes) {
       const checked=projectFromJSON(incoming);
       if(!await loadProject(checked,{source:importer.name+' file'}))return;
       const text='Imported '+checked.name+' · '+voiceCount(checked)+(voiceCount(checked)===1?' voice, ':' voices, ')+checked.macros.length+' macros.';
-      if(!notes.length){$('dialog').close();return note(text);}
-      openDialog('Imported from '+importer.name,'<p>'+escape(text)+'</p><ul>'+notes.map(n=>'<li>'+escape(n[0].toUpperCase()+n.slice(1))+'.</li>').join('')+'</ul>');
+      if(!notes.length&&!plugin.options.length){$('dialog').close();return note(text);}
+      openDialog('Imported from '+importer.name,'<p>'+escape(text)+'</p><ul>'+notes.map(n=>'<li>'+escape(n[0].toUpperCase()+n.slice(1))+'.</li>').join('')+'</ul>'
+        +(plugin.options.length?'<details class="expert"><summary>Convert again with expert options</summary>'+expertForm(plugin)+'<div class="dialog-actions"><button type="button" class="button play" id="convert-again">Convert again</button></div></details>':''));
+      if(Object.keys(options).length)note(text);
+      bindExpert($('dialog-content'),plugin);
+      $('convert-again')?.addEventListener('click',event=>{event.target.disabled=true;event.target.textContent='Converting…';open(song).finally(()=>{if(event.target.isConnected){event.target.disabled=false;event.target.textContent='Convert again';}});});
     } catch(error) {note(error.message);}
   };
   return open();
