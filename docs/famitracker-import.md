@@ -8,6 +8,7 @@
 - Instruments: volume, arpeggio (absolute, fixed, relative), pitch, hi-pitch and duty sequences with loop and release points, and 64-step VRC6 saw volumes.
 - Effects: 0xy, 1xx, 2xx, 3xx, 4xy, 7xy, Axy, Bxx, Cxx, Dxx, Fxx, Gxx, Mxy, Pxx, Qxy, Rxy, Sxx, Vxx. Exx and the 2A03 sweeps Hxx and Ixx are ignored, and the import says so.
 - Frames become patterns in the order in which they play; Bxx sets where the song loops. Frames that never play are kept as patterns outside the order.
+- Tempo 0, which 0CC and Dn use for no tempo at all: a row is as many ticks as the speed says, and Fxx is always a speed.
 - Speed and tempo: a speed for whole frames becomes the groove or slot grooves. Changes inside a frame, and tempos the tracker does not have, become row lengths.
 
 VRC7, FDS, N163 and S5B modules, and files of FamiTracker versions with other block layouts, are refused with a message.

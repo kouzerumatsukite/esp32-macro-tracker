@@ -1,6 +1,6 @@
 # Song data on the chip
 
-`esp8266/tools/songs-to-c.mjs` writes songs for the ESP8266 and ESP32 player. The 33 built-in songs take 369,044 bytes. Nothing is unpacked into RAM: `player.c` reads the bytes as it plays, with a 16-byte `Curve` state for each of eight columns per voice. The writing side is `esp8266/tools/squeeze.mjs`.
+`esp8266/tools/songs-to-c.mjs` writes songs for the ESP8266 and ESP32 player. The 34 built-in songs take 373,024 bytes. Nothing is unpacked into RAM: `player.c` reads the bytes as it plays, with a 16-byte `Curve` state for each of eight columns per voice. The writing side is `esp8266/tools/squeeze.mjs`.
 
 A song is one array of 32-bit words, because the ESP8266 can only read whole words from flash: tables (order, grooves, where macros and patterns start), then bytes: macros, curves, notes.
 

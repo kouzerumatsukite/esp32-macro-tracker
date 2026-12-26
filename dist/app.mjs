@@ -9,7 +9,7 @@ import {macroBankHue,macroBankColor,macroUsage,bankOrder,remapBank,deleteMacro,b
 import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, muteVoice, soloVoice, scopeGestures, voiceTitleGlow} from './voice-visuals.mjs';
 import {
   HZ, normalizeEngineHz, formatTickTime, formatStepNumber, noiseFrequency, MACRO_RATES, engineHz, macroRate, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, MAX_GROOVE_LENGTH, projectGroove, parseGroove, rowFrames, setRowFrames, parseRowFrames, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
-  blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
+  blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_NOTES, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
   auditionPattern, projectFromJSON, cHeader, noteCell, continuingRelease, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
 } from './engine.mjs';
 import {examples, uploadedExamples, initialProject} from './examples.mjs';
@@ -26,6 +26,7 @@ import {RainFrameTiles,RainCanvasTiles,RAIN_TILE_ROWS,rainTileStarts,rainNoteRun
 import {RainPitchMotion,pitchProjection,projectionRange,rainGlyphExtent,rainGlyphCenter,RAIN_PITCH_VIEWS,fixedPitchView,fixedPitchScales,pitchMotionEnabled} from './rainfall-pitch.mjs';
 
 import {installPanelSplitter} from './panel-split.mjs';
+import {createNotesPanel, rowForTime} from './notes-panel.mjs';
 
 const $ = id => document.getElementById(id);
 // Hot-path DOM updates must not invalidate style/layout for unchanged values.
@@ -325,7 +326,7 @@ const auditionStreams = Array(AUDITION_COUNT).fill(null);
 const auditionAhead = newAudition(AUDITION_COUNT);
 const auditionState = newAudition(AUDITION_COUNT);
 const auditionDue = Array(AUDITION_COUNT).fill(0);
-let auditionTimer, touchPiano;
+let auditionTimer, touchPiano, notesPanel;
 const waves = new Map();
 
 try {
@@ -515,6 +516,7 @@ function update(change, full = true) {
 }
 
 function restore(backward) {
+  if(notesPanel?.isEditing())return note('Finish or cancel the song notes before undoing or redoing.');
   const source = backward ? past : future;
   if (!source.length) return;
   const target = backward ? future : past;
@@ -4250,6 +4252,7 @@ function updateSeekReadout() {
   const dest = timeline.rows[Number(slider.value)];
   const duration=timeline.ticks/engineHz(project), precision=duration<1?3:duration<10?1:0;
   setText(output,formatSongTime((dest?.tick ?? 0) + (!seekDragging ? currentFrame?.frameInRow ?? 0 : 0),precision) + ' / ' + formatSongTime(timeline.ticks,precision));
+  notesPanel?.follow(notesTime());
   setAttr(slider,'aria-valuetext',output.textContent + (dest ? ' · ' + patternId(dest.patternIndex) + ' row ' + stepNumber(dest.row) : ''));
 }
 
@@ -4415,6 +4418,7 @@ function rename(title, current, apply) {
 
 async function loadProject(incoming,{source='Imported project',key=null,exampleId=null,guard=()=>true}={}) {
   if(loadingProject)return false;
+  if(notesPanel?.isEditing())throw new Error('Finish or cancel the song notes before opening another project.');
   const next=projectFromJSON(incoming);
   loadingProject=true;
   try {
@@ -4425,6 +4429,7 @@ async function loadProject(incoming,{source='Imported project',key=null,exampleI
       catch{throw new Error('Could not preserve this draft. Save or export it before opening another project.');}
     }
     if(!guard())return false;
+    if(notesPanel?.isEditing())throw new Error('Finish or cancel the song notes before opening another project.');
     resetTransport(false);
     draftMeta={id:libraryId(),source,time:new Date().toISOString(),dirty:false};
     update(()=>{
@@ -4450,11 +4455,13 @@ async function openExample(entry,button) {
   try {
     if(entry.load)note('Loading '+entry.title+'…');
     const incoming=entry.load?await entry.load():entry.create();
+    const {SONG_NOTES}=await import('./song-notes.mjs');
+    if(SONG_NOTES[entry.id]&&incoming.notes==null)incoming.notes=SONG_NOTES[entry.id];
     if(!guard())return;
     projectFromJSON(incoming);
     if(await loadProject(incoming,{source:'Example · '+(EXAMPLE_CATALOG[entry.id]?.creator??'Tracker'),key:'example:'+entry.id,exampleId:entry.id,guard})){
       scopeClicks.clear();mutedVoices.fill(false);soloedVoice=null;refreshMixer();
-      $('dialog').close();note('Opened '+entry.title+'. Press Play to listen.');
+      $('dialog').close();note('Opened '+entry.title+'. Press Play to listen, or Story to read what it is about.');
     }
   }catch(error){if(guard())note('Could not open '+entry.title+': '+error.message);}
 }
@@ -4943,7 +4950,30 @@ function syncSongHeading() {
     if(document.activeElement!==field&&field.value!==value){field.value=value;fitHeading(field);}
   }
   setAttr($('project-name'),'aria-label',project.name);
+  notesPanel?.sync();
 }
+// ---- What the song is about ----
+// Copies of the built-in songs from before they had notes borrow them, until they get their own.
+let builtInNotes=null;
+const borrowedNotes=()=>builtInNotes?.[allExamples.find(e=>e.title===project.name&&(!project.artist||e.id==='beyond-the-star-halo-suite'||EXAMPLE_CATALOG[e.id]?.creator===project.artist))?.id]??'';
+const songNotes=()=>project.notes??borrowedNotes();
+// Seconds since the start of the song, or null when it is not on its way.
+function notesTime() {
+  if(!transportSongMode()||currentFrame?.row==null)return null;
+  const timeline=seekTimeline(),at=timeline.rows[timeline.starts[currentFrame.orderIndex]+currentFrame.row];
+  return at?(at.tick+(currentFrame.frameInRow??0))/engineHz(project):null;
+}
+notesPanel=createNotesPanel({root:$('song-notes'),button:$('notes-toggle'),limit:MAX_NOTES,read:songNotes,now:notesTime,
+  write(text){
+    if(text===songNotes())return;
+    update(()=>{if(text||borrowedNotes())project.notes=text;else delete project.notes;},false);   // an empty text stays empty
+  },
+  go(seconds){
+    if(project.playMode!=='song'){update(()=>{project.playMode='song';},false);}
+    const {rows}=seekTimeline(),to=rows[rowForTime(rows,seconds,engineHz(project))];
+    if(to)seekToOrderRow(to.orderIndex,to.row,playing);
+  }});
+import('./song-notes.mjs').then(({SONG_NOTES})=>{builtInNotes=SONG_NOTES;notesPanel.sync();}).catch(()=>{});
 $('rename-project').addEventListener('click',()=>{
   $('song-title-input').focus();
   $('song-title-input').select();

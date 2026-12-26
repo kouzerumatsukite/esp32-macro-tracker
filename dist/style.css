@@ -1123,3 +1123,27 @@ html.split-resizing {overflow-anchor:none;}
   #workspace-pane[data-tab="sequence"] .pattern-mode-controls {flex:1 1 auto;justify-content:flex-end;}
   .grid-tools .button {padding-inline:6px;font-size:.69rem;}
 }
+
+/* What a song is about: sections side by side, and a list of moments that can be clicked. */
+.notes-toggle.has-notes {width:auto;padding:0 9px 0 7px;gap:5px;color:var(--mint);}
+.notes-toggle span {display:none;font:600 .74rem var(--sans);}
+.notes-toggle.has-notes span {display:inline;}
+.project-name .notes-toggle.has-notes {flex-basis:auto;width:auto;}
+.song-notes {padding:12px 14px 14px;margin-bottom:10px;}
+.song-notes[hidden] {display:none;}
+.song-notes-head {display:flex;align-items:center;gap:8px;margin-bottom:10px;}
+.song-notes-head strong {flex:1;font-size:.92rem;}
+.song-notes-head .button {min-height:28px;padding:0 10px;font-size:.76rem;}
+.song-notes-body {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:12px 26px;max-height:44vh;overflow:auto;scrollbar-width:thin;}
+.song-notes-part {min-width:0;max-width:72ch;}
+.song-notes-part h3 {margin:0 0 6px;font-size:.8rem;color:var(--mint);}
+.song-notes-part p,.song-notes-empty,.song-notes-help {margin:0 0 8px;font-size:.86rem;line-height:1.55;color:var(--text);overflow-wrap:anywhere;}
+.song-notes-empty,.song-notes-help {color:var(--muted);}
+.song-notes-help {margin:6px 0 0;font-size:.76rem;}
+.song-notes-moment {display:grid;grid-template-columns:3.4em 1fr;gap:6px;width:100%;padding:4px 6px;margin-left:-6px;border:0;border-radius:6px;background:none;color:var(--text);font:.84rem/1.45 var(--sans);text-align:left;cursor:pointer;}
+.song-notes-moment span:first-child {font:600 .76rem/1.6 var(--mono);color:var(--muted);}
+.song-notes-moment:hover {background:var(--raised);}
+.song-notes-moment.now {background:#26332b;}
+.song-notes-moment.now span:first-child {color:var(--mint);}
+.song-notes-field {display:block;width:100%;height:min(44vh,360px);resize:vertical;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--inset);color:var(--text);font:.84rem/1.55 var(--mono);}
+@media(max-width:580px){.song-notes {padding:10px;}.song-notes-body {max-height:none;}.notes-toggle.has-notes span {display:none;}.notes-toggle.has-notes {padding:0;}.project-name .notes-toggle.has-notes {flex-basis:28px;}}

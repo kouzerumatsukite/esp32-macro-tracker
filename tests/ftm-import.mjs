@@ -56,6 +56,10 @@ const slot=play(module({songs:[{frames:[[0,0,0,0,0],[1,0,0,0,0]],patterns:{'0/0'
 assert.deepEqual(slot.project.songSlots?.map(s=>s?.groove??slot.project.groove),[[3],[8]]);assert.equal(slot.out.length,16*11);
 const change=play(module(one({'0/0':{0:A3,8:[0,0,64,16,[1,3]],12:[0,0,64,16,[1,75]]}})));
 assert.deepEqual(change.project.patterns[0].frames,[...Array(8).fill(6),...Array(8).fill(0).map((_,i)=>i<4?3:6)]);
+// Tempo 0 switches the tempo off: speed 5 is five ticks per row, and F28 is speed 40, not a tempo.
+const free=play(module(one({'0/0':{0:A3,8:[0,0,64,16,[1,3]],12:[0,0,64,16,[1,40]]}},{speed:5,tempo:0})));
+assert.equal(free.out.length,8*5+4*3+4*40);assert.equal(play(module(one({'0/0':{0:A3}},{speed:5,tempo:0}))).project.tempo,150);
+
 // 50 Hz: at the same tempo a row has fewer, longer ticks.
 const pal=play(module({...one({'0/0':{0:A3}}),pal:1}));assert.equal(pal.project.timingHz,50);assert.equal(transportTimeline({...pal.project,songLoop:false}).ticks,16*5);near(pal.out[0][0],440,6);
 

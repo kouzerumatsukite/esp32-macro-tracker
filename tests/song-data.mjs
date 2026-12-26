@@ -74,5 +74,5 @@ assert(packed.bytes.length<tokens.flat().reduce((n,t)=>n+t.length,0));
 
 let size=0,plain=0;
 for(const song of await builtInSongs()){const q=packSong(song);size+=q.size;assert.equal(q.words.length*4,q.size);plain+=q.song.macros.reduce((n,m)=>n+m.loopend*4,0);}
-assert(size<370000&&size<plain*.7,size+' bytes');
+assert(size<400000&&size<plain*.7,size+' bytes');
 console.log('PASS: every code of the squeezed curves and notes, loops, tables, borrowed phrases; built-in songs '+size.toLocaleString('en')+' bytes');

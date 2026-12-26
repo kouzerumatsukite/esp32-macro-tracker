@@ -19,7 +19,7 @@ const expected=[
  ['small-warm-room','Small Warm Room','smallWarmRoom','8fb4e59f6654d817beb7d00a929ac2cb37516a3059296086d6e9e4267a64ebbb'],
  ['sea-glass','Sea Glass','seaGlass','7762ab024bbcef15e7517eb3b722b40c34e76a1ab23a640f7c05e7cae82ccd06']
 ];
-assert.equal(uploadedExamples.length,expected.length+9);
+assert.equal(uploadedExamples.length,expected.length+10);
 assert.equal(new Set([...examples,...uploadedExamples].map(e=>e.id)).size,examples.length+uploadedExamples.length);
 for(const [id,title,fn,digest] of expected){
  const item=uploadedExamples.find(e=>e.id===id);

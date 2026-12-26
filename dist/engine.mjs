@@ -340,6 +340,8 @@ export function clockAtSongRow(project, speed, orderIndex, row) {
   return clock;
 }
 
+// What a song is about, in plain text. Files without it stay as they are.
+export const MAX_NOTES = 20000;
 export function transportTimeline(project, patternIndex = 0) {
   const order = project.playMode === 'song' ? project.songOrder : [patternIndex];
   const timing = newClock(), rows = [], starts = [];
@@ -471,6 +473,7 @@ export function projectFromJSON(raw) {
   if (!int(tempo, MIN_TEMPO, MAX_TEMPO)) throw new Error('Tempo must be 32–255.');
   const subtitle = raw.subtitle;
   if (subtitle != null && (typeof subtitle !== 'string' || subtitle.length > 120)) throw new Error('Invalid song subtitle.');
+  if (raw.notes != null && (typeof raw.notes !== 'string' || raw.notes.length > MAX_NOTES)) throw new Error('Song notes can have up to '+MAX_NOTES.toLocaleString('en')+' characters.');
   const artist = raw.artist;
   if (artist != null && !name(artist)) throw new Error('Invalid artist credit.');
   const legacyRelease = raw.macros.every(m => m && m.releaseMacro === undefined);
@@ -523,7 +526,7 @@ export function projectFromJSON(raw) {
     grooveValid:g=>Array.isArray(g)&&g.length>=1&&g.length<=MAX_GROOVE_LENGTH&&g.every(v=>int(v,1,MAX_FRAMES_PER_ROW))});
   if (typeof songLoop !== 'boolean' || !['song','pattern'].includes(playMode)) throw new Error('Invalid song playback settings.');
   const result = {
-    schema: 1, ...(raw.voiceCount!==undefined||count!==DEFAULT_VOICES?{voiceCount:count}:{}), timingHz, framesPerRow, ...(groove!==undefined?{groove:[...groove]}:{}), tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), songOrder: [...songOrder], ...(songOrderColors!==undefined?{songOrderColors:[...songOrderColors]}:{}), ...(songSlots?{songSlots}:{}), songLoop, ...(raw.songLoopStart!==undefined?{songLoopStart}:{}), playMode, macroKeys: [...macroKeys], name: raw.name, noiseTop: NOISE_TOP,
+    schema: 1, ...(raw.voiceCount!==undefined||count!==DEFAULT_VOICES?{voiceCount:count}:{}), timingHz, framesPerRow, ...(groove!==undefined?{groove:[...groove]}:{}), tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), ...(raw.notes != null ? {notes: raw.notes} : {}), songOrder: [...songOrder], ...(songOrderColors!==undefined?{songOrderColors:[...songOrderColors]}:{}), ...(songSlots?{songSlots}:{}), songLoop, ...(raw.songLoopStart!==undefined?{songLoopStart}:{}), playMode, macroKeys: [...macroKeys], name: raw.name, noiseTop: NOISE_TOP,
     macros: raw.macros.map(({name, loopstart, loopend, pitches, duties, volumes, relative, releaseMacro, rate, noiseFreq,bankHue,bankColor,resetPhase,...rest}) => (
       {name, loopstart, loopend, pitches:pitches.map(n=>n<0?wrap(n):n), duties, volumes: volumes ?? Array(STEPS).fill(255), relative, releaseMacro: releaseMacro ?? null, rate:rate??1, ...(resetPhase?{resetPhase:true}:{}), ...(bankHue!==undefined?{bankHue}:{}), ...(bankColor!==undefined?{bankColor}:{}), ...(noiseFreq?.some(Boolean) && !rest.noise ? {noiseFreq:[...noiseFreq]} : {}), ...keptColumns(rest)}
     )),

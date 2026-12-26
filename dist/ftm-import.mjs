@@ -415,14 +415,16 @@ function convert(m, song, grid, moving) {
   if (!ids.length) throw new Error('This song has no notes that can be converted.');
   const channels = ids.map(c => new Channel(m, KINDS[m.channels[c]])), voices = ids.map(() => ({sounding: false})), bank = new Bank();
   bank.add([[0, 0, 0, 0, null, false]], 0, 'Silence');
-  let speed = song.speed, tempo = song.tempo, debt = 0;
+  // Tempo 0 (0CC and Dn) switches the tempo off: a row is as many ticks as the speed says, and Fxx is always a speed.
+  const free = !song.tempo;
+  let speed = song.speed, tempo = song.tempo || 2.5 * m.rate, debt = 0;
   const patterns = [...order, ...extra.map(frame => ({frame, start: 0, end: song.rows, extra: true}))].map(({frame, start, end, extra}, number) => {
     const rows = [], frames = [], speeds = [], hex = frame.toString(16).toUpperCase().padStart(2, '0');
     for (const v of voices) v.volume = undefined;                      // every pattern states its volumes
     for (let r = start; r < end; r++) {
       const cells = m.channels.map((_, c) => cellAt(song, frame, c, r));
       for (const cell of cells) for (const [e, p] of cell?.fx ?? []) {
-        if (e === SPEED && p) {if (p < m.split) speed = p; else {tempo = p; debt = 0;}}
+        if (e === SPEED && p) {if (free || p < m.split) speed = p; else {tempo = p; debt = 0;}}
         else if (LETTERS[e]) notes.add('the effect ' + LETTERS[e] + ' was ignored');
         else if (e > DELAYED_VOLUME) notes.add('an effect of a newer FamiTracker was ignored');
         else if (DPCM_ONLY.has(e)) notes.add('DPCM effects were ignored');

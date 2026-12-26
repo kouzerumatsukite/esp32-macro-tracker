@@ -35,13 +35,14 @@
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M4 11h11a5 5 0 0 1 0 10h-2M4 11l5-5m-5 5 5 5"/></symbol>
   <symbol id="i-redo" viewBox="0 0 24 24"><path d="M20 11H9a5 5 0 0 0 0 10h2m7-15 5 5-5 5" transform="translate(-1 0)"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.500 3.500 4.500v13.500c3.500 0 6.500.500 8.500 2 2-1.500 5-2 8.500-2V4.500C17 4.500 14 5 12 6.500Zm0 0V20"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8v.2"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
 </svg>
 
 <header class="topbar">
   <div class="top-inner">
-    <div class="brand"><span class="brand-icon"><svg><use href="#i-wave"/></svg></span><div class="header-titles"><span>Macro Tracker</span><span id="tracker-brand-subtitle" class="subtitle">4-voice PWM sequencer</span></div><button id="help" class="icon subtle guide-button" aria-label="Tracker guide" title="Tracker guide"><svg><use href="#i-info"/></svg></button><span class="board">ESP32</span><div class="project-name"><div id="song-heading" class="header-titles"><h1 id="project-name"><textarea id="song-title-input" class="heading-field" aria-label="Song title" rows="1" maxlength="80" spellcheck="false" required>Signal Garden</textarea></h1><div id="project-subtitle" class="subtitle"><textarea id="song-subtitle-input" class="heading-field" rows="1" maxlength="120" aria-label="Song subtitle" placeholder="Add subtitle…" spellcheck="false"></textarea></div></div><button id="rename-project" class="icon subtle" aria-label="Edit song title" title="Edit title or subtitle"><svg><use href="#i-edit"/></svg></button>
+    <div class="brand"><span class="brand-icon"><svg><use href="#i-wave"/></svg></span><div class="header-titles"><span>Macro Tracker</span><span id="tracker-brand-subtitle" class="subtitle">4-voice PWM sequencer</span></div><button id="help" class="icon subtle guide-button" aria-label="Tracker guide" title="Tracker guide"><svg><use href="#i-info"/></svg></button><span class="board">ESP32</span><div class="project-name"><div id="song-heading" class="header-titles"><h1 id="project-name"><textarea id="song-title-input" class="heading-field" aria-label="Song title" rows="1" maxlength="80" spellcheck="false" required>Signal Garden</textarea></h1><div id="project-subtitle" class="subtitle"><textarea id="song-subtitle-input" class="heading-field" rows="1" maxlength="120" aria-label="Song subtitle" placeholder="Add subtitle…" spellcheck="false"></textarea></div></div><button id="notes-toggle" class="icon subtle notes-toggle" type="button" aria-expanded="false" aria-controls="song-notes"><svg><use href="#i-book"/></svg><span>Story</span></button><button id="rename-project" class="icon subtle" aria-label="Edit song title" title="Edit title or subtitle"><svg><use href="#i-edit"/></svg></button>
     </div></div>
     <div class="file-actions">
       <a class="button" href="./flasher.html" target="_blank" rel="noopener" title="Flash the ESP8266 or ESP32 player">Flasher</a>
@@ -79,6 +80,7 @@
       <output id="seek-time" for="seek-position">0:00 / 0:00</output>
     </div>
   </section>
+  <section id="song-notes" class="song-notes surface" aria-label="Song notes" hidden></section>
 
   <section class="workspace-group surface" aria-label="Music workspace">
     <div class="panel-head workspace-head">
