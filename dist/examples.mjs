@@ -319,6 +319,11 @@ export const examples = Object.freeze([
 // Uploaded Claude compositions are preserved byte-for-byte. Lazy loading
 // avoids building these large 60 Hz arrangements merely to open Examples.
 export const uploadedExamples=Object.freeze([
+  {id:'paws-around-you',title:'Paws Around You',kind:'Music',description:'By Claude · one fox walks around you, the other one is only a thought. For headphones.',meta:['16 voices','1920 Hz','53 patterns','Stereo'],load:async()=>{
+    const response=await fetch(new URL('./paws-around-you.json',import.meta.url));
+    if(!response.ok)throw new Error('Paws Around You data could not be loaded.');
+    return await response.json();
+  }},
   {id:'pan-lab',title:'Pan Lab',kind:'Experiment',description:'By Claude & Kouzy · compare panning, phase and time across two voices.',meta:['240 Hz','2 voices','5 patterns','13 macros','Stereo'],load:async()=>{
     const response=await fetch(new URL('./pan-lab.json',import.meta.url));
     if(!response.ok)throw new Error('Pan Lab data could not be loaded.');

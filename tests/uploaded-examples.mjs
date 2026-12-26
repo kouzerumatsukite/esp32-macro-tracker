@@ -19,7 +19,7 @@ const expected=[
  ['small-warm-room','Small Warm Room','smallWarmRoom','8fb4e59f6654d817beb7d00a929ac2cb37516a3059296086d6e9e4267a64ebbb'],
  ['sea-glass','Sea Glass','seaGlass','7762ab024bbcef15e7517eb3b722b40c34e76a1ab23a640f7c05e7cae82ccd06']
 ];
-assert.equal(uploadedExamples.length,expected.length+8);
+assert.equal(uploadedExamples.length,expected.length+9);
 assert.equal(new Set([...examples,...uploadedExamples].map(e=>e.id)).size,examples.length+uploadedExamples.length);
 for(const [id,title,fn,digest] of expected){
  const item=uploadedExamples.find(e=>e.id===id);
@@ -101,3 +101,9 @@ const pan=projectFromJSON(JSON.parse(panBytes.toString('utf8')));
 assert.equal(pan.name,'Pan Lab');assert.equal(pan.artist,'Claude & Kouzy');assert.equal(pan.voiceCount,2);
 assert.equal(pan.patterns.length,5);assert.equal(pan.macros.length,13);assert.equal(pan.timingHz,240);
 assert.equal(uploadedExamples.find(e=>e.id==='pan-lab').kind,'Experiment');
+
+const pawsBytes=readFileSync(new URL('../dist/paws-around-you.json',import.meta.url));
+assert.equal(createHash('sha256').update(pawsBytes).digest('hex'),'34fd1d7d643d10298fd21183e989fb5cf5be778b8ae17d5f98c0626dfca05118');
+const paws=projectFromJSON(JSON.parse(pawsBytes.toString('utf8')));
+assert.equal(paws.name,'Paws Around You');assert.equal(paws.artist,'Claude');assert.equal(paws.voiceCount,16);
+assert.equal(paws.patterns.length,53);assert.equal(paws.macros.length,177);assert.equal(paws.timingHz,1920);
