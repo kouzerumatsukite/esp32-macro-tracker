@@ -123,16 +123,20 @@ static uint32_t gap_blocks(void) {          // loads the song
   if (!song && song_count) song = &songs[song_index % song_count];
   return title_blocks();
 }
-#ifdef ESP32
-// Somebody at the other end of the serial line looks at the songs or changes them. The DMA goes on without us,
-// so the buffers get silence first. 1 = another song may be next.
-static uint32_t link_songs(void) {
-  static char path[128];
+// All sound buffers silent. The DMA goes round them without us, so after this we may take our time: checking a big song
+// takes longer than the buffers last, and without this the end of the last song would be heard again.
+static void quiet(void) {
   for (uint32_t i = 0; i < SIDES * AUDIO_BLOCK; ++i) mix[i / AUDIO_BLOCK][i % AUDIO_BLOCK] = 0;
   for (uint32_t blocks = 0; blocks < 9u; ) {
     uint32_t *out = audio_next_buffer();
     if (out) { audio_encode(out, mix); audio_commit(); ++blocks; }
   }
+}
+#ifdef ESP32
+// Somebody at the other end of the serial line looks at the songs or changes them. 1 = another song may be next.
+static uint32_t link_songs(void) {
+  static char path[128];
+  quiet();
   const uint32_t result = link_session(path);
   if (result == LINK_NO_CHANGE) return 0;
   if (result == LINK_PLAY_MEMORY) { song = files_memory_song(); return 2; }   // then the same song as before again
@@ -211,6 +215,7 @@ void main_loop(void) {
   uint32_t fade = 0, fade_length = 0;                  // in blocks; fade_length 0 = playing
   if (!song) gap = gap_length = next_song();           // waits for one; needs the sound output, so not earlier
   uint32_t link = 0;                                   // 1 = wanted, 2 = fading for it, 3 = now
+  uint32_t load = 0;                                   // 1 = the next song comes from a file, now
   int32_t step = 1;                                    // where to go after the fade
   uint32_t held = 0, armed = 0, taps = 0, tap_time = 0, silent = 0, led = 0, triggers = 0;
   uint32_t report_at = cycles(), report_played = audio_played();
@@ -238,6 +243,7 @@ void main_loop(void) {
         fade_length = 0;
         silent = 1;
         if (link == 2u) link = 3u;
+        else if (song_files) load = 1;
         else {
           if (songs_here()) song_index = (song_index + songs_here() + (uint32_t)step) % songs_here();
           gap = gap_at = gap_length = gap_blocks();
@@ -304,6 +310,15 @@ void main_loop(void) {
     }
 
     if (key_is_link(key) && !link) link = 1;
+    if (load) {
+      load = 0; fade_length = 0;                       // a button in this very moment comes too late
+      quiet();
+      song_index = (song_index + songs_here() + (uint32_t)step) % songs_here();
+      gap = gap_length = next_song();
+      underruns = audio_underruns; busy = busiest = drawing = 0;
+      report_at = cycles(); report_played = audio_played();
+      continue;
+    }
     if (link == 1u && !gap && !fade_length) { link = 2; fade = 0; fade_length = 6; }
     if (link == 3u || (link == 1u && gap)) {
       link = 0;
