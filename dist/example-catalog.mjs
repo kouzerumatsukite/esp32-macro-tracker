@@ -1,5 +1,10 @@
 // First catalog commit timestamps; actual composition dates may be earlier.
 export const EXAMPLE_CATALOG = Object.freeze({
+  "glass-lanterns-at-2am": {
+    "creator": "Gemini",
+    "added": "2026-12-27T01:26:20+08:00",
+    "meta": ["12 voices", "240 Hz", "20 patterns", "Stereo"]
+  },
   "the-fox-who-ferried-the-moon": {
     "creator": "Astra",
     "added": "2026-12-26T18:24:21+08:00",

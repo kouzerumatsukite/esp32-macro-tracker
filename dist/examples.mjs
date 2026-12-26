@@ -316,9 +316,14 @@ export const examples = Object.freeze([
   {id:'loop-legato-lab', title:'Loop & Legato Lab', kind:'Experiment', description:'Independent loop bounds, pitch-only notes, retriggers and a finite sequence tail.', create:loopAndLegato}
 ]);
 
-// Uploaded Claude compositions are preserved byte-for-byte. Lazy loading
+// Uploaded compositions are preserved byte-for-byte. Lazy loading
 // avoids building these large 60 Hz arrangements merely to open Examples.
 export const uploadedExamples=Object.freeze([
+  {id:'glass-lanterns-at-2am',title:'Glass Lanterns at 2 A.M.',kind:'Music',description:'By Gemini · eight movements in D Dorian and F Lydian, a late-night walk for Kouzy.',meta:['12 voices','240 Hz','20 patterns','Stereo'],load:async()=>{
+    const response=await fetch(new URL('./glass-lanterns-at-2am.json',import.meta.url));
+    if(!response.ok)throw new Error('Glass Lanterns at 2 A.M. data could not be loaded.');
+    return await response.json();
+  }},
   {id:'the-fox-who-ferried-the-moon',title:'The Fox Who Ferried the Moon',kind:'Music',description:'By Astra · a crossing in four voices, for Kouzy. A late-night ferry, a moonlit duet, and one golden coin.',meta:['4 voices','120 Hz','21 patterns','Stereo'],load:async()=>{
     const response=await fetch(new URL('./the-fox-who-ferried-the-moon.json',import.meta.url));
     if(!response.ok)throw new Error('The Fox Who Ferried the Moon data could not be loaded.');

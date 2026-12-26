@@ -19,7 +19,7 @@ const expected=[
  ['small-warm-room','Small Warm Room','smallWarmRoom','8fb4e59f6654d817beb7d00a929ac2cb37516a3059296086d6e9e4267a64ebbb'],
  ['sea-glass','Sea Glass','seaGlass','7762ab024bbcef15e7517eb3b722b40c34e76a1ab23a640f7c05e7cae82ccd06']
 ];
-assert.equal(uploadedExamples.length,expected.length+9);
+assert.equal(uploadedExamples.length,expected.length+10);
 assert.equal(new Set([...examples,...uploadedExamples].map(e=>e.id)).size,examples.length+uploadedExamples.length);
 for(const [id,title,fn,digest] of expected){
  const item=uploadedExamples.find(e=>e.id===id);
@@ -120,3 +120,13 @@ assert.equal(moon.notes,moonOriginal.notes.trimEnd()+'\n\n# Creation conversatio
 assert.deepEqual({...moon,notes:moonOriginal.notes},moonOriginal);
 assert.equal(projectFromJSON(moon).notes,moon.notes);
 console.log('PASS: Astra source byte-identical, all musical fields unchanged, requested story link included');
+
+const geminiBytes=readFileSync(new URL('../dist/glass-lanterns-at-2am.json',import.meta.url));
+assert.equal(createHash('sha256').update(geminiBytes).digest('hex'),'615608f9bbd2ef37de32d76507c0e337dc382147c205ea0dbadc02a59d742ec1');
+const originalGemini=JSON.parse(geminiBytes.toString('utf8'));
+const gemini=await uploadedExamples.find(e=>e.id==='glass-lanterns-at-2am').load();
+assert.deepEqual(gemini,originalGemini);
+const g=projectFromJSON(gemini);
+assert.equal(g.name,'Glass Lanterns at 2 A.M.');assert.equal(g.artist,'Gemini');
+assert.equal(g.voiceCount,12);assert.equal(g.timingHz,240);assert.equal(g.patterns.length,20);assert.equal(g.macros.length,20);
+console.log('PASS: Gemini original byte-identical, all fields preserved, creator credit retained');
