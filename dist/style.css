@@ -1257,3 +1257,16 @@ html.split-resizing {overflow-anchor:none;}
 .tracker.time-rows #tracker-rows tr:not(.selected):not(.playing) .cell-input.merged {--label-background:var(--inset);}
 .tracker.time-rows #tracker-rows .cell-input.in-block {--label-background:color-mix(in srgb,var(--mint) 20%,#1b2530);}
 .tracker.time-rows #tracker-rows .cell-input:focus {--label-background:#273b2d;}
+
+/* The full merged note under the playhead gets a very dim warm tint.
+   Keep the exact row green, and preserve edit focus and edges. The active
+   merge takes precedence over a selection on those same cells. */
+.tracker #tracker-rows tr:not(.playing) td.cell-input.merged.merge-playing:not(:focus) {
+  background:#29271f;
+  --label-background:#29271f;
+}
+
+.tracker #tracker-rows tr.playing td.cell-input.merged.merge-playing:not(:focus) {
+  background:transparent;
+  --label-background:#2a3b30;
+}

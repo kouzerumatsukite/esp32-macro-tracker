@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mergeAt,mergeCells,unmergeCells,eventsBelow,tidyMerges,growBlock} from '../dist/cell-merges.mjs';
+import {mergeAt,mergeCells,unmergeCells,eventsBelow,tidyMerges,growBlock,mergedPlaybackMask,displayedMergeRange} from '../dist/cell-merges.mjs';
 import {starterProject,resizeProjectVoices,blankPattern,projectFromJSON,newClock,advanceSong,cHeader} from '../dist/engine.mjs';
 import {compactProject} from '../dist/project-file.mjs';
 import {makeLaneUnique} from '../dist/song-slots.mjs';
@@ -59,3 +59,21 @@ const u=make();mergeCells(u.patterns[0],0,0,4);mergeCells(u.patterns[0],1,3,5);
 const made=makeLaneUnique(u,1,1);assert.deepEqual(u.patterns[made].merges,[[3,1,5]]);
 resizeProjectVoices(u,1);assert.deepEqual(u.patterns[0].merges,[[0,0,4]]);
 console.log('PASS: merged cells keep every tick, give way to events, survive saving, lanes and voice changes');
+
+// The cursor extends only within each voice's displayed merge, including
+// the 16th voice, and clears at the terminal boundary or when stopped.
+const ranges=Array(16).fill(null);
+ranges[0]=[0,4];ranges[1]=[2,7];ranges[15]=[4,6];
+assert.equal(mergedPlaybackMask(ranges,null),0);
+assert.equal(mergedPlaybackMask(ranges,0),1);
+assert.equal(mergedPlaybackMask(ranges,3),3);
+assert.equal(mergedPlaybackMask(ranges,4),0x8002);
+assert.equal(mergedPlaybackMask(ranges,6),2);
+assert.equal(mergedPlaybackMask(ranges,7),0);
+assert.equal(mergedPlaybackMask(null,3),0);
+assert.equal(mergedPlaybackMask([[8,12]],3),0); // repeated source, different occurrence
+assert.equal(mergedPlaybackMask([[8,12]],9),1);
+
+assert.deepEqual(displayedMergeRange({row:3,rows:7},4,4,1),[3,5]);
+assert.deepEqual(displayedMergeRange({row:3,rows:7},9,4,1),[8,10]);
+assert.equal(mergedPlaybackMask([displayedMergeRange({row:3,rows:7},4,4,1)],9),0);

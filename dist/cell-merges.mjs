@@ -128,3 +128,23 @@ export function cellEdge(pattern, voice, row, along = false) {
     return to;
   }};
 }
+
+// Per-voice displayed merge intervals in a mounted row. The exact playback
+// row remains green; the dim extension uses this mask even across thin rows.
+export function mergedPlaybackMask(ranges, row) {
+  if (!ranges || row == null) return 0;
+  let mask = 0;
+  for (let v = 0; v < ranges.length; v++) {
+    const range = ranges[v];
+    if (range && row >= range[0] && row < range[1]) mask |= 1 << v;
+  }
+  return mask;
+}
+
+// A lane may end or loop partway through a source merge. Clip to its displayed
+// occurrence so a playhead in the next repetition cannot light this one.
+export function displayedMergeRange(merge,row,sourceRow,remaining) {
+  if (!merge) return null;
+  const start = row - sourceRow + merge.row;
+  return [start, Math.min(start + merge.rows, row + remaining)];
+}

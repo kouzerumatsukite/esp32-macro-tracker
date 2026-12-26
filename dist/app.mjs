@@ -17,7 +17,7 @@ import {examples, uploadedExamples, initialProject} from './examples.mjs';
 import {AudioCushion, BufferedStream} from './audio-buffer.mjs';
 import {occurrenceForPattern, editOrder, orderHue, transportJump, remapLoopStart, ORDER_PALETTE, orderColors, editOrderColors, nextEmptyPattern, orderColorValid, orderColorHex} from './song-order-controls.mjs';
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
-import {mergeAt, mergeCells, unmergeCells, eventsBelow, tidyMerges, growBlock,cellEdge} from './cell-merges.mjs';
+import {mergeAt, mergeCells, unmergeCells, eventsBelow, tidyMerges, growBlock,cellEdge,mergedPlaybackMask,displayedMergeRange} from './cell-merges.mjs';
 import {rowScale, rowHeights, shiftScale, windowScaledRows, PLAIN_ROWS, ROW_HEIGHT, ZOOMS, mergedLabelHeight, layeredLabelHeight, followsShortRow} from './row-scale.mjs';
 import {withOldNoise,usesNoise,noiseSwitch,writeNoiseSwitch,MACRO_COLUMNS,hasSign,columnRelative,columnValue,showColumn,parseColumn,writeColumn,writeColumnMode,usesFullColumns,lengthenMacro} from './macro-columns.mjs';
 import {slotCell,slotLane,slotGroove,slotHasLanes,slotPattern,laneRows,laneUses,songSlots,storeSongSlots,editSongSlots,setSlotLane,setSlotGroove,setLaneRows,makeLaneUnique} from './song-slots.mjs';
@@ -2119,6 +2119,19 @@ function bindMergeLabel(cell,height,front){
   }
   setStyle(cell,'--merge-label-height',height+'px');
 }
+// Only mounted rows participate. Cache their displayed merge footprints when
+// binding, then change the class only when a voice enters or leaves a merge.
+function markPlayingMerges(parts,row){
+  const ranges=parts.mergeRanges;
+  if(!ranges&&!parts.playingMergeMask)return;
+  const mask=mergedPlaybackMask(ranges,row), changed=mask^(parts.playingMergeMask||0);
+  if(!changed)return;
+  parts.playingMergeMask=mask;
+  for(let voice=0;voice<VOICES.length;voice++)if(changed&(1<<voice)){
+    const on=Boolean(mask&(1<<voice));
+    for(let i=voice*seqStride();i<(voice+1)*seqStride();i++)setClass(parts.inputs[i],'merge-playing',on);
+  }
+}
 // Merged look of a row: the top cell has the text, the rest is blank, and the lines between them are gone.
 function bindBlocks(parts,patternIndex,row,slot,active,key,end){
   const lanes=slot>=0&&slotHasLanes(project,slot),scale=scaledRows()?tableScale():null;
@@ -2126,11 +2139,15 @@ function bindBlocks(parts,patternIndex,row,slot,active,key,end){
   const short=scale&&scale.height(key)<18;
   if(lanes||project.patterns[patternIndex].merges||parts.merged||parts.labelLayer||priorShort||short){
     let any=false,spill=false;
+    const ranges=parts.mergeRanges??(parts.mergeRanges=[]);
     for(let voice=0;voice<VOICES.length;voice++){
       const at=lanes?slotCell(project,slot,row,voice):{pattern:patternIndex,row}, merge=at.silent?null:mergeAt(project.patterns[at.pattern],at.row,voice);
       any||=Boolean(merge);
+      // Convert source rows to occurrence-local rows; repeated lanes must not
+      // illuminate another repetition of the same source merge.
       const lane=lanes?slotLane(project,slot,voice):null;
       const remaining=lane?laneRows(project.patterns[lane.pattern])-at.row:end-key;
+      ranges[voice]=active?displayedMergeRange(merge,row,at.row,Math.min(remaining,end-key)):null;
       const trigger=at.silent?null:project.patterns[at.pattern].rows[at.row][voice];
       const covered=merge?Math.min(merge.rows,end-key,remaining):1;
       const starts=!merge||at.row===merge.row;
@@ -2147,9 +2164,11 @@ function bindBlocks(parts,patternIndex,row,slot,active,key,end){
         if(merge&&at.row===merge.row)setAttr(cell,'aria-rowspan',merge.rows);else if(cell.hasAttribute('aria-rowspan'))cell.removeAttribute('aria-rowspan');
       }
     }
+    if(!any)parts.mergeRanges=null;
     parts.merged=any;parts.labelLayer=spill;
     setClass(parts.step.closest('tr'),'merge-label-row',spill);
   }
+  markPlayingMerges(parts,active?lastPlayingRow:null);
   if(active)markBlock(parts,row);
   else if(parts.blockMarked){parts.blockMarked=false;for(const cell of parts.inputs)setClass(cell,'in-block',false);setClass(parts.step.parentNode,'in-block',false);}
 }
@@ -3789,6 +3808,10 @@ function updatePlayingRow(follow = true) {
     playingRow(lastPlayingRow)?.classList.remove('playing');
     playingRow(row)?.classList.add('playing');
     lastPlayingRow = row;
+    for(const node of gridRows.values()){
+      const parts=gridRowParts.get(node);
+      markPlayingMerges(parts,node.dataset.row!==undefined?row:null);
+    }
   }
   const active = followingRow();
   const paddingChanged = $('grid-scroll').classList.contains('follow-active') !== Boolean(active) ? setFollowPadding(active) : false;
