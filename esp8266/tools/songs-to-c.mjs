@@ -50,7 +50,8 @@ export function songsToC(list, sides = 2) {
 if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pathname) {
   const [outDir, ...files] = process.argv.slice(2);
   if (!outDir) {console.error('usage: songs-to-c.mjs OUT_DIR [song.esptm ...]'); process.exit(1);}
-  const list = files.length ? files.map(f => JSON.parse(readFileSync(f, 'utf8'))) : await builtInSongs();
+  if (process.env.EMPTY_CATALOG === '1' && files.length) throw new Error('EMPTY_CATALOG cannot be combined with song paths');
+  const list = process.env.EMPTY_CATALOG === '1' ? [] : files.length ? files.map(f => JSON.parse(readFileSync(f, 'utf8'))) : await builtInSongs();
   const {out, packed} = songsToC(list, Number(process.env.SIDES ?? 2));
   mkdirSync(outDir, {recursive: true});
   writeFileSync(outDir + '/songs.c', out);

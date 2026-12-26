@@ -88,9 +88,24 @@ static uint32_t draw_lines(void) {                     // 1 = there was somethin
 #define TITLE_BLOCKS 2u                     // per line, whatever the rain speed is
 static PixelRow title[TITLE_ROWS];
 static uint32_t title_height;
+// An empty custom player, or a partition which became unreadable, must stay silent.
+static void empty_library(void) {
+  print("No playable songs. Install a valid LittleFS library and reset.\r\n");
+  const PixelRow row={{0,0,0,0}};
+  for (;;) {
+    uart_pump(); oled_poll();
+    uint32_t *out=audio_next_buffer();
+    if(out){
+      for(uint32_t side=0;side<SIDES;side++)for(uint32_t i=0;i<AUDIO_BLOCK;i++)mix[side][i]=0;
+      audio_encode(out,mix);audio_commit();
+      if(oled_kind&&oled_ready())oled_push_row(&row);
+    }
+  }
+}
 static uint32_t gap_blocks(void) {          // silence before the song, in blocks
   song = song_files ? files_song(song_index) : 0;
-  if (!song) song = &songs[song_index % song_count];
+  if (!song && song_count) song = &songs[song_index % song_count];
+  if (!song) empty_library();
   if (!oled_kind) return 40u;
   title_height = oled_draw_title(title, TITLE_ROWS, song->name);
   return (TITLE_SPACE + (64u + title_height) / 2u) * TITLE_BLOCKS + TITLE_REST;
@@ -144,6 +159,7 @@ void main_loop(void) {
 
   uint32_t blocks = 0, busy = 0, busiest = 0, drawing = 0, underruns = 0;
   uint32_t fade = 0, fade_length = 0;                  // in blocks; fade_length 0 = playing
+  if(!songs_here()) empty_library();
   uint32_t gap = gap_blocks(), gap_length = gap, line_blocks = 0;
   int32_t step = 1;                                    // where to go after the fade
   uint32_t held = 0, armed = 0, taps = 0, tap_time = 0, silent = 0, led = 0, triggers = 0;

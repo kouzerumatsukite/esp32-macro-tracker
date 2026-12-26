@@ -1,0 +1,21 @@
+import {readFileSync,writeFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {resolve} from 'node:path';
+import {verifyPlayerImage} from './player-manifest.mjs';
+import {builtInSongs} from '../esp8266/tools/songs-to-c.mjs';
+import {examples,uploadedExamples} from '../dist/examples.mjs';
+import {songFile} from '../dist/song-data.mjs';
+import {LIBRARY_START,LIBRARY_END} from '../dist/library-image.mjs';
+const [directory,commit]=process.argv.slice(2);
+if(!/^[a-f0-9]{40}$/i.test(commit))throw new Error('Expected commit SHA');
+const table=readFileSync(new URL('../esp32/boot/partitions.bin',import.meta.url));
+const variants=['pdm','stereo-pdm','i2s','idac'].map(output=>{
+ const file='tracker32-library-'+output+'.bin',bytes=readFileSync(resolve(directory,file));
+ verifyPlayerImage('esp32',bytes);
+ if(!table.equals(bytes.subarray(0x8000,0x8000+table.length)))throw new Error('Unexpected partition geometry');
+ return {output,file,chip:'esp32',size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
+});
+const list=await builtInSongs(),entries=[...examples,...uploadedExamples];
+if(list.length!==entries.length)throw new Error('Catalog mismatch');
+const songs=list.map((song,i)=>({id:entries[i].id,size:songFile(song).length}));
+writeFileSync(resolve(directory,'library-manifest.json'),JSON.stringify({schema:1,commit,catalogSongs:0,start:LIBRARY_START,end:LIBRARY_END,variants,songs},null,2)+'\n');

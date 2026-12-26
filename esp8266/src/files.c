@@ -88,6 +88,11 @@ static uint32_t find_partition(void) {
     }
     if(!selected&&(e[0]>>16==0x8201u||e[0]>>16==0x8301u)&&!e[7]){selected=e[1];selected_end=e[1]+e[2];}
   }
+#if TRACKER_LIBRARY_ONLY
+  // The custom image is made for the existing 4 MiB (Arduino-compatible)
+  // partition table only. Never probe some other filesystem in this variant.
+  if(cap!=0x400000u||selected!=0x291000u||selected_end!=0x400000u)return 0;
+#endif
   if(ended&&selected)return mount(selected,selected_end);
 #else
   // ESP8266 fixed candidates, upper-bounded by chip geometry and RF/EEPROM reserve.
