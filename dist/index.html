@@ -98,7 +98,12 @@
       <div class="panel-head editor-head">
         <div class="panel-title"><svg><use href="#i-grid"/></svg><h2 id="editor-title">Pattern editor</h2><div id="macro-header-selector" class="macro-header-selector" hidden></div></div>
         <div class="pattern-mode-controls" aria-label="Pattern editing modes">
-          <button id="follow-mode" class="button note-edit" aria-pressed="true" title="Follow audible playback and center the playing row">Follow-mode</button>
+          <div class="grid-tools" id="grid-tools" role="toolbar" aria-label="Table tools">
+            <button id="merge-cells" class="button" type="button" title="Merge the selected rows of each voice into one cell. Select by dragging, Shift + click or Shift + arrows">Merge</button>
+            <span id="block-size" aria-live="polite" title="Selected rows × voices"></span>
+            <button id="show-frames" class="button" type="button" aria-pressed="false" title="Show or hide the column with the frames of each row">Frames</button>
+            <button id="tempo-rows" class="button" type="button" aria-pressed="false" title="Row height shows how long each row lasts; drag the lower edge of a step number to change it">Advanced tempo</button>
+          </div>
           <button id="note-edit" class="button note-edit" aria-pressed="false" title="Toggle tracker-style piano keyboard entry">Edit mode: Off</button>
         </div>
       </div>
@@ -160,7 +165,7 @@
   <div class="dialog-head"><h2 id="dialog-title"></h2><button id="close-dialog" class="icon subtle" aria-label="Close"><svg><use href="#i-close"/></svg></button></div>
   <div id="dialog-content"></div>
 </dialog>
-<input id="import-file" type="file" accept=".json,application/json" hidden>
+<input id="import-file" type="file" accept=".json,.ftm,application/json,application/octet-stream" hidden>
 <div id="toast" role="status" hidden></div>
 <script type="module" src="./app.mjs"></script>
 </body>

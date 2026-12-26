@@ -60,7 +60,7 @@ export function friendsSuite(examples) {
     patterns.push(gap);
   }
   if(macros.length>MAX_BANK||patterns.length>MAX_BANK)throw Error('Suite exceeds tracker bank capacity');
-  return projectFromJSON({schema:1,name:SUITE_TITLE,artist:'Sol · Astra · Kouzerumatsukite · Claude',
+  return projectFromJSON({schema:1,noiseTop:32000,name:SUITE_TITLE,artist:'Sol · Astra · Kouzerumatsukite · Claude',
     subtitle:'Four existing works, arranged without new notes by CutieDot',
     timingHz:60,framesPerRow:1,tempo:150,autoMacro:true,macroKeys:defaultMacroKeys(),macros,patterns,
     playMode:'song',songLoop:false,songOrder:patterns.map((_,i)=>i)});

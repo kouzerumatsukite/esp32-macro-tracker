@@ -18,7 +18,7 @@ import {blankMacro, parsePitch, wrap} from './engine.mjs';
 export function tinCanTelephone(){
   const TAU=2*Math.PI, BAR=16, VOICES=8, [L,R,WIRE,PAD1,PAD2,BASS,DRUM,HAT]=[0,1,2,3,4,5,6,7];
   const macros=[], patterns=[], songOrder=[], songSlots=[], make=(n,f)=>Array.from({length:n},(_,i)=>f(i));
-  const byte=x=>Math.max(0,Math.min(255,Math.round(x))), hz=f=>byte(254*Math.log(f/16)/Math.log(1000));
+  const byte=x=>Math.max(0,Math.min(255,Math.round(x))), hz=f=>byte(254*Math.log(f/16)/Math.log(2000));
   let seed=20261225;const grain=()=>(seed=(seed*1103515245+12345)%2147483648)/2147483648;
 
   // f(i) gives a step: s = pitch steps from the note (fractions become fine pitch) or at = an absolute
@@ -90,11 +90,11 @@ export function tinCanTelephone(){
   const knock=(name,pan,low)=>mac(name,30,i=>i<2?{at:240,d:255,v:200,n:6500}:{at:[204,167,226][i%3]-low,d:92,v:245*Math.exp(-i/6.5)},{pan});
   Object.assign(drum,{l:knock('Knock, left can',-118,0),r:knock('Knock, right can',118,11)});
   // Hats are played on the highest note, so the pulse that gates the noise can go up to 8 kHz.
-  const hat=(name,pan,length,k)=>mac(name,length,i=>({s:[127,116,105,121][i&3],d:128,v:225*Math.exp(-i/k)*Math.min(1,(length-i)/5),n:16000}),{pan});
+  const hat=(name,pan,length,k)=>mac(name,length,i=>({s:[127,116,105,121][i&3],d:128,v:225*Math.exp(-i/k)*Math.min(1,(length-i)/5),n:32000}),{pan});
   const hats={h:hat('Hat, left',-72,14,3.6),H:hat('Hat, right',72,16,4.4),o:hat('Open hat',34,60,20),c:hat('Closing hat',-30,22,8),
     s:mac('Shaker, left',26,i=>({s:[84,60,97][i%3],d:128,v:190*Math.sin(Math.PI*Math.min(1,(i+1)/20)),n:15000}),{pan:-84}),
     z:mac('Shaker, right',24,i=>({s:[84,60,97][i%3],d:128,v:140*Math.sin(Math.PI*Math.min(1,(i+1)/16)),n:13000}),{pan:84}),
-    X:mac('Crash',250,i=>({s:[127,98,110][i%3],d:140,v:225*Math.exp(-i/62)*Math.min(1,(250-i)/60),n:16000-i*30,pan:70*Math.sin(TAU*i/125)}),{rate:.5})};
+    X:mac('Crash',250,i=>({s:[127,98,110][i%3],d:140,v:225*Math.exp(-i/62)*Math.min(1,(250-i)/60),n:32000*Math.exp(-i/190),pan:70*Math.sin(TAU*i/125)}),{rate:.5})};
 
   // ---- The broken line ---------------------------------------------------------------------
   // The voice hangs on one word while phase, pan and level jump; crackle is noise clocked at random.
@@ -319,7 +319,7 @@ export function tinCanTelephone(){
   put(54,DRUM,144,drum.l,11);put(55,DRUM,144,CLICK,12);put(59,DRUM,144,drum.r,10);put(60,DRUM,144,CLICK,11);
   finish("Same time tomorrow?",{groove:make(68,i=>i<32?(i%2?28:38)+Math.floor(i/4):i<44?36+(i-32):44)});
 
-  return {schema:1,timingHz:240,framesPerRow:SWING[0],groove:SWING,tempo:150,autoMacro:true,name:'Tin Can Telephone',artist:'Claude',
+  return {schema:1,noiseTop:32000,timingHz:240,framesPerRow:SWING[0],groove:SWING,tempo:150,autoMacro:true,name:'Tin Can Telephone',artist:'Claude',
     subtitle:'By Claude · one can on the left, one on the right, a wire between them',voiceCount:VOICES,
     macros,patterns,playMode:'song',songLoop:true,songOrder,songSlots,macroKeys:make(10,i=>i)};
 }

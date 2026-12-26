@@ -8,7 +8,7 @@ assert.equal(incoming.name, 'The Long Way Home');
 assert.equal(incoming.artist, 'Claude');
 const saved = examples.find(x => x.id === 'plainland').create();
 saved.name = 'My edited draft';
-assert.deepEqual(initialProject(JSON.stringify(saved)), saved);
+assert.deepEqual(initialProject(JSON.stringify(saved)), {...saved, noiseTop: 32000});
 incoming.name = 'Edited';
 assert.equal(initialProject().name, 'The Long Way Home');
 const ids = new Set();
@@ -17,7 +17,7 @@ for (const example of examples) {
   ids.add(example.id);
   const project = example.create();
   assert.equal(project.name, example.title);
-  assert.deepEqual(projectFromJSON(JSON.parse(JSON.stringify(project))), project);
+  assert.deepEqual(projectFromJSON(JSON.parse(JSON.stringify(project))), {...project, noiseTop: 32000});
   assert(project.patterns.length >= 2);
   assert.notDeepEqual(project.patterns[0].rows, project.patterns[1].rows);
   assert.match(cHeader(project), new RegExp('#define TRACKER_FRAMES_PER_ROW ' + project.framesPerRow));

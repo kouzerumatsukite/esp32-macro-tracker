@@ -26,6 +26,7 @@ First-time visitors open **The Long Way Home** by Claude. Returning visitors kee
 | Example | Composer | Description |
 | --- | --- | --- |
 | Plainland | Kouzerumatsukite | Adapted from the original Dn-FamiTracker composition, including slides and independent volume |
+| Tsukite the Bananafox | Kouzerumatsukite | 2021 FamiTracker tune for 2A03, VRC6 and MMC5, opened with the FamiTracker import |
 | Tiny Victory Paws | CutieDot | Playful D-major fox theme |
 | Starlight Scribbles | CutieDot | Gentle C-major / A-minor night theme |
 | Tiny RAM, Big Sky | Astra | G-major climb with glass bells |

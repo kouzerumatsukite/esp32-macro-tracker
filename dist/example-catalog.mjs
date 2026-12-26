@@ -130,7 +130,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "creator": "Claude",
     "added": "2026-12-24T14:09:39+07:00",
     "meta": [
-      "1 frame/row",
+      "Row lengths",
       "Tempo map",
       "Editable project"
     ]
@@ -168,7 +168,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "meta": [
       "16 voices",
       "1920 Hz",
-      "40 frames/row"
+      "Row lengths"
     ]
   },
   "small-fox-overture-60": {
@@ -177,7 +177,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "meta": [
       "16 voices",
       "60 Hz",
-      "1 frame/row"
+      "Row lengths"
     ]
   },
   "afterglow": {
@@ -225,13 +225,13 @@ export const EXAMPLE_CATALOG = Object.freeze({
       "45 macros"
     ]
   },
-  "hat-lab-v3-lfsr": {
-    "creator": "Claude",
-    "added": "2026-12-24T23:00:54+07:00",
+  "tsukite-the-bananafox": {
+    "creator": "Kouzerumatsukite",
+    "added": "2026-12-26T08:45:00+08:00",
     "meta": [
-      "1920 Hz",
-      "16 kHz noise",
-      "13 gated macros"
+      "9 voices",
+      "242 macros",
+      "Fine pitch"
     ]
   },
   "tin-can-telephone": {

@@ -3,7 +3,7 @@
 // Written for the per-step noise clock that Kouzy and CutieDot added:
 //  - Snare: a pitched PWM step or two, then noise ANDed with a 190 Hz pulse, so the body and
 //    the wires come out of one voice at once.
-//  - Hats, crash and shaker: noise clocks between 4 and 16 kHz.
+//  - Hats, crash and shaker: noise clocks between 4 and 32 kHz.
 //  - Waves: one long swell each, whose noise clock opens and closes with its volume.
 //  - The flute starts every note with a few steps of breath, then turns into a clean pulse.
 //  - The kick begins with a single noisy step as its click.
@@ -18,7 +18,7 @@ export function seaGlass(){
   const random=generator(172), grain=generator(240), pick=(list,by=random)=>list[Math.floor(by()*list.length)];
   const byte=x=>Math.max(0,Math.min(255,Math.round(x)));
   // Noise clock in Hz to the tracker's byte.
-  const hz=f=>byte(1+254*Math.log(Math.max(16,f)/16)/Math.log(1000));
+  const hz=f=>byte(1+254*Math.log(Math.max(16,f)/16)/Math.log(2000));
 
   // frame -> [pitch, duty, volume, noise byte, absolute?]; hold = loop start of a sustained sound.
   const define=(name,{length,rate=1/4,hold,f})=>{
@@ -43,12 +43,12 @@ export function seaGlass(){
   const snare=(name,length,k,body,bright)=>define(name,{length,rate:1,f:i=>i<2?[body+34-i*14,128,255,0,true]:[...i%4===2?[body-Math.min(10,i),150]:i%4===3?[body,FULL]:[380-i%3*9-255,128],255*Math.exp(-(i-2)/k)*Math.min(1,(length-i)/8),hz(bright*Math.exp(-i/90)),i%4>1]});
   const SNARE=make(2,n=>snare('Snare '+(n+1),58,15+n*2,122+n*3,15000)), GHOST=make(2,n=>snare('Ghost snare '+(n+1),20,4.5+n,118+n*4,9000));
   // High PWM gates move the noise up, away from the snare.
-  const hat=(name,length,k,low=0)=>define(name,{length,rate:1,f:i=>[[382,371,360,376][i&3]-255-low,128,235*Math.exp(-i/k)*Math.min(1,(length-i)/5),hz(16000)]});
+  const hat=(name,length,k,low=0)=>define(name,{length,rate:1,f:i=>[[382,371,360,376][i&3]-255-low,128,235*Math.exp(-i/k)*Math.min(1,(length-i)/5),hz(32000)]});
   const HAT=make(3,n=>hat('Closed hat '+(n+1),12+n*3,3+n*1.1,n*9)), OPEN=make(2,n=>hat('Open hat '+(n+1),46+n*8,17+n*3,n*7));
   const SAND=make(2,n=>define('Sand '+(n+1),{length:22,rate:1,f:i=>[120-n*12,80,200*Math.sin(Math.min(1,i/(9+n*2))*Math.PI/2)*Math.exp(-Math.max(0,i-9-n*2)/4),hz(12500-n*2500)]}));
   const RIM=define('Shell click',{length:9,rate:1,f:i=>[i<1?236:214,i<1?90:40,230*Math.exp(-i/2.2),i===1?hz(7000):0,true]});
   const TOM=make(3,n=>define('Drift tom '+(n+1),{length:52,rate:1,f:i=>[64-n*14+40*Math.exp(-i/6),i<4?200:128,240*Math.exp(-i/19)*Math.min(1,(52-i)/8),i<4?hz(2500):0,true]}));
-  const CRASH=define('Crash',{length:250,rate:1/2,f:i=>[i%2?127:112,i<4?FULL:150,235*Math.exp(-i/62)*Math.min(1,(250-i)/60),hz(16000-i*34)]});
+  const CRASH=define('Crash',{length:250,rate:1/2,f:i=>[i%2?127:112,i<4?FULL:150,235*Math.exp(-i/62)*Math.min(1,(250-i)/60),hz(32000*Math.exp(-i/170))]});
 
   // ---- Sea ---------------------------------------------------------------------------------
   const wave=(name,length,peak,top,depth)=>define(name,{length,rate:1/8,f:i=>{
@@ -57,7 +57,7 @@ export function seaGlass(){
   }});
   const WAVE=[wave('Wave 1',126,.42,7000,190),wave('Wave 2',150,.3,5200,205),wave('Wave 3',112,.55,8500,175)];
   const PEBBLES=make(3,n=>{let left=0,v=0;return define('Pebbles '+(n+1),{length:256,rate:1/2,f:i=>{if(left--<=0&&grain()<.16){v=70+grain()*150;left=1;}else v*=.35;return [[150,172,196,188][Math.floor(grain()*4)],60,v*Math.sin(i/256*Math.PI),hz(5000+grain()*8000),true];}});});
-  const RISE=define('Undertow',{length:165,rate:1/4,f:i=>{const x=i/165;return [-40+x*160,150+70*Math.sin(i*TAU/5.2),40+190*x**1.4,hz(400*(16000/400)**x)];}});
+  const RISE=define('Undertow',{length:165,rate:1/4,f:i=>{const x=i/165;return [-40+x*160,150+70*Math.sin(i*TAU/5.2),40+190*x**1.4,hz(400*(32000/400)**x)];}});
 
   // ---- Tones -------------------------------------------------------------------------------
   const vib=(i,from,deep=1.3)=>i<from?0:Math.round(deep*Math.min(1,(i-from)/30)*Math.sin(TAU*5.6*i/60));
@@ -223,7 +223,7 @@ export function seaGlass(){
   rows.forEach(row=>row.forEach(c=>{if(c?.macro!=null)c.macro=slot.get(c.macro);}));
   const names=[...Array(4).fill('Low tide'),...Array(4).fill('Finding its feet'),...Array(8).fill('High tide'),...Array(4).fill('Current'),...Array(4).fill('Under water'),...Array(4).fill('Full moon'),...Array(4).fill('Current, higher'),'Gone out','Sea glass'];
   const patterns=names.map((name,i)=>{const same=names.filter(n=>n===name).length, nth=names.slice(0,i+1).filter(n=>n===name).length;return {name:name+(same>1?' '+nth:''),loop:true,loopstart:0,loopend:BAR*2,rows:rows.slice(i*BAR*2,(i+1)*BAR*2)};});
-  return {schema:1,voiceCount:VOICES,timingHz:CLOCK,framesPerRow:4,tempo:172,autoMacro:true,name:'Sea Glass',artist:'Claude',
+  return {schema:1,noiseTop:32000,voiceCount:VOICES,timingHz:CLOCK,framesPerRow:4,tempo:172,autoMacro:true,name:'Sea Glass',artist:'Claude',
     subtitle:'By Claude · waves, sand and a fast break, all made with the noise clock',
     macros:used.map(id=>macros[id]),patterns,playMode:'song',songLoop:true,songOrder:patterns.map((_,i)=>i),macroKeys:make(10,i=>i)};
 }

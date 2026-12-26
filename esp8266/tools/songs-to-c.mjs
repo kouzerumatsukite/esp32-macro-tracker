@@ -8,10 +8,10 @@
 import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {projectFromJSON, songPatternEnd, macroDivisor, engineHz, engineHzMilli, voiceCount, defaultSongOrder,
-  transportTimeline, projectGroove, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, DEFAULT_FRAMES_PER_ROW, DEFAULT_TEMPO,
+  transportTimeline, projectGroove, slotTiming, BYTE_FRAMES_PER_ROW, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, DEFAULT_FRAMES_PER_ROW, DEFAULT_TEMPO,
   newClock, advanceSong, noiseFrequency} from '../../dist/engine.mjs';
 import {columnRelative, columnValue, noiseSwitch, usesNoise, panGains, panMono} from '../../dist/macro-columns.mjs';
-import {flattenLanes, slotGroove} from '../../dist/song-slots.mjs';
+import {flattenLanes} from '../../dist/song-slots.mjs';
 
 export const SAMPLE_RATE = 160e6 / (4 * 13 * 64); // I2S bit clock 160 MHz / 52, 64 bits per audio sample
 export const EMPTY_ROWS = 0x80000000;
@@ -66,10 +66,14 @@ export function packSong(raw, sides = 2) {
   const addGroove=list=>add(Array.from({length:Math.ceil(list.length/4)},(_,i)=>{
     let word=0;for(let j=0;j<4;j++)word|=((list[i*4+j]??1)-1)<<(j*8);return word>>>0;
   }));
-  const grooveAt=grooveCount?addGroove(groove):null;
-  const slotGrooves=order.map((_,slot)=>{const own=slotGroove(song,slot);return own?(addGroove(own)+1|own.length-1<<24)>>>0:0;});
+  // Lists with rows longer than 256 frames take two bytes each, marked by a bit of their own.
+  const wide=list=>list.some(n=>n>BYTE_FRAMES_PER_ROW);
+  const addRows=list=>wide(list)?add(Array.from({length:Math.ceil(list.length/2)},(_,i)=>(list[i*2]-1|(list[i*2+1]??1)-1<<16)>>>0)):addGroove(list);
+  const addTiming=list=>addRows(list)|wide(list)<<23;
+  const grooveAt=grooveCount?addRows(groove):null, grooveSize=grooveCount|(grooveCount&&wide(groove))<<16;
+  const slotGrooves=order.map((_,slot)=>{const own=slotTiming(song,slot);return own?(addTiming(own)+1|own.length-1<<24)>>>0:0;});
   const slotGroovesAt=slotGrooves.some(Boolean)?add(slotGrooves):null;
-  return {song, words, macros, patterns, order, orderAt, grooveAt, grooveCount, slotGroovesAt, level: songLevel(song, sides)};
+  return {song, words, macros, patterns, order, orderAt, grooveAt, grooveSize, slotGroovesAt, level: songLevel(song, sides)};
 }
 
 // Songs differ in level: sixteen voices are mixed lower than four. Bring each one to the same loudness,
@@ -129,7 +133,7 @@ export function songsToC(list, sides = 2) {
   out += '\nconst Song songs[] FLASH = {\n' + packed.map((p, i) =>
     '  {' + [c(p.song.name), 'macros_' + i, 'patterns_' + i, 'data_' + i + ' + ' + p.orderAt, p.order.length, voiceCount(p.song),
       engineHzMilli(engineHz(p.song)), projectGroove(p.song)[0], p.song.tempo ?? DEFAULT_TEMPO,
-      Math.round(transportTimeline({...p.song, playMode: 'song'}).ticks / engineHz(p.song)), p.level.unit,p.grooveAt===null?'0':'data_'+i+' + '+p.grooveAt,p.grooveCount,'data_'+i,p.slotGroovesAt===null?'0':'data_'+i+' + '+p.slotGroovesAt].join(', ') + '}').join(',\n')
+      Math.round(transportTimeline({...p.song, playMode: 'song'}).ticks / engineHz(p.song)), p.level.unit,p.grooveAt===null?'0':'data_'+i+' + '+p.grooveAt,p.grooveSize,'data_'+i,p.slotGroovesAt===null?'0':'data_'+i+' + '+p.slotGroovesAt].join(', ') + '}').join(',\n')
     + '\n};\nconst uint32_t song_count = ' + packed.length + ';\n';
   return {out, packed};
 }

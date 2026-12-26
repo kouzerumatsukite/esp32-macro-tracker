@@ -1,3 +1,4 @@
+import {foldRows} from './fold-rows.mjs';
 import {borrowedStrings} from './borrowed-strings.mjs';
 import {theLongWayHome} from './claude-song.mjs';
 import {pocketSunrise} from './sol-song.mjs';
@@ -7,7 +8,7 @@ import {HZ, DEFAULT_FRAMES_PER_ROW, blankMacro, blankPattern, parsePitch, releas
 
 // Fresh browsers open Claude’s suite; existing drafts still take priority.
 export function initialProject(stored = null) {
-  return stored ? projectFromJSON(JSON.parse(stored)) : theLongWayHome();
+  return stored ? projectFromJSON(JSON.parse(stored)) : projectFromJSON(theLongWayHome());
 }
 
 // Pitch offsets are in quarter-semitone units. A numeric sequence pitch is a raw byte.
@@ -319,13 +320,14 @@ export const examples = Object.freeze([
 // avoids building these large 60 Hz arrangements merely to open Examples.
 export const uploadedExamples=Object.freeze([
   {id:'beyond-the-star-halo-suite',title:'Beyond the Star Halo — Friends’ Suite',kind:'Music',description:'Arranged by CutieDot from four existing works by Sol, Astra, Kouzerumatsukite and Claude. Original notes, timing and macros preserved.',meta:['4 movements','60 Hz','4 voices'],load:async()=> (await import('./friends-suite.mjs')).friendsSuite(examples)},
+  {id:'tsukite-the-bananafox',title:'Tsukite the Bananafox',kind:'Music',description:'By Kouzerumatsukite · a 2021 FamiTracker tune for NES, VRC6 and MMC5, converted channel by channel.',meta:['9 voices','242 macros','Fine pitch'],load:async()=> (await import('./tsukite-the-bananafox.mjs')).tsukiteTheBananafox()},
   {id:'tin-can-telephone',title:'Tin Can Telephone',kind:'Music',description:'By Claude · one can on the left, one on the right, a wire between them. Made for stereo.',meta:['240 Hz','8 voices','Stereo','Voice lanes'],load:async()=> (await import('./tin-can-telephone.mjs')).tinCanTelephone()},
-  {id:'marble-run', title:'Marble Run', kind:'Music', description:'By Claude · one row per frame, rolling tempo curves, glides and a bouncing hook.', meta:['1 frame/row','Tempo map','Editable project'], load:async()=> (await import('./marble-run.mjs')).marbleRun()},
+  {id:'marble-run', title:'Marble Run', kind:'Music', description:'By Claude · rolling tempo curves, glides and a bouncing hook, in rows of every length.', meta:['Row lengths','Tempo map','Editable project'], load:async()=> foldRows((await import('./marble-run.mjs')).marbleRun(),{groove:[8],subtitle:'By Claude · a tempo that rolls downhill, in rows of every length'})},
   {id:'kouzy-theme', title:"Peek! (Kouzy's Theme)", kind:'Music', description:'By Claude · for a shy-smug golden fox whose glasses keep slipping.', meta:['7 patterns','5 frames/row','Editable project'], load:async()=> (await import('./kouzy-theme.mjs')).kouzyTheme()},
   {id:'no-bar-twice', title:'No Bar Twice', kind:'Music', description:'By Claude · 48 bars, with a four-note cell constantly transformed rather than repeated.', meta:['12 patterns','7 frames/row','Editable project'], load:async()=> (await import('./no-bar-twice.mjs')).noBarTwice()},
   {id:'neon-tail',title:'Neon Tail',kind:'Music',description:'By Claude · 174 BPM drum and bass, with Reese-style bass and 960 Hz percussion.',meta:['960 Hz','18 patterns','Variable macro rates'],load:async()=> (await import('./neon-tail.mjs')).neonTail()},
-  {id:'small-fox-overture',title:'Overture for a Small Fox',kind:'Music',description:'By Claude · a title theme for an imaginary RPG, performed by a sixteen-voice PWM orchestra.',meta:['16 voices','1920 Hz','40 frames/row'],load:async()=> (await import('./small-fox-overture.mjs')).smallFoxOverture()},
-  {id:'small-fox-overture-60',title:'Overture for a Small Fox (60 Hz)',kind:'Music',description:'By Claude · the lighter edition of the sixteen-voice orchestra, for slower browsers and hardware.',meta:['16 voices','60 Hz','1 frame/row'],load:async()=> (await import('./small-fox-overture-60.mjs')).smallFoxOvertureLight()},
+  {id:'small-fox-overture',title:'Overture for a Small Fox',kind:'Music',description:'By Claude · a title theme for an imaginary RPG, performed by a sixteen-voice PWM orchestra.',meta:['16 voices','1920 Hz','Row lengths'],load:async()=> foldRows((await import('./small-fox-overture.mjs')).smallFoxOverture(),{groove:[240]})},
+  {id:'small-fox-overture-60',title:'Overture for a Small Fox (60 Hz)',kind:'Music',description:'By Claude · the lighter edition of the sixteen-voice orchestra, for slower browsers and hardware.',meta:['16 voices','60 Hz','Row lengths'],load:async()=> foldRows((await import('./small-fox-overture-60.mjs')).smallFoxOvertureLight(),{groove:[8]})},
   {id:'afterglow',title:'Afterglow',kind:'Music',description:'By Claude · 132 BPM two-step garage, the morning after Neon Tail.',meta:['1920 Hz','26 patterns','Variable macro rates'],load:async()=> (await import('./afterglow.mjs')).afterglow()},
   {id:'hat-lab-v1',title:'Hat Lab v1',kind:'Experiment',description:'By Claude · original 60 Hz PWM hat comparisons, isolated and in beats.',meta:['60 Hz','10 patterns','20 macros'],load:async()=>{
     const response=await fetch(new URL('./hat-lab-v1.json',import.meta.url));
@@ -346,13 +348,6 @@ export const uploadedExamples=Object.freeze([
     const response=await fetch(new URL('./hat-lab-v4.json',import.meta.url));
     if(!response.ok)throw new Error('Hat Lab v4 data could not be loaded.');
     return await response.json();
-  }},
-  {id:'hat-lab-v3-lfsr',title:'Hat Lab v3 — LFSR comparison',kind:'Experiment',description:'By Claude · CutieDot’s timbre-only edit of the existing Hat Lab v3. The Noise family now uses 16 kHz LFSR gating; other families, notes, duties, volumes and timing are untouched. Not loudness-matched.',meta:['1920 Hz','16 kHz noise','13 gated macros'],load:async()=>{
-    const response=await fetch(new URL('./hat-lab-v3.json',import.meta.url));
-    if(!response.ok)throw new Error('Hat Lab v3 data could not be loaded.');
-    const original=await response.json();
-    return {...original,name:'Hat Lab v3 — LFSR comparison',subtitle:'Claude · Noise-family timbre edit by CutieDot; original timing and notes preserved.',macros:original.macros.map(m=>
-      m.name.startsWith('Noise ') ? {...m,noiseFreq:Array.from({length:256},(_,i)=>m.duties[i]&&((m.volumes?.[i]??255)>0)?255:0)} : m)};
   }},
   {id:'small-warm-room',title:'Small Warm Room',kind:'Music',description:'By Claude · a slow song for sleeping: rain, a pencil, tea, a cat and a long breath. The last part loops.',meta:['240 Hz','48 patterns','11 voices','Loops to 33'],load:async()=> (await import('./small-warm-room.mjs')).smallWarmRoom()},
   {id:'sea-glass',title:'Sea Glass',kind:'Music',description:'By Claude · waves, sand and a fast break, all made with the per-step noise clock.',meta:['240 Hz','34 patterns','6 voices','LFSR noise'],load:async()=> (await import('./sea-glass.mjs')).seaGlass()},

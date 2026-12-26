@@ -40,10 +40,11 @@ typedef struct {
   const uint32_t *order;
   uint32_t order_count, voices, hz_milli, frames_per_row, tempo, seconds;
   uint32_t unit;              // amplitude of volume 1, levelled so all songs are equally loud
-  const uint32_t *groove;      // four (duration - 1) bytes per aligned word; null for constant timing
-  uint32_t groove_count;      // 0 for constant timing
+  const uint32_t *groove;      // (duration - 1) of each row, four bytes per aligned word; null for constant timing
+  uint32_t groove_count;      // 0 for constant timing; | 1 << 16 = two halves per word instead of four bytes
   const uint32_t *data;       // start of the song's words
-  const uint32_t *slot_grooves; // per order entry: 0 = the song's groove, or (word offset + 1) | (length - 1) << 24; null if unused
+  const uint32_t *slot_grooves; // per order entry: 0 = the song's groove, or (word offset + 1) | wide << 23 | (length - 1) << 24; null if unused.
+                                // wide = two (duration - 1) halves per word instead of four bytes
 } Song;
 extern const PitchStep pitch_steps[];
 extern const uint32_t noise_steps[];
@@ -85,6 +86,7 @@ typedef struct {
   uint32_t order_index, rows_left, empty_rows;
   const uint32_t *groove;     // of the current order entry
   uint32_t groove_count;
+  uint32_t groove_wide;       // its rows have two bytes each
   const uint32_t *stream;
   uint8_t ended;              // the last order entry has finished; macros keep running
   uint32_t row, tick, triggers;

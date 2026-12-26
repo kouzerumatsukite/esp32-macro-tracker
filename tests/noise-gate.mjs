@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {blankMacro,blankPattern,starterProject,resizeProjectVoices,projectFromJSON,newClock,advanceSong,newAudition,auditionPress,auditionSample,noiseFrequency,cHeader} from '../dist/engine.mjs';
 import {PwmRenderer,lfsrStep,noiseSeed,BufferedStream} from '../dist/audio-buffer.mjs';
 import {rainFrameEqual} from '../dist/rainfall-tiles.mjs';
-assert.equal(noiseFrequency(0),0);assert.equal(noiseFrequency(1),16);assert.equal(noiseFrequency(255),16000);
-assert(Math.abs(noiseFrequency(128)-Math.sqrt(16*16000))<1e-8);
+assert.equal(noiseFrequency(0),0);assert.equal(noiseFrequency(1),16);assert.equal(noiseFrequency(255),32000);
+assert(Math.abs(noiseFrequency(128)-Math.sqrt(16*32000))<1e-8);
 for(let i=2;i<=255;i++)assert(noiseFrequency(i)>noiseFrequency(i-1));
 // Verify maximal-length polynomial and nonzero state.
 let q=noiseSeed(0), start=q, period=0;

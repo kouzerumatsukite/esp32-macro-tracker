@@ -88,8 +88,8 @@ export function makeLaneUnique(project, slot, voice, maxPatterns = 256) {
   if (laneUses(project, from, voice) < 2) return from;
   if (project.patterns.length >= maxPatterns) return null;
   const source = project.patterns[from], length = laneRows(source), count = source.rows[0].length;
-  const suffix = ' · V' + (voice + 1);
-  project.patterns.push({name: source.name.slice(0, 80 - suffix.length) + suffix, loop: true, loopstart: 0, loopend: length,
+  const suffix = ' · V' + (voice + 1), merges = source.merges?.filter(m => m[1] === voice && m[0] + m[2] <= length).map(m => [...m]) ?? [];
+  project.patterns.push({name: source.name.slice(0, 80 - suffix.length) + suffix, loop: true, loopstart: 0, loopend: length, ...(merges.length ? {merges} : {}),
     rows: Array.from({length}, (_, row) => Array.from({length: count}, (_, v) => {
       const cell = v === voice ? source.rows[row][v] : null;
       return cell && {...cell};

@@ -65,7 +65,7 @@ esptool --chip esp8266 --port /dev/ttyUSB0 --baud 460800 write-flash 0x0 build/t
 
 ## How it works
 
-- `tools/songs-to-c.mjs` packs songs into flash as 32-bit words: only real events are stored, and equal macros and patterns once. Noise frequency bytes (0 = disabled, 1–255 = independent logarithmic 16 Hz–16 kHz LFSR clock) are packed four per flash word, only for macros using noise. A 15-bit LFSR per voice gates PWM; duty 255 becomes noise-only. All 27 examples, including the LFSR Hat Lab comparison, take about 676 KiB of the 960 KiB available. It also levels the songs so they are equally loud.
+- `tools/songs-to-c.mjs` packs songs into flash as 32-bit words: only real events are stored, and equal macros and patterns once. Noise frequency bytes (0 = disabled, 1–255 = independent logarithmic 16 Hz–32 kHz LFSR clock) are packed four per flash word, only for macros using noise. A 15-bit LFSR per voice gates PWM; duty 255 becomes noise-only. All 31 examples take 835,368 of about 937,800 bytes available. It also levels the songs so they are equally loud.
 - `src/player.c` is the engine: the same song clock as `dist/engine.mjs` and the same band-limited PWM as `dist/audio-buffer.mjs`, in integer math.
 - `src/encode.c` turns each sample into 64 bits (second-order delta-sigma, 3.08 MHz) and `src/audio.c` lets the DMA feed them to the I2S pin. There are no interrupts; about 70 ms is buffered.
 - Those 64 bits are two 32-bit words from a table, chosen so that the error the pin still owes stays exactly known. That takes less than half the CPU of working them out bit by bit: 14 % becomes 6 % here and 10 % becomes 4 % on the ESP32 (both in an emulator). The noise below 20 kHz, compared with a full-scale sine:

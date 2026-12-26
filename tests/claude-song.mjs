@@ -4,7 +4,7 @@ import {newClock, advanceSong, projectFromJSON, HZ} from '../dist/engine.mjs';
 import {PwmRenderer} from '../dist/audio-buffer.mjs';
 
 const p=theLongWayHome(), clock=newClock(), rate=24000, renderer=new PwmRenderer(rate,4);
-assert.deepEqual(projectFromJSON(JSON.parse(JSON.stringify(p))),p);
+assert.deepEqual(projectFromJSON(JSON.parse(JSON.stringify(p))),{...p,noiseTop:32000});
 assert.equal(p.artist,'Claude');
 const rows=p.songOrder.reduce((n,i)=>n+p.patterns[i].rows.length,0), ticks=rows*p.framesPerRow;
 assert.equal(ticks/HZ,522.6);

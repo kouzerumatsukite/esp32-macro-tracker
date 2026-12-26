@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {starterProject,blankMacro,blankPattern,projectFromJSON,projectGroove,continuingRelease,newClock,advanceSong,clockAtSongRow,cHeader,auditionPress,auditionRelease,auditionSample} from '../dist/engine.mjs';
+import {noiseFrequency,starterProject,blankMacro,blankPattern,projectFromJSON,projectGroove,continuingRelease,newClock,advanceSong,clockAtSongRow,cHeader,auditionPress,auditionRelease,auditionSample} from '../dist/engine.mjs';
 import {withOldNoise,columnValue,noiseSwitch,writeNoiseSwitch,stepSound,panGains,parseColumn,showColumn,writeColumn,writeColumnMode,usesFullColumns} from '../dist/macro-columns.mjs';
 import {BufferedStream,PwmRenderer,panVoices} from '../dist/audio-buffer.mjs';
 import {packProject,linkComponent,componentUsers,makeComponentUnique} from '../dist/macro-components.mjs';
@@ -52,7 +52,16 @@ writeColumn(componentUsers(shared,0,'noise').map(i=>shared[i]),'noise',1,77);ass
 const packed=projectFromJSON(JSON.parse(JSON.stringify(packProject({...make(),macros:shared}))));
 assert.deepEqual(componentUsers(packed.macros,0,'noise'),[0,1]);assert.deepEqual(packed.macros[1].noiseOn,shared[1].noiseOn);
 const legacy=JSON.parse(JSON.stringify(withOldNoise({...make(),macros:[before8,...make().macros.slice(1)]})));
-assert.deepEqual(legacy.macros[0].noiseFreq.slice(0,4),[255,1,0,255]);assert.deepEqual(projectFromJSON(legacy).macros[0],again);
+assert.deepEqual(legacy.macros[0].noiseFreq.slice(0,4),[255,1,0,255]);assert.equal('noiseTop' in legacy,false);assert.equal(before8.noise[0],255,'the export leaves the project alone');
+// Projects from when 254 was 16 kHz are moved into the wider range once, REL steps as well, and the legacy export goes back.
+{
+  const wide={...blankMacro('Wide',4),noise:Array.from({length:256},(_,i)=>i%232),noiseOn:Array(256).fill(true)},p={...make(),macros:[wide,...make().macros.slice(1)]};
+  const back=JSON.parse(JSON.stringify(withOldNoise(p))),in16=n=>16*1000**(n/254);
+  back.macros[0].noise.forEach((n,i)=>assert(Math.abs(Math.log(in16(n)/noiseFrequency(wide.noise[i]+1)))<.0145));
+  const loaded=projectFromJSON(back);assert.deepEqual(loaded.macros[0].noise,wide.noise);assert.deepEqual(projectFromJSON(JSON.parse(JSON.stringify(loaded))),loaded,'only once');
+  const rel=projectFromJSON({...make(),noiseTop:undefined,macros:[{...wide,noise:Array(256).fill(256-22),noiseRelative:Array(256).fill(true)},...make().macros.slice(1)]});
+  assert.equal(rel.macros[0].noise[0],256-20);assert.throws(()=>projectFromJSON({...make(),noiseTop:48000}),/noise range/);
+}
 // Phase: ABS sets, REL turns, only when a step starts.
 const w=make();w.macros[0].rate=1/2;w.macros[0].phase=[64,10,0,3,...Array(252).fill(0)];w.macros[0].phaseRelative=[false,...Array(255).fill(true)];
 assert.deepEqual(play(projectFromJSON(w)).slice(0,10).map(f=>[f.voices[0].phaseSet,f.voices[0].phaseAdd]),[[64,,],[,,],[,10],[,,],[,,],[,,],[,3],[,,],[,3],[,,]].map(([a,b])=>[a,b]));

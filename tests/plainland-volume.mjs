@@ -48,5 +48,5 @@ for(;tick<length;tick++){const f=advanceSong(pc,plain);positions.add(f.patternIn
 assert.equal(positions.size,640);assert.equal(heard.size,4);
 const next=advanceSong(pc,plain);assert.equal(next.patternIndex,0);assert.equal(next.row,0);
 const at=clockAtRow(plain.patterns[0],plain.macros,6,100,215);assert.equal(at.tick,Math.ceil(100*900/215));
-assert.deepEqual(projectFromJSON(plain),plain);
+assert.deepEqual(projectFromJSON(plain),{...plain,noiseTop:32000});
 console.log('PASS: 682 notes/halts and 9 effect-only rows, 12 inline volumes, all 640 rows, exact tempo average, mute and volume multiplication; 21 reusable macros');

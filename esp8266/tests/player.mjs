@@ -52,7 +52,18 @@ columnsFixture.macros.push(continuingRelease('Release'));
 columnsFixture.patterns=[blankPattern('C',200,4)];columnsFixture.patterns[0].loopend=200;
 for(let r=0;r<200;r++)for(let v=0;v<4;v++)if(random(4)===0)columnsFixture.patterns[0].rows[r][v]={base:60+random(120),macro:random(13),...(random(3)?{}:{volume:random(16)})};
 columnsFixture.songOrder=[0];columnsFixture.songLoop=false;
-const {out, packed} = songsToC([...builtins,fixture,grooveFixture,lanesFixture,columnsFixture]);
+// Rows with a length of their own: some above 256 frames (two bytes each), some below, one slot with a groove as well.
+const rowsFixture=resizeProjectVoices(starterProject(false),1);
+Object.assign(rowsFixture,{name:'Row length fixture',groove:[7,5],framesPerRow:7,tempo:131,songOrder:[0,1,2,0],songLoop:false,songSlots:[null,null,null,{groove:[4,9,2]}],
+  patterns:[{...blankPattern('Long rows',5,1),frames:[null,700,null,257]},{...blankPattern('Short rows',4,1),frames:[1,256]},blankPattern('Groove only',3,1)]});
+rowsFixture.patterns.forEach((pattern,i)=>{pattern.rows[1][0]={base:100+i*8,macro:0};});
+// A song groove with rows above 256 frames, next to slots with a short, a long and no groove of their own; and one long constant length.
+const longGrooveFixture=resizeProjectVoices(starterProject(false),1);
+Object.assign(longGrooveFixture,{name:'Long groove fixture',groove:[649,5,300],framesPerRow:649,tempo:143,timingHz:1920,songOrder:[0,1,0,1],songLoop:false,songSlots:[null,{groove:[7,5]},null,{groove:[9999,2]}],
+  patterns:[blankPattern('Five',5,1),blankPattern('Four',4,1)]});
+const longRowFixture={...structuredClone(longGrooveFixture),name:'Long constant rows',groove:[480],framesPerRow:480,songSlots:undefined};
+for(const f of [longGrooveFixture,longRowFixture])f.patterns.forEach((pattern,i)=>pattern.rows.forEach((row,r)=>{row[0]={base:90+r*6+i,macro:0};}));
+const {out, packed} = songsToC([...builtins,fixture,grooveFixture,lanesFixture,columnsFixture,rowsFixture,longGrooveFixture,longRowFixture]);
 writeFileSync(dir + '/songs.c', out);
 for (const sides of [1, 2]) execFileSync(process.env.CC ?? 'gcc', ['-O2', '-DSTEREO=' + (sides - 1), '-I' + here + '/../src', here + '/host.c', here + '/../src/player.c', dir + '/songs.c', '-o', dir + '/host' + sides]);
 const SECONDS = 12;
@@ -100,7 +111,7 @@ packed.forEach(({song, level}, index) => {
     assert.ok(!power || db < -20, song.name + ': audio differs from the web renderer, ' + db.toFixed(1) + ' dB');
   });
 });
-console.log(builtins.length + ' songs + noise, silent groove, lanes and columns fixtures, ' + ticks + ' engine ticks identical; mono, left and right audio differ by at most ' + worst.toFixed(1) + ' dB');
+console.log(builtins.length + ' songs + noise, silent groove, lanes, columns, row length and long groove fixtures, ' + ticks + ' engine ticks identical; mono, left and right audio differ by at most ' + worst.toFixed(1) + ' dB');
 
 execFileSync(process.env.CC ?? 'gcc', ['-O1', '-I' + here + '/../src', here + '/oled.c', here + '/../src/font.c', '-o', dir + '/oled']);
 process.stdout.write('OLED: ' + execFileSync(dir + '/oled'));

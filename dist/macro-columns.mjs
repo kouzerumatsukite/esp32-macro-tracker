@@ -36,8 +36,23 @@ function newNoise(users) {
   const noiseOn = old ? old.map(Boolean) : first.noiseOn ?? Array(STEPS).fill(false);
   for (const macro of users) {delete macro.noiseFreq; macro.noise = noise; macro.noiseOn = noiseOn;}
 }
-// For trackers that only know noiseFreq. This one ignores it when noise is there too. REL noise has no old form.
-export const withOldNoise = project => ({...project, macros: project.macros.map(macro => macro.noise ? {...macro,
+// Value 254 was 16 kHz before it became 32 kHz. The same clocks lie a little lower in the new range.
+const NARROW = Math.log(1000) / Math.log(2000);
+const eachNoise = (macros, plain, offset) => {
+  const done = new Map(), change = (list, f) => {if (!done.has(list)) done.set(list, list.map(f)); return done.get(list);};
+  for (const macro of macros) {
+    if (macro.noiseFreq) macro.noiseFreq = change(macro.noiseFreq, n => n && plain(n - 1) + 1);
+    if (macro.noise) {
+      const relative = macro.noiseRelative;
+      macro.noise = change(macro.noise, (value, i) => relative?.[i] ? offset(signed(value)) & 255 : plain(value));
+    }
+  }
+  return macros;
+};
+export const widenNoise = macros => eachNoise(macros, n => Math.round(n * NARROW), n => Math.round(n * NARROW));
+const narrowNoise = macros => eachNoise(macros, n => Math.min(254, Math.round(n / NARROW)), n => Math.max(-128, Math.min(127, Math.round(n / NARROW))));
+// For trackers that only know noiseFreq, up to 16 kHz. This one ignores it when noise is there too. REL noise has no old form.
+export const withOldNoise = ({noiseTop, ...project}) => ({...project, macros: narrowNoise(project.macros.map(macro => ({...macro}))).map(macro => macro.noise ? {...macro,
   noiseFreq: macro.noise.map((value, i) => macro.noiseOn[i] && !macro.noiseRelative?.[i] ? Math.min(255, value + 1) : 0)} : macro)});
 export function writeNoiseSwitch(users, steps, on) {newNoise(users); for (const step of steps) users[0].noiseOn[step] = on;}
 

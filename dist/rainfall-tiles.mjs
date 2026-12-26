@@ -24,7 +24,9 @@ export function rainFrameEqual(a,b) {
 // any canvas work. The start phase distinguishes one-step looping macros
 // from a continuing hold. A retrigger, pitch/volume/duty change, missing
 // tick, or tile boundary always ends the rectangle.
-export function* rainNoteRuns(source,voice,tileStart,stepHeight,sequence,byteOnly=false){
+// scale (row-scale.mjs) is only given for rows of different heights.
+export function* rainNoteRuns(source,voice,tileStart,stepHeight,sequence,byteOnly=false,scale=null){
+  const origin=scale?.y(tileStart);
   let run=null,lastTick=-Infinity,lastHold=-1;
   for(const frame of source){
     const sample=frame.voices[voice];
@@ -32,8 +34,8 @@ export function* rainNoteRuns(source,voice,tileStart,stepHeight,sequence,byteOnl
       if(run)yield run;
       run=null;continue;
     }
-    const y=((sequence?frame.sequenceIndex+frame.frameInRow/frame.rowFrames:frame.tick)-tileStart)*stepHeight;
-    const height=sequence?stepHeight/frame.rowFrames:stepHeight;
+    const y=scale?scale.y(frame.sequenceIndex+frame.frameInRow/frame.rowFrames)-origin:((sequence?frame.sequenceIndex+frame.frameInRow/frame.rowFrames:frame.tick)-tileStart)*stepHeight;
+    const height=scale?scale.height(frame.sequenceIndex)/frame.rowFrames:sequence?stepHeight/frame.rowFrames:stepHeight;
     const hold=sample.macroHold??0;
     const previous=run?.sample;
     if(run&&!sample.trigger&&hold>0&&hold===lastHold+1&&frame.tick===lastTick+1&&
@@ -96,9 +98,10 @@ export class RainCanvasTiles {
     this.paints=0;this.allocations=0;this.resizes=0;this.pending=false;
     this.lastTiles=null;this.lastKey=null;this.lastWidth=null;this.lastDpr=null;this.lastTileHeight=null;this.lastProjection=null;this.lastQuality=null;this.lastSettled=null;this.lastCapacity=null;this.lastRasterProjection=null;
   }
-  display(tiles,{width,dpr,tileHeight,stepHeight,top,styleKey,capacity=tiles.length+1,projection=null,rasterProjection=null},paint){
-    const origin=tiles[0]?.start??0;
-    const translate=(origin-top)*stepHeight;
+  // With a scale, tiles have different heights, and scaleTop is the top of the view in its pixels.
+  display(tiles,{width,dpr,tileHeight:plainHeight,stepHeight,top,styleKey,capacity=tiles.length+1,projection=null,rasterProjection=null,scale=null,scaleTop=0},paint){
+    const origin=tiles[0]?.start??0, tileHeight=plainHeight;
+    const translate=scale?scale.y(origin)-scaleTop:(origin-top)*stepHeight;
     if(this.origin!==translate){this.track.style.transform='translate3d(0,'+translate+'px,0)';this.origin=translate;}
     // The tile mapping target is the lane's stable reference. The camera's
     // desired projection is used only for optional settled quality refresh.
@@ -135,7 +138,10 @@ export class RainCanvasTiles {
         slot.tile=null;slot.styleKey=null;slot.transform=null;slot.basis=null;
         if(slot.canvas.dataset)slot.canvas.dataset.tileStart=String(tile.start);
       }
-      const w=Math.max(1,Math.round(width*dpr)),h=Math.max(1,Math.round(tileHeight*dpr));
+      const tileHeight=scale?scale.y(tile.start+RAIN_TILE_ROWS)-scale.y(tile.start):plainHeight;
+      // A canvas has a size limit. Notes are vertical bars, so a very high tile can do with fewer lines.
+      const lines=scale?Math.min(dpr,8192/tileHeight):dpr;
+      const w=Math.max(1,Math.round(width*dpr)),h=Math.max(1,Math.round(tileHeight*lines));
       const resized=slot.canvas.width!==w||slot.canvas.height!==h;
       const mustPaint=slot.tile!==tile||slot.styleKey!==styleKey||geometryChanged||resized||!sameRaster;
       let repaint=mustPaint,basis=slot.basis;
@@ -160,11 +166,11 @@ export class RainCanvasTiles {
         const cs=slot.canvas.style,wCss=width+'px',hCss=tileHeight+'px';
         if(cs.width!==wCss)cs.width=wCss;if(cs.height!==hCss)cs.height=hCss;
         const context=slot.context;
-        context.setTransform(dpr,0,0,dpr,0,0);context.clearRect(0,0,width,tileHeight);
+        context.setTransform(dpr,0,0,lines,0,0);context.clearRect(0,0,width,tileHeight);
         paint(context,tile,rasterProjection??basis);
         slot.tile=tile;slot.styleKey=styleKey;slot.basis=basis;this.paints++;
       }
-      const y=(tile.start-origin)*stepHeight;
+      const y=scale?scale.y(tile.start)-scale.y(origin):(tile.start-origin)*stepHeight;
       const xform=projection?pitchTransform(target,slot.basis):null;
       const transform=xform?'translate3d('+xform.translate+'px,'+y+'px,0) scaleX('+xform.scale+')':'translate3d(0,'+y+'px,0)';
       if(slot.transform!==transform){slot.canvas.style.transform=transform;slot.transform=transform;}

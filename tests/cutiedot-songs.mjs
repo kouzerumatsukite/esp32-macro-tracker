@@ -4,7 +4,7 @@ import {newClock, advanceSong, projectFromJSON, HZ} from '../dist/engine.mjs';
 import {PwmRenderer} from '../dist/audio-buffer.mjs';
 for(const create of [tinyVictoryPaws,starlightScribbles]){
   const p=create(), clock=newClock(), rate=48000, renderer=new PwmRenderer(rate,4);
-  assert.deepEqual(projectFromJSON(JSON.parse(JSON.stringify(p))),p);
+  assert.deepEqual(projectFromJSON(JSON.parse(JSON.stringify(p))),{...p,noiseTop:32000});
   assert.equal(p.artist,'CutieDot');
   assert.equal(p.patterns.length,4);
   const sampleCount=rate/HZ, channels=Array.from({length:4},()=>new Float32Array(sampleCount));

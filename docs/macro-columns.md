@@ -12,7 +12,7 @@ REL compares with **what the voice was doing on the last tick before this macro 
 | --- | --- | --- | --- |
 | Duty | 0–255 | adds −128…+127, clamped to 0–255 | +0 |
 | Volume | 0–255 | part of the volume: old × value / 255 | 255 |
-| Noise, where it is on | 0 lowest (16 Hz), 254 = 16 kHz, 255 highest | adds −128…+127, clamped to 0–255; no noise stays no noise | +0 |
+| Noise, where it is on | 0 lowest (16 Hz), 254 = 32 kHz, 255 highest | adds −128…+127, clamped to 0–255; no noise stays no noise | +0 |
 | Pan | −127 left, 0 center, +127 right | adds −128…+127, clamped | +0 |
 | Fine | −128…+127, in 1/256 pitch step | adds −128…+127, clamped | +0 |
 | Phase | sets the wave to value / 256 | turns the wave by value / 256 | +0 (the default) |
@@ -26,9 +26,11 @@ REL compares with **what the voice was doing on the last tick before this macro 
 
 ## Noise and its switch
 
-Noise has a value and a switch of its own in every step, in the normal table too: 16 × 1000^(value / 254) Hz where it is on, plain PWM where it is off. Typing a value switches it on, clearing the cell switches it off, **N** or a click on ON/OFF switches it and keeps the value.
+Noise has a value and a switch of its own in every step, in the normal table too: 16 × 2000^(value / 254) Hz where it is on, plain PWM where it is off. Typing a value switches it on, clearing the cell switches it off, **N** or a click on ON/OFF switches it and keeps the value.
 
 Before, a macro had one list, `noiseFreq`, where 0 meant off and n meant value n − 1. Such macros are still read, sound the same and are saved as they were; they change to `noise` and `noiseOn` when their noise is edited. The Legacy JSON export writes `noiseFreq` as well, for older trackers. A C header has the old encoding as long as no macro of the project has the new one; its comment says which.
+
+Noise went up to 16 kHz before. That left out hats and crashes with energy near the top of hearing: noise clocked at 16 kHz is 4 dB down at 8 kHz and silent at 16 kHz, at 32 kHz it is only 1 dB down at 8 kHz. Projects now carry `"noiseTop": 32000`. Projects, banks and copied macros without it have their noise values multiplied by log 1000 / log 2000 when they are opened, so 254 becomes 231 and still means 16 kHz (rounding moves a clock by at most 1.5 %). Most song modules in `dist/` are written in the old values and go through the same step. Sea Glass and Tin Can Telephone, whose hats and crashes were at the old limit, use the new range, and new songs should set `noiseTop: 32000` too. The Legacy JSON export is written in the old range, with everything above 16 kHz at 16 kHz.
 
 ## Fine
 

@@ -1,6 +1,6 @@
 import {hasSharedComponents,packMacroComponents,expandMacroComponents} from './macro-components.mjs';
 // Bank edits preserve the identity of every referenced macro.
-import {MAX_BANK,blankPattern,projectFromJSON} from './engine.mjs';
+import {MAX_BANK,NOISE_TOP,blankPattern,projectFromJSON} from './engine.mjs';
 import {orderHue,orderColorHex} from './song-order-controls.mjs';
 const clone=value=>structuredClone(value);
 export const macroBankHue=(macro,index)=>macro.bankHue??orderHue(index);
@@ -44,27 +44,27 @@ export function deleteMacro(project,id,replacement=null) {
 }
 export function bankPayload(project) {
   const macros=clone(project.macros.map(withHue)),macroKeys=clone(project.macroKeys??Array(10).fill(null));
-  return hasSharedComponents(macros)?{schema:2,kind:'macro-bank',...packMacroComponents(macros),macroKeys}:{schema:1,kind:'macro-bank',macros,macroKeys};
+  return hasSharedComponents(macros)?{schema:2,kind:'macro-bank',noiseTop:NOISE_TOP,...packMacroComponents(macros),macroKeys}:{schema:1,kind:'macro-bank',noiseTop:NOISE_TOP,macros,macroKeys};
 }
 export function singlePayload(project,id) {
   if(!index(id,project.macros.length))throw new Error('Invalid macro.');
   const macro=clone(withHue(project.macros[id],id)),release=macro.releaseMacro;
-  return {schema:1,kind:'macro',macro,release:index(release,project.macros.length)?clone(project.macros[release]):null};
+  return {schema:1,kind:'macro',noiseTop:NOISE_TOP,macro,release:index(release,project.macros.length)?clone(project.macros[release]):null};
 }
-function validatedMacros(macros,keys=Array(10).fill(null)) {
+function validatedMacros(macros,noiseTop,keys=Array(10).fill(null)) {
   if(!Array.isArray(macros)||!macros.length||macros.length>MAX_BANK)throw new Error('Choose a macro bank with 1–256 macros.');
-  return projectFromJSON({schema:1,name:'Macro bank',macros:macros.map(m=>({...m,releaseMacro:m?.releaseMacro??null})),macroKeys:keys,patterns:[blankPattern('Validation',1)]});
+  return projectFromJSON({schema:1,...(noiseTop===undefined?{}:{noiseTop}),name:'Macro bank',macros:macros.map(m=>({...m,releaseMacro:m?.releaseMacro??null})),macroKeys:keys,patterns:[blankPattern('Validation',1)]});
 }
 export function parseBankPayload(raw) {
   raw=expandMacroComponents(raw);
   if(!raw||raw.schema!==1||raw.kind!=='macro-bank')throw new Error('Choose an exported macro bank JSON.');
-  const p=validatedMacros(raw.macros,raw.macroKeys??Array(10).fill(null));
-  return {schema:1,kind:'macro-bank',macros:p.macros,macroKeys:p.macroKeys};
+  const p=validatedMacros(raw.macros,raw.noiseTop,raw.macroKeys??Array(10).fill(null));
+  return {schema:1,kind:'macro-bank',noiseTop:NOISE_TOP,macros:p.macros,macroKeys:p.macroKeys};
 }
 const identity=m=>JSON.stringify([m.name,m.loopstart,m.loopend,m.rate??1,m.pitches,m.duties,m.volumes??Array(256).fill(255),m.relative,m.noiseFreq??(m.noise?[m.noise,m.noiseOn]:Array(256).fill(0)),Boolean(m.resetPhase),m.dutyRelative,m.volumeRelative,m.noiseRelative,m.pan,m.panRelative,m.phase,m.phaseRelative,m.fine,m.fineRelative]);
 export function pasteMacro(project,id,raw) {
   if(!index(id,project.macros.length)||!raw||raw.schema!==1||raw.kind!=='macro'||!raw.macro)throw new Error('Choose a copied macro.');
-  const m=validatedMacros([{...raw.macro,releaseMacro:null}]).macros[0];
+  const m=validatedMacros([{...raw.macro,releaseMacro:null}],raw.noiseTop).macros[0];
   const match=raw.release?project.macros.findIndex((entry,i)=>i!==id&&identity(entry)===identity(raw.release)):-1;
   project.macros[id]={...m,releaseMacro:match>=0?match:null};
   return {releaseMissing:!!raw.release&&match<0};

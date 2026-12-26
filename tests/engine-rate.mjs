@@ -97,7 +97,7 @@ const start1920=newClock(),seq=blankPattern('silent test',2);
 for(let i=0;i<256;i++)assert.equal(advance(start1920,seq,fast.macros,256).row,0);
 assert.equal(advance(start1920,seq,fast.macros,256).row,1);
 const slow=newClock();assert.equal(advance(slow,seq,fast.macros,256,null,32).rowFrames,1200);
-assert.throws(()=>projectFromJSON({...old,framesPerRow:0}));assert.throws(()=>projectFromJSON({...old,framesPerRow:257}));
+assert.throws(()=>projectFromJSON({...old,framesPerRow:0}));assert.throws(()=>projectFromJSON({...old,framesPerRow:10000}));
 console.log('PASS 1920 Hz, 25 PCM samples/tick, ÷32, 256 speed and 1200-tick slow-tempo row');
 
 import {formatStepNumber} from '../dist/engine.mjs';

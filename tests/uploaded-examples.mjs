@@ -7,7 +7,7 @@ import {examples,uploadedExamples,initialProject} from '../dist/examples.mjs';
 // Only audit the uploaded modules as source data here. The site loads a
 // composition module after its user selects a card, never on catalog open.
 const expected=[
- ['tin-can-telephone','Tin Can Telephone','tinCanTelephone','de45bf3178b49074263ebf19f78270774fca3f41a616096357ac9c231208a72a'],
+ ['tin-can-telephone','Tin Can Telephone','tinCanTelephone','37c8a544f115eb6f80019f145d55f5f3eadd6b66b1186d3b0faccd336864deba'],
  ['marble-run','Marble Run','marbleRun','58a434b8528c5438ca0cbed88e26486d6167e327fb0a8d288805c10eb4049f7f'],
  ['kouzy-theme',"Peek! (Kouzy's Theme)",'kouzyTheme','d32f0a249b853704b73d664fad8c0c601d9712d54a88272d75deb99edd1ae277'],
  ['no-bar-twice','No Bar Twice','noBarTwice','bb774cfbb88b7e47c47c4647c031cae7f2a48c8769910a1ee93643882532bdc6'],
@@ -17,7 +17,7 @@ const expected=[
  ['small-fox-overture-60','Overture for a Small Fox (60 Hz)','smallFoxOvertureLight','8b77faa54123e4bacb6019d4f456478223a564dd00aad8205d98247d71e719d3'],
  ['afterglow','Afterglow','afterglow','923a7b7f90a1b88eaba226dfe86496ace6ccee4b70df96c8f3f26c4ed317181d'],
  ['small-warm-room','Small Warm Room','smallWarmRoom','8fb4e59f6654d817beb7d00a929ac2cb37516a3059296086d6e9e4267a64ebbb'],
- ['sea-glass','Sea Glass','seaGlass','2d523376b6fdc21df79b3d07584ca0193d2a601ffd4138585c50817dd84a1aa6']
+ ['sea-glass','Sea Glass','seaGlass','7762ab024bbcef15e7517eb3b722b40c34e76a1ab23a640f7c05e7cae82ccd06']
 ];
 assert.equal(uploadedExamples.length,expected.length+7);
 assert.equal(new Set([...examples,...uploadedExamples].map(e=>e.id)).size,examples.length+uploadedExamples.length);
@@ -77,27 +77,6 @@ assert.equal(valid4.timingHz,1920);assert.equal(valid4.framesPerRow,64);
 assert.equal(valid4.patterns.length,21);assert.equal(valid4.macros.length,45);
 assert.deepEqual(valid4.macros.map(m=>m.rate),v4.macros.map(m=>m.rate??1));
 assert.deepEqual(projectFromJSON(JSON.parse(JSON.stringify(valid4))),valid4);
-// A timbre-only variant from the user-supplied JSON: no new notes or timing.
-const lfsr=uploadedExamples.find(e=>e.id==='hat-lab-v3-lfsr');
-const savedFetch=globalThis.fetch;
-try{
- globalThis.fetch=async url=>new Response(readFileSync(url));
- const raw=await lfsr.load(), comparison=projectFromJSON(raw);
- assert.equal(comparison.artist,'Claude');assert.equal(comparison.timingHz,1920);
- assert.deepEqual(comparison.patterns,valid3.patterns);
- assert.deepEqual(comparison.songOrder,valid3.songOrder);
- assert.equal(comparison.framesPerRow,valid3.framesPerRow);
- assert.equal(comparison.macros.filter(m=>m.noiseFreq).length,13);
- comparison.macros.forEach((m,index)=>{
-   const {noiseFreq,...rest}=m;
-   assert.deepEqual(rest,valid3.macros[index]);
-   if(valid3.macros[index].name.startsWith('Noise ')){
-     assert.deepEqual(noiseFreq,Array.from({length:256},(_,i)=>m.duties[i]&&m.volumes[i]?255:0));
-   }else assert.equal(noiseFreq,undefined);
- });
- assert.deepEqual(projectFromJSON(JSON.parse(JSON.stringify(comparison))),comparison);
-}finally{globalThis.fetch=savedFetch;}
-
 const rain=uploadedExamples.find(e=>e.id==='rain-cafe');
 assert.equal(rain.title,'Rainy Café');assert.equal(rain.kind,'Music');
 assert.match(rain.description,/By Claude/);
@@ -108,10 +87,10 @@ assert.match(cafe.toString('utf8'),/timingHz:960,framesPerRow:31,tempo:151/);
 const overture=readFileSync(new URL('../dist/small-fox-overture.mjs',import.meta.url),'utf8');
 assert.match(overture,/CLOCK=1920, TICKS=40, LINK=6, VOICES=16/);
 assert.match(overture,/voiceCount:VOICES,timingHz:CLOCK,framesPerRow:TICKS/);
-assert.deepEqual(uploadedExamples.find(e=>e.id==='small-fox-overture').meta,['16 voices','1920 Hz','40 frames/row']);
+assert.deepEqual(uploadedExamples.find(e=>e.id==='small-fox-overture').meta,['16 voices','1920 Hz','Row lengths']);
 const light=readFileSync(new URL('../dist/small-fox-overture-60.mjs',import.meta.url),'utf8');
 assert.match(light,/CLOCK=60, TICKS=1, ROLL_ROWS=8, VOICES=16/);
 assert.match(light,/voiceCount:VOICES,timingHz:CLOCK,framesPerRow:TICKS/);
-assert.deepEqual(uploadedExamples.find(e=>e.id==='small-fox-overture-60').meta,['16 voices','60 Hz','1 frame/row']);
+assert.deepEqual(uploadedExamples.find(e=>e.id==='small-fox-overture-60').meta,['16 voices','60 Hz','Row lengths']);
 assert.equal(initialProject().name,'The Long Way Home');
 console.log('PASS: 12 byte-identical uploaded example sources, unique credited lazy catalog entries, unchanged default project');

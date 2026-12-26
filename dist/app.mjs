@@ -8,7 +8,7 @@ import {EXAMPLE_CATALOG} from './example-catalog.mjs';
 import {macroBankHue,macroBankColor,macroUsage,bankOrder,remapBank,deleteMacro,bankPayload,singlePayload,parseBankPayload,pasteMacro,appendBank,replaceBank} from './macro-bank.mjs';
 import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, muteVoice, soloVoice, scopeGestures, voiceTitleGlow} from './voice-visuals.mjs';
 import {
-  HZ, normalizeEngineHz, formatTickTime, formatStepNumber, noiseFrequency, MACRO_RATES, engineHz, macroRate, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, MAX_GROOVE_LENGTH, projectGroove, parseGroove, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
+  HZ, normalizeEngineHz, formatTickTime, formatStepNumber, noiseFrequency, MACRO_RATES, engineHz, macroRate, STEPS, MAX_BANK, MAX_FRAMES_PER_ROW, MAX_GROOVE_LENGTH, projectGroove, parseGroove, rowFrames, setRowFrames, parseRowFrames, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
   blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
   auditionPattern, projectFromJSON, cHeader, noteCell, continuingRelease, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
 } from './engine.mjs';
@@ -16,6 +16,8 @@ import {examples, uploadedExamples, initialProject} from './examples.mjs';
 import {AudioCushion, BufferedStream} from './audio-buffer.mjs';
 import {occurrenceForPattern, editOrder, orderHue, transportJump, remapLoopStart, ORDER_PALETTE, orderColors, editOrderColors, nextEmptyPattern, orderColorValid, orderColorHex} from './song-order-controls.mjs';
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
+import {mergeAt, mergeCells, unmergeCells, eventsBelow, tidyMerges, growBlock} from './cell-merges.mjs';
+import {rowScale, rowHeights, shiftScale, windowScaledRows, PLAIN_ROWS, ROW_HEIGHT, ZOOMS} from './row-scale.mjs';
 import {withOldNoise,usesNoise,noiseSwitch,writeNoiseSwitch,MACRO_COLUMNS,hasSign,columnRelative,columnValue,showColumn,parseColumn,writeColumn,writeColumnMode,usesFullColumns} from './macro-columns.mjs';
 import {slotCell,slotLane,slotGroove,slotHasLanes,slotPattern,laneRows,laneUses,songSlots,storeSongSlots,editSongSlots,setSlotLane,setSlotGroove,setLaneRows,makeLaneUnique} from './song-slots.mjs';
 import {compactProject,tidyJSON} from './project-file.mjs';
@@ -57,7 +59,7 @@ const colors = VOICE_COLORS;
 let sequenceTitleNodes=[], scopeTitleNodes=[], rainTitleNodes=[], rainAxisNodes=[];
 const chartGutter = 42;
 const chartAxis = 55;
-const stepHeight = 28;
+const stepHeight = ROW_HEIGHT;
 // Canvas geometry is cached between actual size changes, not queried per frame.
 const canvasDimensions = new WeakMap();
 function measureCanvas(canvas) {
@@ -89,7 +91,7 @@ const noteVisibility=entries=>{
     if(target===gridPanel&&isIntersecting&&missedScroll){
       // A resting table cannot scroll. Bring the row it moved to into view now.
       missedScroll=false;
-      updateGridWindow(true,centerScroll(activeGridIndex(selected),stepHeight,gridFollowPad,gridViewportHeight));
+      updateGridWindow(true,gridCenterScroll(selected));
     }
   }
   transportPaintPending=currentFrame!==null;
@@ -189,6 +191,90 @@ let transportPatternIndex = 0;
 let transportCompareIndex = null;
 let backgroundAudio = document.hidden;
 let timelineCache = null;
+
+// Row heights: zoomed, and in time rows as high as the row is long. Both belong to this browser, not to the song.
+let timeRows=false, rowZoom=1, framesShown=false;     // timeRows = advanced tempo control
+try{timeRows=browserStorage?.getItem('tracker-time-rows')==='1';const zoom=Number(browserStorage?.getItem('tracker-row-zoom'));if(ZOOMS.includes(zoom))rowZoom=zoom;framesShown=browserStorage?.getItem('tracker-frames-column')==='1';}catch{}
+let resizing=null;                                     // rows whose edge is being dragged: {pattern, rows, frames}
+const liveFrames=(pattern,groove,row)=>resizing?.pattern===pattern&&resizing.rows.includes(row)?resizing.frames??rowFrames(null,groove,row):rowFrames(pattern,groove,row);
+const scaledRows=()=>tab==='sequence'&&(timeRows||rowZoom!==1);
+const rowScales=new Map();                             // emptied whenever rows or grooves may have changed
+function cachedScale(key,build){
+  let scale=rowScales.get(key);
+  if(!scale)rowScales.set(key,scale=build());
+  return scale;
+}
+function patternHeights(pattern,slot,count){
+  const groove=(slot>=0?slotGroove(project,slot):null)??projectGroove(project), plain=stepHeight*rowZoom;
+  return timeRows?rowHeights(Array.from({length:count},(_,row)=>liveFrames(pattern,groove,row)),projectGroove(project),plain):Array(count).fill(Math.round(plain));
+}
+const zoomedRow=()=>Math.round(stepHeight*rowZoom);
+const patternScale=(index,slot,looping=false)=>cachedScale('pattern '+[index,slot,looping],()=>{
+  const pattern=project.patterns[index], loops=looping&&pattern.loop;
+  return rowScale(patternHeights(pattern,slot,loops?pattern.loopend:pattern.rows.length),loops?pattern.loopstart:null,zoomedRow());
+});
+// The whole song as one list of rows. Rows are counted the way the clock counts them, through every loop.
+function songScale(){
+  const song=cachedScale('song',()=>{
+    const starts=[], heights=[];
+    project.songOrder.forEach((index,slot)=>{starts.push(heights.length);heights.push(...patternHeights(project.patterns[index],slot,songPatternEnd(project.patterns[index])));});
+    const loopStart=project.songLoop?starts[project.songLoopStart??0]:null;
+    return {starts,count:heights.length,loopStart,scale:rowScale(heights,loopStart,zoomedRow())};
+  });
+  if(currentFrame?.row==null||currentFrame.orderIndex==null)return song.scale;
+  // An edit while playing can move what comes before; the row that sounds now is the one to count from.
+  const place=song.starts[currentFrame.orderIndex]+currentFrame.row, counted=currentFrame.sequenceIndex;
+  const expected=counted<song.count||song.loopStart===null?counted:song.loopStart+(counted-song.count)%(song.count-song.loopStart);
+  if(expected===place)return song.scale;
+  if(song.shifted!==place-counted){song.shifted=place-counted;song.moved=shiftScale(song.scale,song.shifted);}
+  return song.moved;
+}
+const tableScale=()=>!scaledRows()?PLAIN_ROWS:gridSongWindow?songScale():patternScale(patternIndex,viewSlot());
+const chartScale=live=>!scaledRows()?PLAIN_ROWS:!live?patternScale(patternIndex,viewSlot()):transportSongMode()?songScale():patternScale(transportPatternIndex,-1,true);
+// Table rows by their index in the table, which may begin in the middle of a song.
+const gridTop=index=>{const scale=tableScale(),base=gridSpanStart();return scale.y(base+index)-scale.y(base);};
+const gridCenterScroll=row=>scaledRows()?gridTop(activeGridIndex(row)):centerScroll(activeGridIndex(row),stepHeight,gridFollowPad,gridViewportHeight);
+function gridVisibleScroll(row,pad,scroll){
+  if(!scaledRows())return ensureVisibleScroll(activeGridIndex(row),stepHeight,pad,scroll,gridViewportHeight);
+  const index=activeGridIndex(row),top=pad+gridTop(index),height=Math.min(gridViewportHeight,gridTop(index+1)-gridTop(index));
+  return top<scroll?top:top+height>scroll+gridViewportHeight?top+height-gridViewportHeight:scroll;
+}
+// One CSS rule per height in use instead of a style per row.
+const heightRules=document.head.appendChild(document.createElement('style')), knownHeights=new Set();
+function heightClass(height){
+  if(!knownHeights.has(height)){
+    knownHeights.add(height);
+    heightRules.append('#tracker-rows > tr.rh-'+height+'.rh-'+height+'.rh-'+height+'{height:'+height+'px;--row:'+height+'px}');
+  }
+  return ' rh-'+height;
+}
+function changeRowView(change,anchorY=null){
+  const box=$('grid-scroll'), follows=box.classList.contains('follow-active');
+  // Keep the row under the pointer, or the first visible one, where it is.
+  const at=anchorY??0, base=gridSpanStart(), before=tableScale();
+  const index=follows?0:before.at(before.y(base)+Math.max(0,box.scrollTop+at));
+  change();
+  rowScales.clear();markerGeometry=null;gridRange=null;gridRowOffset=null;
+  try{browserStorage?.setItem('tracker-time-rows',timeRows?'1':'0');browserStorage?.setItem('tracker-row-zoom',String(rowZoom));}catch{}
+  syncRowView();
+  const after=tableScale(), scroll=follows&&currentFrame?.row!=null?gridCenterScroll(currentFrame.row):Math.max(0,after.y(index)-after.y(base)-at);
+  updateGridWindow(true,scroll);
+  invalidateRainTiles();syncChartScroll();requestPlot();
+}
+function syncRowView(){
+  setClass($('tracker'),'time-rows',scaledRows());
+  setClass($('tracker'),'tempo-rows',tab==='sequence'&&timeRows);
+  $('grid-tools').hidden=tab!=='sequence';
+  setAttr($('show-frames'),'aria-pressed',framesShown);
+  setAttr($('tempo-rows'),'aria-pressed',timeRows);
+  syncMergeButton();
+  const slider=$('row-zoom');
+  if(slider){setValue(slider,'value',String(ZOOMS.indexOf(rowZoom)));setText($('row-zoom-value'),Math.round(rowZoom*100)+'%');setAttr(slider,'aria-valuetext',Math.round(rowZoom*100)+' percent');}
+}
+const setRowZoom=(level,anchorY=null)=>{
+  const next=ZOOMS[Math.max(0,Math.min(ZOOMS.length-1,level))];
+  if(next!==rowZoom)changeRowView(()=>{rowZoom=next;},anchorY);
+};
 let seekDragging = false;
 let timer;
 let playOrigin = 0;
@@ -268,12 +354,26 @@ function cellPlace(row, voice) {
   const slot = viewSlot();
   return slot < 0 ? {pattern: patternIndex, row, copy: false, silent: false} : slotCell(project, slot, row, voice);
 }
+// The merged cell around a cell, in rows of the table. A lane that repeats repeats its merges.
+function mergeOf(row,voice){
+  const at=cellPlace(row,voice);
+  if(at.silent)return null;
+  const merge=mergeAt(project.patterns[at.pattern],at.row,voice);
+  return merge&&{row:row-at.row+merge.row,rows:merge.rows};
+}
+const mergeTop=(row,voice)=>mergeOf(row,voice)?.row??row;
+// One cell up or down: a merged cell counts as one.
+function cellStep(row,voice,direction){
+  const merge=mergeOf(row,voice), next=direction>0?(merge?merge.row+merge.rows:row+1):(merge?.row??row)-1;
+  return next<0||next>=activeGridCount()?mergeTop(row,voice):mergeTop(next,voice);
+}
 const cellAt = (row, voice) => {
   const at = cellPlace(row, voice);
   return at.silent ? null : project.patterns[at.pattern].rows[at.row]?.[voice] ?? null;
 };
 // Edits go to the pattern that the cell comes from; repeated rows change together with their original.
 function editCell(row, voice, next) {
+  row = mergeTop(row, voice);
   const at = cellPlace(row, voice);
   if (at.silent) return note('Voice ' + (voice + 1) + ' has ended here: ' + patternId(at.pattern) + ' plays once. Choose Loop or more rows in Per voice.');
   update(() => {project.patterns[at.pattern].rows[at.row][voice] = next;}, false);
@@ -390,8 +490,9 @@ function update(change, full = true) {
   if (past.length > 60) past.shift();
   future = [];
   change();
+  project.patterns.forEach(tidyMerges);
   refreshNoiseMode();updateAudioModeButton();
-  timelineCache = null;
+  timelineCache = null;rowScales.clear();
   clampSelection();
   writeDraft();
   if (full) render();
@@ -408,7 +509,7 @@ function restore(backward) {
   target.push(clone(project));
   project = source.pop();
   orderClipboard = null;
-  timelineCache = null;
+  timelineCache = null;rowScales.clear();
   resetTransport(false);
   clampSelection();
   writeDraft();
@@ -433,7 +534,7 @@ function setTab(next) {
 }
 
 function selectItem(index) {
-  if (tab === 'sequence') { resetTransport(false); timelineCache = null; } else stopAuditions();
+  if (tab === 'sequence') { resetTransport(false); timelineCache = null;rowScales.clear(); } else stopAuditions();
   if (tab === 'sequence') patternIndex = index;
   else macroIndex = index;
   selected = 0;
@@ -813,13 +914,14 @@ function renderSongControls() {
   </div>
   <button id="song-order" class="button" title="Focus the pattern playback order">Order · ${project.songOrder.length}</button>
   <button id="song-loop" class="button" aria-pressed="${project.songLoop}" title="Loop from the end back to the chosen order occurrence">${project.songLoop ? 'Loop song' : 'Once'}</button>
+  <button id="follow-mode" class="button" aria-pressed="${followMode}" title="Follow audible playback and center the playing row">Follow-mode</button>
 
   <label class="tempo-control">Tempo <input id="tempo" inputmode="numeric" type="text" value="${project.tempo}" maxlength="3" title="150 = integer frames per row; other values change sequence tempo only"></label>
   <div class="arrangement-speed" aria-label="Sequence groove">
     <span class="speed-label">Groove <small>frames/row</small></span>
     <div class="speed-buttons">
       <button id="speed-minus" class="icon" type="button" aria-label="Decrease frames per row" title="Fewer frames per row (faster)">−</button>
-      <input id="speed-value" type="text" maxlength="1023" value="${projectGroove(project).join(' ')}" aria-label="Groove frames per row" title="One duration or repeating durations, separated by spaces">
+      <input id="speed-value" type="text" maxlength="1279" value="${projectGroove(project).join(' ')}" aria-label="Groove frames per row" title="One duration or repeating durations, separated by spaces">
       <button id="speed-plus" class="icon" type="button" aria-label="Increase frames per row" title="More frames per row (slower)">+</button>
     </div>
   </div>
@@ -861,6 +963,7 @@ function renderSongControls() {
     resetTransport(false);
     update(() => { project.songLoop = !project.songLoop; });
   });
+  $('follow-mode').addEventListener('click', toggleFollowMode);
   $('tempo').addEventListener('change', e => {
     const value=integer(e.target.value.trim());
     if (!inRange(value,MIN_TEMPO,MAX_TEMPO)) {e.target.value=project.tempo;return note('Tempo must be 32–255.');}
@@ -1343,6 +1446,7 @@ function changeBound(input) {
     const followedEnd = current.loopend === max;
     while (current.rows.length < value) current.rows.push(Array(VOICES.length).fill(null));
     current.rows.length = value;
+    if (current.frames?.length > value) {current.frames.length = value; setRowFrames(current,0,current.frames[0]??null);}
     current.loopend = followedEnd ? value : Math.min(current.loopend, value);
     current.loopstart = Math.min(current.loopstart, current.loopend - 1);
   }, false);
@@ -1357,8 +1461,16 @@ function changeBound(input) {
 function renderEditorFooter() {
   const current = bankItems()[itemIndex()];
   $('editor-footer').innerHTML = tab === 'sequence'
-    ? `<span>${current.rows.length} rows <span class="footer-dot">·</span> Empty note continues · pitch-only changes base</span>`
+    ? `<span>${current.rows.length} rows <span class="footer-dot">·</span> Empty note continues · pitch-only changes base</span>
+      <span class="row-zoom"><button id="row-zoom-out" class="icon" type="button" aria-label="Zoom out rows" title="Zoom out (Ctrl + scroll wheel)">−</button><input id="row-zoom" type="range" min="0" max="${ZOOMS.length-1}" step="1" aria-label="Row zoom" title="Row height (Ctrl + scroll wheel)"><button id="row-zoom-in" class="icon" type="button" aria-label="Zoom in rows" title="Zoom in (Ctrl + scroll wheel)">+</button><button id="row-zoom-value" type="button" title="Back to 100%"></button></span>`
     : `<span>${current.loopend} / 256 steps <span class="footer-dot">·</span> ${Number((engineHz(project)*macroRate(current)).toFixed(5))} steps/s <span class="footer-dot">·</span> Duty 0 mutes</span><button id="piano-audition" class="button" title="Focus polyphonic keyboard audition">Piano keys</button><div class="base-preview"><label>Preview base<input id="preview-base" type="text" value="${pitchLabel(base)}" aria-label="Preview base pitch"></label></div>`;
+  if (tab === 'sequence') {
+    $('row-zoom').addEventListener('input',event=>setRowZoom(Number(event.target.value)));
+    $('row-zoom-out').addEventListener('click',()=>setRowZoom(ZOOMS.indexOf(rowZoom)-1));
+    $('row-zoom-in').addEventListener('click',()=>setRowZoom(ZOOMS.indexOf(rowZoom)+1));
+    $('row-zoom-value').addEventListener('click',()=>setRowZoom(ZOOMS.indexOf(1)));
+    syncRowView();
+  }
   if (tab === 'macro') {
     $('piano-audition').addEventListener('click', () => note('Hold several piano keys to audition the selected macro without interrupting the song. Shift changes octave.'));
     const baseInput = $('preview-base');
@@ -1391,8 +1503,6 @@ function updateEditorModeHint(){
 function updateNoteEditButton() {
   const button = $('note-edit');
   button.hidden = false;
-  $('follow-mode').hidden = tab !== 'sequence';
-  $('follow-mode').setAttribute('aria-pressed', String(followMode));
   const enabled=tab==='macro'?macroEdit:noteEdit;
   updateEditorModeHint();
   button.setAttribute('aria-pressed', String(enabled));
@@ -1532,6 +1642,7 @@ function macroKeysDialog() {
 
 function focusSequenceCell(row, voice, field='base') {
   if(!inRange(row,0,activeGridCount()-1))return;
+  row=mergeTop(row,voice);
   selectRow(row,voice,true);
   const input=playingRow(row)?.querySelector('[data-field="'+field+'"][data-voice="'+voice+'"]');
   if(input){
@@ -1588,6 +1699,7 @@ function enterPianoNote(row, voice, pitch) {
   // High shifted preview keys may exceed the stored unsigned base byte.
   // Audition them at their true pitch, but never wrap or corrupt a project.
   if(pitch!==null&&!inRange(pitch,0,255))return note(pitchLabel(pitch)+' is preview-only: sequence base pitch must fit 0–255.');
+  row = mergeTop(row, voice);
   const old = cellAt(row, voice);
   const next = pitch === null ? editSequenceCell(old,'base',null) : noteCell(old, pitch, macroIndex, project.autoMacro);
   if (old?.base !== next?.base || old?.macro !== next?.macro) {
@@ -1598,7 +1710,7 @@ function enterPianoNote(row, voice, pitch) {
     if (cell.matches('.cell-input')) cell.defaultValue = cell.value;
   }
   updateInspect();
-  focusPitch(pitch === null ? row : Math.min(row + 1, rowCount() - 1), voice);
+  focusPitch(pitch === null ? row : cellStep(row, voice, 1), voice);
 }
 
 function updateInspect() {
@@ -1660,8 +1772,9 @@ function makeGridRow() {
   const seq = tab === 'sequence';
   const node = document.createElement('tr');
   node.dataset.poolSlot=String(++gridPoolSerial);
-  let body = '<th scope="row"><button class="row-select" data-row="0">000</button></th>';
+  let body = '<th scope="row"><button class="row-select" data-row="0">000</button>'+(seq?'<i class="row-grip" title="Drag to change how long this row lasts. Double-click: follow the groove"></i>':'')+'</th>';
   if(seq) {
+    if(framesShown)body += '<td class="frames-cell" role="gridcell" tabindex="-1" data-row="0"><span></span></td>';
     for(let voice=0;voice<VOICES.length;voice++){
       body += sequenceCell('base',voice)+sequenceCell('macro',voice)+sequenceCell('volume',voice);
     }
@@ -1681,6 +1794,7 @@ function makeGridRow() {
   }
   gridRowParts.set(node,{
     step:node.querySelector('.row-select'),
+    frames:node.querySelector('.frames-cell'),
     inputs:[...node.querySelectorAll('.cell-input')],
     mode:node.querySelector('.mode'),
     modes:[...node.querySelectorAll('.column-mode')],
@@ -1693,7 +1807,7 @@ function makeGridRow() {
 const COLUMN_HELP={
   duty:['0–255','signed change of the duty before this macro was triggered; +0 stays'],
   volume:['0–255','part of the volume before this macro was triggered; 255 stays, 0 is silent'],
-  noise:['0 = 16 Hz, the lowest; 254 = 16 kHz','signed change of the noise before this macro was triggered; +0 stays, and no noise stays no noise'],
+  noise:['0 = 16 Hz, the lowest; 254 = 32 kHz','signed change of the noise before this macro was triggered; +0 stays, and no noise stays no noise'],
   pan:['−127 = left, 0 = center, +127 = right','signed change of the pan before this macro was triggered; +0 stays'],
   phase:['sets the wave to this point; 256 is one whole wave','turns the wave by this much; +0 does nothing'],
   fine:['fine pitch, −128 to +127: 256 make one pitch step','added to the fine pitch before this macro was triggered; +0 stays']
@@ -1796,9 +1910,12 @@ function bindGridRow(node,key,force=false) {
   if(mode){setAttr(mode,'data-row',rowKey);setAttr(mode,'aria-label','Toggle pitch mode, step '+row);}
   const cls=(row%4===0?'stripe ':'')+(active&&row===selected?'selected ':'')+(active&&row===lastPlayingRow?'playing ':'')
     +(looping&&row===entry.loopstart?'loop-start ':'')+(looping&&row===entry.loopend-1?'loop-last ':'')
-    +(active?'':'neighbor-row ')+(boundary?'occurrence-boundary':'');
+    +(active?'':'neighbor-row ')+(boundary?'occurrence-boundary':'')+(scaledRows()?heightClass(tableScale().height(key)):'');
   setValue(node,'className',cls.trim());
-  const slot=!seq?-1:orderIndex??viewSlot(), lanes=slot>=0&&slotHasLanes(project,slot)?project.songSlots[slot].lanes:null;
+  const slot=!seq?-1:orderIndex??viewSlot();
+  if(parts.frames)bindFrames(parts.frames,entry,row,slot,active);
+  if(seq)bindBlocks(parts,patternIndex,row,slot,active);
+  const lanes=slot>=0&&slotHasLanes(project,slot)?project.songSlots[slot].lanes:null;
   // A prefetched row already has its correct values; promotion updates only
   // editability/selection, not the twelve cells of the neighboring sequence.
   if(!force&&parts.boundEntry===entry&&parts.boundRow===row&&parts.boundLanes===lanes)return;
@@ -1828,12 +1945,319 @@ function bindGridRow(node,key,force=false) {
   }
 }
 
+// How long each row lasts. Dim = from the groove, bright = set for this row.
+function bindFrames(cell,entry,row,slot,active){
+  const drag=resizing?.pattern===entry&&resizing.rows.includes(row);
+  const own=drag?resizing.frames:entry.frames?.[row]??null, frames=own??rowFrames(null,(slot>=0?slotGroove(project,slot):null)??projectGroove(project),row);
+  setText(cell.firstChild,String(frames));
+  setClass(cell,'own',own!==null);
+  if(active)setAttr(cell,'data-row',String(row));else cell.removeAttribute('data-row');
+  setValue(cell,'tabIndex',active?0:-1);
+  setAttr(cell,'aria-label','Row '+row+' lasts '+frames+' frame'+(frames===1?'':'s')+(own!==null?', set for this row':', from the groove'));
+  setAttr(cell,'title',(own!==null?'Set for this row':'From the groove')+' · '+(frames*150/project.tempo/engineHz(project)).toFixed(3)+' s');
+}
+// One input serves the whole column, so scrolling never has to move forty of them.
+const framesInput=Object.assign(document.createElement('input'),{className:'frames-input',type:'text',inputMode:'numeric',autocomplete:'off',spellcheck:false});
+let framesRow=null;
+function editFrames(row,typed=null){
+  if(!noteEdit&&!timeRows)return note('Turn on Edit mode or Advanced tempo to change how long a row lasts.');
+  selectRow(row,undefined,true);
+  const cell=playingRow(row)?.querySelector('.frames-cell');
+  if(!cell)return;
+  framesRow=row;
+  framesInput.value=framesInput.defaultValue=String(currentPattern().frames?.[row]??'');
+  framesInput.placeholder=cell.firstChild.data??cell.firstChild.textContent;
+  framesInput.setAttribute('aria-label','Frames of row '+row+', empty for the groove');
+  cell.append(framesInput);
+  framesInput.focus({preventScroll:true});
+  if(typed!==null){framesInput.value=typed;framesInput.setSelectionRange(typed.length,typed.length);}else framesInput.select();
+}
+// One number for one row, or a list that fills the rows below it.
+function writeFrames(row,text){
+  // Lines from a spreadsheet keep their place: an empty one means the groove.
+  const list=/\n/.test(text.trim())?text.replace(/\r?\n$/,'').split(/\r?\n/).map(line=>line.trim()):text.trim().split(/[\s,]+/);
+  const values=list.map(item=>/^(?:|-+|[·.]+)$/.test(item)?null:parseRowFrames(item)??NaN);
+  if(values.some(Number.isNaN))return note('A row lasts 1–'+MAX_FRAMES_PER_ROW+' frames. Empty = the groove.');
+  const pattern=currentPattern();
+  if(row+values.length>pattern.rows.length)return note('The pasted rows do not fit in this pattern.');
+  if(values.every((value,i)=>value===(pattern.frames?.[row+i]??null)))return;
+  update(()=>values.forEach((value,i)=>setRowFrames(currentPattern(),row+i,value)),false);
+  updateTransport();
+  updateGridWindow(true);
+}
+function closeFrames(commit){
+  if(framesRow===null)return;
+  const row=framesRow, text=framesInput.value, changed=text!==framesInput.defaultValue;
+  framesRow=null;                                  // removing the input blurs it, which comes back here
+  framesInput.remove();
+  if(commit&&changed)writeFrames(row,text);
+}
+framesInput.addEventListener('blur',()=>closeFrames(true));
+framesInput.addEventListener('paste',event=>{
+  const text=event.clipboardData.getData('text/plain');
+  if(!/\S[\s,]+\S/.test(text))return;
+  event.preventDefault();
+  const row=framesRow;closeFrames(false);writeFrames(row,text);editFrames(row);
+});
+framesInput.addEventListener('keydown',event=>{
+  event.stopPropagation();
+  const row=framesRow;
+  if(event.key==='Escape'){event.preventDefault();closeFrames(false);playingRow(row)?.querySelector('.frames-cell')?.focus({preventScroll:true});return;}
+  const step=event.key==='ArrowUp'||event.key==='Enter'&&event.shiftKey?-1:event.key==='ArrowDown'||event.key==='Enter'?1:0;
+  if(!step||event.isComposing)return;
+  event.preventDefault();closeFrames(true);
+  editFrames(Math.max(0,Math.min(rowCount()-1,row+step)));
+});
+
+// ---- Selecting a block of cells, and merging it ----
+// A block is whole voices by rows, like the merges themselves. all = picked by the step numbers.
+let block=null;                                        // {anchor:[row,voice], end:[row,voice], all}
+let picking=null;                                      // the pointer that is selecting
+const blockArea=()=>{
+  if(!block)return null;
+  const [r0,v0]=block.anchor,[r1,v1]=block.end, last=activeGridCount()-1;
+  const area={top:Math.min(r0,r1,last),bottom:Math.min(last,Math.max(r0,r1)),left:block.all?0:Math.min(v0,v1),right:block.all?VOICES.length-1:Math.max(v0,v1)};
+  return growBlock(mergeOf,area);
+};
+// The rows that share one length when an edge is dragged: just those picked, however far a merged cell reaches.
+function rowsWith(row){
+  if(!block?.all)return [row];
+  const top=Math.min(block.anchor[0],block.end[0]),bottom=Math.max(block.anchor[0],block.end[0]);
+  return row>=top&&row<=bottom?Array.from({length:bottom-top+1},(_,i)=>top+i):[row];
+}
+const blockIsWide=area=>area&&(area.bottom>area.top||area.right>area.left);
+// Every column of the block is exactly one merged cell already.
+const blockIsMerged=area=>{
+  if(!area||area.bottom===area.top)return false;
+  for(let voice=area.left;voice<=area.right;voice++){const merge=mergeOf(area.top,voice);if(!merge||merge.row!==area.top||merge.rows!==area.bottom-area.top+1)return false;}
+  return true;
+};
+function syncMergeButton(){
+  const button=$('merge-cells'),area=blockArea(),merged=blockIsMerged(area);
+  setText(button,merged?'Unmerge':'Merge');setAttr(button,'aria-pressed',merged);
+  setText($('block-size'),blockIsWide(area)?(area.bottom-area.top+1)+'R × '+(area.right-area.left+1)+'V':'');
+}
+function paintBlock(){
+  for(const [,node] of gridRows){
+    const parts=gridRowParts.get(node);
+    if(node.dataset.row!==undefined)markBlock(parts,Number(node.dataset.row));
+  }
+  syncMergeButton();
+}
+function markBlock(parts,row){
+  const area=parts.blockArea=blockArea(), inside=blockIsWide(area)&&row>=area.top&&row<=area.bottom;
+  if(!inside&&!parts.blockMarked)return;
+  parts.blockMarked=inside;
+  for(let voice=0;voice<VOICES.length;voice++){
+    const on=inside&&voice>=area.left&&voice<=area.right;
+    for(let i=voice*3;i<voice*3+3;i++)setClass(parts.inputs[i],'in-block',on);
+  }
+  setClass(parts.step.parentNode,'in-block',Boolean(inside&&block.all));
+}
+// Merged look of a row: the top cell has the text, the rest is blank, and the lines between them are gone.
+function bindBlocks(parts,patternIndex,row,slot,active){
+  const lanes=slot>=0&&slotHasLanes(project,slot);
+  if(lanes||project.patterns[patternIndex].merges||parts.merged){
+    let any=false;
+    for(let voice=0;voice<VOICES.length;voice++){
+      const at=lanes?slotCell(project,slot,row,voice):{pattern:patternIndex,row}, merge=at.silent?null:mergeAt(project.patterns[at.pattern],at.row,voice);
+      any||=Boolean(merge);
+      for(let i=voice*3;i<voice*3+3;i++){
+        const cell=parts.inputs[i];
+        setClass(cell,'merged',Boolean(merge));
+        setClass(cell,'merge-under',Boolean(merge&&at.row>merge.row));
+        setClass(cell,'merge-open',Boolean(merge&&at.row<merge.row+merge.rows-1));
+        if(merge&&at.row===merge.row)setAttr(cell,'aria-rowspan',merge.rows);else if(cell.hasAttribute('aria-rowspan'))cell.removeAttribute('aria-rowspan');
+      }
+    }
+    parts.merged=any;
+  }
+  if(active)markBlock(parts,row);
+  else if(parts.blockMarked){parts.blockMarked=false;for(const cell of parts.inputs)setClass(cell,'in-block',false);setClass(parts.step.parentNode,'in-block',false);}
+}
+function setBlock(anchor,end,all=false){
+  if(block&&block.all===all&&String(block.anchor)===String(anchor)&&String(block.end)===String(end))return;
+  block={anchor,end,all};paintBlock();
+}
+function clearBlock(paint=true){if(!block)return;block=null;if(paint)paintBlock();}
+// What the block covers in the patterns it comes from. A lane that ends or starts again inside it cannot be merged as one.
+function blockColumns(area){
+  const columns=[];
+  for(let voice=area.left;voice<=area.right;voice++){
+    const at=cellPlace(area.top,voice),rows=area.bottom-area.top+1,last=cellPlace(area.bottom,voice);
+    if(at.silent||last.silent||last.pattern!==at.pattern||last.row!==at.row+rows-1){
+      if(at.silent&&area.right>area.left)continue;
+      note('Voice '+(voice+1)+' ends or starts again inside this selection. Select rows of one pass.');return null;
+    }
+    columns.push({pattern:at.pattern,row:at.row,rows,voice});
+  }
+  return columns;
+}
+function toggleMerge(){
+  if(!noteEdit)return note('Turn on Edit mode to merge cells.');
+  const area=blockArea();
+  if(!area||area.bottom===area.top)return note('Select several rows first: drag over them, or hold Shift and use the arrow keys.');
+  const columns=blockColumns(area);if(!columns?.length)return;
+  const picked=[[area.top,area.left],[area.bottom,area.right],block.all];
+  const done=text=>{renderGridKeepingFocus(picked);note(text);};
+  if(blockIsMerged(area)){
+    update(()=>columns.forEach(c=>unmergeCells(project.patterns[c.pattern],c.voice,c.row,c.rows)),false);
+    return done('Unmerged.');
+  }
+  const apply=between=>{
+    update(()=>columns.forEach(c=>mergeCells(project.patterns[c.pattern],c.voice,c.row,c.rows,between)),false);
+    done(between?'Every note is merged with the empty rows after it.':'Merged '+(area.bottom-area.top+1)+' rows.');
+  };
+  // One cell keeps the first note of each voice. With an empty first row, that note moves to the top.
+  let below=0,moved=0;
+  for(const c of columns){
+    const pattern=project.patterns[c.pattern],count=eventsBelow(pattern,c.voice,c.row,c.rows);
+    below+=count;if(count&&!pattern.rows[c.row][c.voice])moved++;
+  }
+  if(!below)return apply(false);
+  const lost=below-moved,notes=n=>n===1?'1 note':n+' notes';
+  const one=[moved?(moved===1?'the first note moves to the top and plays earlier':moved+' notes move to the top and play earlier'):'',lost?notes(lost)+(lost===1?' is':' are')+' removed':''].filter(Boolean).join(', ');
+  openDialog('Merge cells','<p>'+(below===1?'There is a note':'There are '+below+' notes')+' below the first row of this selection.</p>'
+    +'<div class="dialog-actions"><button id="merge-between" class="button play">Merge between notes</button><button id="merge-one" class="button">'+(lost?'One cell, keep the first note':moved===1?'One cell, move the note to the top':'One cell, move the notes to the top')+'</button></div>'
+    +'<p>“Between notes” merges every note with the empty rows after it. Nothing you hear changes.</p><p>“One cell”: '+one+'.</p>');
+  $('merge-between').addEventListener('click',()=>{$('dialog').close();apply(true);});
+  $('merge-one').addEventListener('click',()=>{$('dialog').close();apply(false);});
+}
+// Edits leave the selection as it is.
+function renderGridKeepingFocus(picked){
+  updateGridWindow(true);
+  extending=true;
+  if(picked[2])playingRow(picked[0][0])?.querySelector('.row-select').focus({preventScroll:true});else focusSequenceCell(...picked[0]);
+  extending=false;
+  setBlock(...picked);paintBlock();
+}
+function clearBlockCells(){
+  const area=blockArea(),columns=blockColumns(area);if(!columns)return;
+  update(()=>columns.forEach(c=>{for(let i=0;i<c.rows;i++)project.patterns[c.pattern].rows[c.row+i][c.voice]=null;}),false);
+  renderGridKeepingFocus([[area.top,area.left],[area.bottom,area.right],block.all]);note('Cleared.');
+}
+function blockText(area){
+  const lines=[];
+  for(let row=area.top;row<=area.bottom;row++){
+    const line=[];
+    for(let voice=area.left;voice<=area.right;voice++){const cell=cellAt(row,voice);line.push(cell?.base!=null?trackerPitchLabel(cell.base):'',cell?.macro!=null?digits(cell.macro,2):'',hexVolume(cell?.volume));}
+    lines.push(line.join('\t'));
+  }
+  return lines.join('\n');
+}
+const pickable=target=>{
+  const cell=target?.closest?.('#tracker-rows td.cell-input[data-row],#tracker-rows .row-select[data-row]');
+  return cell&&tab==='sequence'?{row:Number(cell.dataset.row),voice:cell.dataset.voice===undefined?null:Number(cell.dataset.voice)}:null;
+};
+function pickTo(x,y){
+  const box=$('grid-scroll').getBoundingClientRect(),head=$('tracker').tHead.getBoundingClientRect().bottom;
+  const at=pickable(document.elementFromPoint(Math.max(box.left+2,Math.min(box.right-2,x)),Math.max(head+2,Math.min(box.bottom-3,y))));
+  if(!at)return;
+  const voice=block.all?0:at.voice??block.end[1];
+  setBlock(block.anchor,[at.row,voice],block.all);
+}
+$('tracker').addEventListener('pointerdown',event=>{
+  const at=pickable(event.target);
+  if(!at||event.button!==0)return;
+  const all=at.voice===null, here=[at.row,at.voice??0];
+  if(event.shiftKey&&event.pointerType!=='touch'){
+    setBlock(block&&block.all===all?block.anchor:[selected,all?0:selectedVoice],here,all);
+    picking={id:event.pointerId,active:true};
+    return;
+  }
+  const start=()=>{setBlock(here,here,all);picking.active=true;};
+  picking={id:event.pointerId,x:event.clientX,y:event.clientY,start,touch:event.pointerType==='touch'};
+  // A finger scrolls. Holding it still first starts a selection.
+  if(picking.touch)picking.timer=setTimeout(()=>{picking.timer=0;start();navigator.vibrate?.(12);},420);
+});
+$('tracker').addEventListener('mousedown',event=>{if(event.shiftKey&&pickable(event.target))event.preventDefault();});
+$('tracker').addEventListener('contextmenu',event=>{if(picking?.touch&&picking.active)event.preventDefault();});
+$('tracker').addEventListener('touchmove',event=>{if(picking?.active)event.preventDefault();},{passive:false});
+document.addEventListener('pointermove',event=>{
+  if(!picking||event.pointerId!==picking.id)return;
+  if(!picking.active){
+    if(Math.hypot(event.clientX-picking.x,event.clientY-picking.y)<5)return;
+    if(picking.touch){clearTimeout(picking.timer);picking=null;return;}
+    picking.start();
+  }
+  picking.at=[event.clientX,event.clientY];
+  pickTo(...picking.at);
+  if(!picking.scrolling)picking.scrolling=requestAnimationFrame(scrollPicking);
+});
+// Past the upper or lower edge the table scrolls along.
+function scrollPicking(){
+  if(!picking?.active||!picking.at||followingRow()&&playing){if(picking)picking.scrolling=0;return;}
+  const box=$('grid-scroll'),rect=box.getBoundingClientRect(),top=$('tracker').tHead.getBoundingClientRect().bottom,y=picking.at[1];
+  const speed=y<top?y-top:y>rect.bottom?y-rect.bottom:0;
+  if(speed){box.scrollTop+=Math.max(-24,Math.min(24,speed/2));updateGridWindow();pickTo(...picking.at);}
+  picking.scrolling=requestAnimationFrame(scrollPicking);
+}
+for(const type of ['pointerup','pointercancel'])document.addEventListener(type,event=>{
+  if(!picking||event.pointerId!==picking.id)return;
+  clearTimeout(picking.timer);cancelAnimationFrame(picking.scrolling);
+  // A plain click selects one cell; focusing it already did that.
+  picking=null;
+});
+document.addEventListener('copy',event=>{
+  const area=blockArea();
+  if(tab!=='sequence'||!blockIsWide(area)||!$('tracker').contains(document.activeElement))return;
+  event.preventDefault();event.clipboardData.setData('text/plain',blockText(area));
+  note('Copied '+(area.bottom-area.top+1)+' rows.');
+});
+
+// ---- Advanced tempo: dragging the lower edge of a row, like resizing rows in a spreadsheet ----
+const rowTip=Object.assign(document.createElement('output'),{className:'row-tip',hidden:true});document.body.append(rowTip);
+$('tracker').addEventListener('pointerdown',event=>{
+  if(!event.target.matches('.row-grip')||event.button!==0)return;
+  const node=event.target.closest('tr');if(node.dataset.row===undefined)return;
+  event.preventDefault();event.stopImmediatePropagation();
+  const row=Number(node.dataset.row),pattern=currentPattern(),rows=rowsWith(row);
+  const groove=slotGroove(project,viewSlot())??projectGroove(project), main=projectGroove(project);
+  const perPixel=main.reduce((sum,n)=>sum+n,0)/main.length/(stepHeight*rowZoom), from=rowFrames(pattern,groove,row), y=event.clientY;
+  const handle=event.target;handle.setPointerCapture(event.pointerId);
+  let drawing=0;
+  const show=(x,y)=>{
+    const frames=resizing.frames;
+    rowTip.hidden=false;rowTip.textContent=frames+' frame'+(frames===1?'':'s')+' · '+(frames*150/project.tempo/engineHz(project)).toFixed(3)+' s'+(rows.length>1?' × '+rows.length:'');
+    rowTip.style.transform='translate('+Math.round(x+14)+'px,'+Math.round(y+10)+'px)';
+  };
+  const redraw=()=>{drawing=0;rowScales.clear();markerGeometry=null;updateGridWindow(true);invalidateRainTiles();requestPlot();};
+  const move=e=>{
+    const frames=Math.max(1,Math.min(MAX_FRAMES_PER_ROW,Math.round(from+(e.clientY-y)*perPixel)));
+    if(!resizing&&frames===from)return;
+    if(resizing?.frames!==frames){resizing={pattern,rows,frames};if(!drawing)drawing=requestAnimationFrame(redraw);}
+    show(e.clientX,e.clientY);
+  };
+  const end=keep=>{
+    cancelAnimationFrame(drawing);handle.removeEventListener('pointermove',move);handle.removeEventListener('pointerup',up);handle.removeEventListener('pointercancel',cancel);document.removeEventListener('keydown',escape,true);
+    rowTip.hidden=true;
+    const frames=resizing?.frames;resizing=null;
+    if(frames===undefined)return;
+    if(keep)update(()=>rows.forEach(i=>setRowFrames(currentPattern(),i,frames)),false);
+    redraw();updateTransport();syncChartScroll();
+  };
+  const up=()=>end(true), cancel=()=>end(false), escape=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();end(false);}};
+  handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',up);handle.addEventListener('pointercancel',cancel);document.addEventListener('keydown',escape,true);
+},true);
+$('merge-cells').addEventListener('pointerdown',event=>event.preventDefault());       // keep the focus in the table
+$('merge-cells').addEventListener('click',toggleMerge);
+$('show-frames').addEventListener('click',()=>{
+  closeFrames(true);framesShown=!framesShown;
+  try{browserStorage?.setItem('tracker-frames-column',framesShown?'1':'0');}catch{}
+  renderGrid();syncChartScroll();
+});
+$('tempo-rows').addEventListener('click',()=>{
+  changeRowView(()=>{timeRows=!timeRows;});
+  if(timeRows)note('Row height = how long the row lasts. Drag the lower edge of a step number to change it.');
+});
+
 function refreshGridGeometry() {
   const box=$('grid-scroll'),header=$('tracker').tHead;
   gridViewportHeight=Math.max(stepHeight,box.clientHeight-(header?.offsetHeight||0));
 }
 
 function gridMarkerTop(row) {
+  if(scaledRows())return gridFollowPad+gridTop(activeGridIndex(row))-(gridResting()?gridCenterScroll(row):$('grid-scroll').scrollTop);
   if(gridResting()){
     // Where the row would be, had the table followed it.
     const index=activeGridIndex(row);
@@ -1847,7 +2271,7 @@ let gridRowOffset=null;
 function alignGridColumns(){
   const table=$('tracker'),head=table.tHead;
   if(tab!=='sequence'||!head)return;
-  const cells=[head.rows[0].cells[0],...head.rows[1].cells];
+  const cells=[head.rows[0].cells[0],...(framesShown?[head.rows[0].cells[1]]:[]),...head.rows[1].cells];
   setText(gridColumnRule,'#tracker-rows > tr{grid-template-columns:'+cells.map(cell=>cell.getBoundingClientRect().width+'px').join(' ')
     +'}#tracker-rows{--head-height:'+head.offsetHeight+'px}');
 }
@@ -1855,7 +2279,9 @@ function alignGridColumns(){
 function updateGridWindow(force=false,scrollOverride=null) {
   if(gridUpdating||!gridEntry||!$('tracker-rows'))return;
   const box=$('grid-scroll'),body=$('tracker-rows'),base=gridSpanStart(),count=gridSpanCount();
-  const range=windowRows(count,stepHeight,gridFollowPad,scrollOverride??box.scrollTop,gridViewportHeight,force?null:gridRange);
+  const scaled=scaledRows(), scale=tableScale(), origin=scale.y(base), top=index=>scale.y(base+index)-origin;
+  const range=scaled?windowScaledRows(count,top,y=>scale.at(y+origin)-base,gridFollowPad,scrollOverride??box.scrollTop,gridViewportHeight,force?null:gridRange)
+    :windowRows(count,stepHeight,gridFollowPad,scrollOverride??box.scrollTop,gridViewportHeight,force?null:gridRange);
   if(!force&&range===gridRange&&scrollOverride===null)return;
   gridUpdating=true;
   try {
@@ -1871,7 +2297,7 @@ function updateGridWindow(force=false,scrollOverride=null) {
     // The group itself stays put, so mounted rows keep their painted pixels.
     const grouped=tab==='sequence';
     if(grouped){
-      const offset=range.start*stepHeight+'px';
+      const offset=top(range.start)+'px';
       if(gridRowOffset!==offset){gridRowOffset=offset;body.style.paddingTop=offset;}
     }
     let next=null;
@@ -1884,8 +2310,8 @@ function updateGridWindow(force=false,scrollOverride=null) {
       }else bindGridRow(node,key,force);
       next=node;
     }
-    for(const [id,n] of [['grid-before',grouped?count:range.start],['grid-after',grouped?0:count-range.end]]){
-      const spacer=$(id),height=n*stepHeight;
+    for(const [id,height] of [['grid-before',top(grouped?count:range.start)],['grid-after',grouped?0:top(count)-top(range.end)]]){
+      const spacer=$(id);
       setValue(spacer,'hidden',!height);setStyle(spacer,'--virtual-height',height+'px');
     }
     if(gridPool.length>4)gridPool.length=4;
@@ -1907,20 +2333,20 @@ function renderGrid(force=true) {
   const seq = tab === 'sequence';
   const entry = bankItems()[itemIndex()];
   const table = $('tracker');
-  table.className = 'tracker' + (seq ? (noteEdit ? ' note-editing' : '') : ' macro'+(fullMacro()?' full-columns':'')+(macroEdit?' macro-editing':''));
+  table.className = 'tracker' + (seq ? (noteEdit ? ' note-editing' : '') : ' macro'+(fullMacro()?' full-columns':'')+(macroEdit?' macro-editing':''))+(scaledRows()?' time-rows':'')+(seq&&framesShown?' with-frames':'');
   table.setAttribute('aria-label', seq ? 'Sequence trigger spreadsheet' : 'Macro step spreadsheet');
 
-  const full=!seq&&fullMacro(), modeKey=tab+(seq?':'+VOICES.length:full?':full':'');
+  const full=!seq&&fullMacro(), modeKey=tab+(seq?':'+VOICES.length+(framesShown?':frames':''):full?':full':'');
   if(gridMode!==modeKey){
   const head = seq
-    ? '<tr><th rowspan="2" scope="col" title="Step index (hexadecimal)">Step</th>' + VOICES.map((_, voice) =>
+    ? '<tr><th rowspan="2" scope="col" title="Step index (hexadecimal)">Step</th>' + (framesShown ? '<th rowspan="2" scope="col" class="frames-head" title="How long each row lasts, in engine frames. Dim: from the groove. Bright: set for this row.">Frames</th>' : '') + VOICES.map((_, voice) =>
         '<th colspan="3" scope="colgroup" class="voice-head" style="' + voiceStyle(voice) + '"><button class="voice-toggle" data-header-voice="' + voice + '" aria-pressed="false">Voice ' + (voice + 1) + '</button><small class="lane-tag" hidden></small></th>').join('')
       + '</tr><tr>' + VOICES.map(() => '<th scope="col" class="sub-head" title="Base pitch">Note</th><th scope="col" class="sub-head" title="Macro / sound effect">SFX</th><th scope="col" class="sub-head voice-end" title="Inline volume 0–F">V</th>').join('') + '</tr>'
     : macroHead(full);
-  const columns = '<col style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(VOICES.length).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col>'.repeat(1+macroFieldList().length));
-  const spacer = seq ? '<tbody class="follow-spacer" aria-hidden="true"><tr><td colspan="'+(1+3*VOICES.length)+'"></td></tr></tbody>' : '';
+  const columns = '<col style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? (framesShown?'<col class="frames-col">':'')+Array(VOICES.length).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col>'.repeat(1+macroFieldList().length));
+  const spacer = seq ? '<tbody class="follow-spacer" aria-hidden="true"><tr><td colspan="'+(1+framesShown+3*VOICES.length)+'"></td></tr></tbody>' : '';
 
-    const virtual=(id)=>'<tbody class="virtual-spacer" id="'+id+'" aria-hidden="true" hidden><tr><td colspan="'+(seq?1+3*VOICES.length:3+macroFieldList().length-1)+'"></td></tr></tbody>';
+    const virtual=(id)=>'<tbody class="virtual-spacer" id="'+id+'" aria-hidden="true" hidden><tr><td colspan="'+(seq?1+framesShown+3*VOICES.length:3+macroFieldList().length-1)+'"></td></tr></tbody>';
     // Macro and sequence rows use different structures; only switch the header and
     // pool when switching tabs, not when changing the pattern within a tab.
     table.innerHTML='<colgroup>'+columns+'</colgroup><thead>'+head+'</thead>'+spacer+virtual('grid-before')
@@ -1936,6 +2362,7 @@ function renderGrid(force=true) {
       focused.blur();
     }
   }
+  if(gridEntry!==entry)clearBlock(false);
   gridEntry=entry;
   markerGeometry=null;
   lastPlayingRow=null;
@@ -1946,6 +2373,7 @@ function renderGrid(force=true) {
   updatePlayingRow(false);
   if(followingRow())centerFollowRow(currentFrame.row,false);
   setVoiceHeads();
+  syncRowView();
 }
 
 function playingRow(row) {
@@ -1955,7 +2383,7 @@ function playingRow(row) {
 function keepRowVisible(row) {
   if(!inRange(row,0,activeGridCount()-1))return;
   const box=$('grid-scroll');
-  const target=ensureVisibleScroll(activeGridIndex(row),stepHeight,gridFollowPad,box.scrollTop,gridViewportHeight);
+  const target=gridVisibleScroll(row,gridFollowPad,box.scrollTop);
   updateGridWindow(false,target);
 }
 
@@ -1977,10 +2405,10 @@ function setFollowPadding(active,force=false) {
   // Mount the next window at its destination before changing the native scroll
   // offset. Absolute row keys make preloaded overlap survive an occurrence change.
   if(active&&(contextChanged||force)) {
-    const target=centerScroll(activeGridIndex(currentFrame.row),stepHeight,gridFollowPad,gridViewportHeight);
+    const target=gridCenterScroll(currentFrame.row);
     updateGridWindow(force,target);
   }else if(wasActive&&!active){
-    updateGridWindow(force,ensureVisibleScroll(selected,stepHeight,0,box.scrollTop,gridViewportHeight));
+    updateGridWindow(force,gridVisibleScroll(selected,0,box.scrollTop));
   }else updateGridWindow(force);
   return wasActive!==Boolean(active)||contextChanged;
 }
@@ -2000,7 +2428,7 @@ function centerFollowRow(row, moveSelection = true) {
     updateInspect();
   }
   markerGeometry=null;
-  const scroll=centerScroll(activeGridIndex(row),stepHeight,gridFollowPad,gridViewportHeight);
+  const scroll=gridCenterScroll(row);
   updateGridWindow(false,scroll);
   const item=playingRow(row);
   if(moved&&item){
@@ -2578,6 +3006,7 @@ function refreshPlot() {
 }
 
 function maxChartStart() {
+  if(scaledRows()){const scale=tableScale();return Math.max(0,Math.ceil(scale.at(scale.y(rowCount())-(canvasSize($('rainfall')).height-chartAxis)+stepHeight)));}
   return Math.max(0, rowCount() - visibleRows() + 1);
 }
 
@@ -2601,7 +3030,7 @@ function requestPlot() {
 // the music clock. A fractional visual offset is never used as an edit index.
 function updateGridVisualOffset() {
   gridVisualOffset = followingRow() && currentFrame?.rowFrames > 0
-    ? stepHeight * currentFrame.frameInRow / currentFrame.rowFrames : 0;
+    ? chartScale(true).height(plotRow(currentFrame)) * currentFrame.frameInRow / currentFrame.rowFrames : 0;
   const body=$('tracker-rows');
   if(body){
     if(gridResting())return;
@@ -2619,6 +3048,8 @@ function liveWindow() {
   const centered = followingRow();
   let start = Math.max(0, plotRow(currentFrame) - Math.floor(visibleRows() / 3));
   let offset = 0, localBase = null, localEnd = null;
+  const scaled = scaledRows(), scale = chartScale(true), viewHeight = canvasSize($('rainfall')).height - chartAxis;
+  if (scaled && !centered) start = Math.max(0, Math.floor(scale.at(scale.y(plotRow(currentFrame)) - viewHeight / 3)));
   if (centered) {
     // Between row changes the marker is stationary. Geometry is invalidated
     // by scroll/resize, rebuilding the grid, and the follow-mode centering code.
@@ -2629,6 +3060,11 @@ function liveWindow() {
     const preceding = Math.ceil(markerTop / stepHeight);
     start = plotRow(currentFrame) - preceding;
     offset = preceding * stepHeight - markerTop;
+    if (scaled) {
+      const top = scale.y(plotRow(currentFrame)) - markerTop;
+      start = Math.floor(scale.at(top) + 1e-6);
+      offset = top - scale.y(start);
+    }
     // A song's timeline is absolute, while the sequence sheet is pattern-local.
     // Keep the portions beyond this pattern blank, just like the centered sheet.
     if(!gridSongWindow){
@@ -2636,7 +3072,7 @@ function liveWindow() {
       localEnd=localBase+rowCount();
     }
   }
-  const end = start + visibleRows() + 2;
+  const end = scaled ? Math.ceil(scale.at(scale.y(start) + offset + viewHeight)) + 1 : start + visibleRows() + 2;
   return {start,offset,localBase,localEnd,end};
 }
 
@@ -2696,9 +3132,9 @@ function pitchScales(view, compareView,initial=previewRanges) {
 }
 
 function paintRainGrid(context,tile,options){
-  const {width,lane,laneCount,live,localBase,localEnd}=options;
-  const height=RAIN_TILE_ROWS*stepHeight, rows=RAIN_TILE_ROWS,start=tile.start,view=tile.view;
-  const rowAt=tick=>(tick-start)*stepHeight;
+  const {width,lane,laneCount,live,localBase,localEnd,scale}=options;
+  const rows=RAIN_TILE_ROWS,start=tile.start,view=tile.view,origin=scale.y(start),height=scale.y(start+rows)-origin;
+  const rowAt=tick=>scale.y(tick)-origin;
   // Match the original dark lane/grid background and note shading.
   context.fillStyle='#13171e';context.fillRect(0,0,width,height);
   for (let v = 0; v < laneCount; v++) {
@@ -2737,7 +3173,7 @@ function paintRainGrid(context,tile,options){
     }
     if (strong) {
       context.fillStyle = patternBoundary ? '#8cc5ad' : '#a5b0c3';
-      context.fillText(patternBoundary ? patternId(songFrame.patternIndex) : formatStepNumber(localRow), chartGutter - 8, y + stepHeight / 2);
+      context.fillText(patternBoundary ? patternId(songFrame.patternIndex) : formatStepNumber(localRow), chartGutter - 8, y + Math.min(stepHeight, 4 * scale.height(tick)) / 2);
     }
   }
 
@@ -2755,7 +3191,7 @@ function paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection,styleK
       for(let voice=0;voice<rainVoiceCount();voice++){
         if(laneCount!==1&&voice!==laneIndex)continue;
         const laneOpacity=rainMuted(voice)?.18:1;
-        for(const run of rainNoteRuns(source,voice,tile.start,stepHeight,tab==='sequence',rainPitchView==='byte')){
+        for(const run of rainNoteRuns(source,voice,tile.start,stepHeight,tab==='sequence',rainPitchView==='byte',scaledRows()?rainRowScale:null)){
           const {sample,y}=run;
           const h=Math.max(1,run.height);
           const alpha=laneOpacity*rainfallOpacity(sample.volume,sample.duty,rainfallMode);
@@ -2868,7 +3304,7 @@ function displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey,ca
     const current=motion.sample()??motion.to;
     const tileStyle=styleKey+(fast?':fast':rainPitchView==='byte'?':byte':':raster');
     const paint=(context,tile,projection)=>paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection,styleKey:tileStyle});
-    const options={width:lane,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey:tileStyle,capacity};
+    const options={width:lane,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey:tileStyle,capacity,...rainPlace};
     if(fast){
       // Include overscan pitches in every new tile's source coordinate
       // space; otherwise a later pan could reveal clipped note pixels.
@@ -2917,6 +3353,7 @@ function drawMacroRainHeads(heads,start,offset,scales,lane,height){
     setValue(dot,'hidden',false);setStyle(dot,'transform','translate3d('+Math.round(x-4)+'px,'+Math.round(y-4)+'px,0)');
   }
 }
+let rainRowScale=PLAIN_ROWS, rainPlace={};            // of the chart being drawn
 function drawChart(){
   requestScope();
   updateGridVisualOffset();
@@ -2925,7 +3362,8 @@ function drawChart(){
   if(!rect.width||!rect.height)return;
   const dpr=window.devicePixelRatio||1,width=rect.width,height=rect.height;
   const live=tab==='sequence'&&currentFrame!==null;
-  const staticRows=Math.ceil((height-chartAxis+chartOffset)/stepHeight);
+  const scaled=scaledRows(),scale=rainRowScale=chartScale(live);
+  const staticRows=scaled?Math.ceil(scale.at(scale.y(chartStart)+chartOffset+height-chartAxis))-chartStart:Math.ceil((height-chartAxis+chartOffset)/stepHeight);
   const macroHeads=liveMacroRainHeads(),primary=macroHeads[0]?.step;
   const auditionStart=primary===undefined?chartStart:Math.max(0,primary-Math.floor(staticRows/3));
   const {start,offset,localBase,localEnd,end}=live?liveWindow():{
@@ -2937,12 +3375,14 @@ function drawChart(){
   // Only the camera transform moves horizontally during playback.
   const scales=fixedPitchScales(rainPitchView,unifiedRain)??(rainVisibleCache.unified===unifiedRain&&rainVisibleCache.scales?rainVisibleCache.scales:live&&songMode()?pitchScales(tiles.flatMap(t=>t.view),tiles.flatMap(t=>t.compareView),[]):pitchScales(view,compareView));
   rainVisibleCache.unified=unifiedRain;rainVisibleCache.scales=scales;
-  chartGeometry={start,offset,lane,live,view,unified:unifiedRain};
+  const topY=scale.y(start)+offset;                    // the first visible pixel, on the scale
+  chartGeometry={start,offset,lane,live,view,unified:unifiedRain,scale,topY};
   const top=start+offset/stepHeight;
-  const capacity=Math.ceil((height-chartAxis)/stepHeight/RAIN_TILE_ROWS)+2;
-  const styleKey=JSON.stringify([width,dpr,laneCount,live,songMode(),localBase,localEnd]);
+  const capacity=scaled?tiles.length+2:Math.ceil((height-chartAxis)/stepHeight/RAIN_TILE_ROWS)+2;
+  const styleKey=JSON.stringify([width,dpr,laneCount,live,songMode(),localBase,localEnd,scaled&&[timeRows,rowZoom]]);
+  rainPlace=scaled?{scale,scaleTop:topY}:{};
   rainCanvasTiles??=new RainCanvasTiles($('rain-tile-track'));
-  rainCanvasTiles.display(tiles,{width,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey,capacity},(context,tile)=>paintRainGrid(context,tile,{width,lane,laneCount,live,localBase,localEnd}));
+  rainCanvasTiles.display(tiles,{width,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey,capacity,...rainPlace},(context,tile)=>paintRainGrid(context,tile,{width,lane,laneCount,live,localBase,localEnd,scale}));
   const traceStyleKey=JSON.stringify([styleKey,rainfallMode,macroRainIdle(),Array.from({length:rainVoiceCount()},(_,voice)=>rainMuted(voice))]);
   const visualScales=displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey:traceStyleKey,capacity});
   const clipHeight=height-chartAxis;
@@ -2950,18 +3390,18 @@ function drawChart(){
   const focused=live&&gridSongWindow;
   setValue(dimBefore,'hidden',!focused);setValue(dimAfter,'hidden',!focused);
   if(focused){
-    const top=Math.max(0,Math.min(clipHeight,(focused.activeBase-start)*stepHeight-offset));
-    const bottom=Math.max(0,Math.min(clipHeight,(focused.activeEnd-start)*stepHeight-offset));
+    const top=Math.max(0,Math.min(clipHeight,scale.y(focused.activeBase)-topY));
+    const bottom=Math.max(0,Math.min(clipHeight,scale.y(focused.activeEnd)-topY));
     setStyle(dimBefore,'transform','scaleY('+(clipHeight>0?(top/clipHeight).toFixed(6):0)+')');
     setStyle(dimAfter,'transform','scaleY('+(clipHeight>0?((clipHeight-bottom)/clipHeight).toFixed(6):0)+')');
   }
   drawRainAxis(canvas.getContext('2d'),width,height,dpr,lane,laneCount,visualScales);
   const marker=live?plotRow(currentFrame):primary??selected;
-  const rows=Math.ceil((height-chartAxis+offset)/stepHeight);
   const markerEl=$('rain-marker');
-  setValue(markerEl,'hidden',marker<start||marker>=start+rows);
+  setValue(markerEl,'hidden',marker<start||scale.y(marker)-topY>=height-chartAxis);
   if(!markerEl.hidden){
-    setValue(markerEl.style,'transform','translate3d(0px, '+((marker-start)*stepHeight-offset)+'px, 0px)');
+    setValue(markerEl.style,'transform','translate3d(0px, '+(scale.y(marker)-topY)+'px, 0px)');
+    setStyle(markerEl,'height',scaled?scale.height(marker)+'px':'');
     setText(markerEl.firstElementChild,live&&songMode()&&currentFrame.row!=null?formatStepNumber(currentFrame.row):formatStepNumber(marker));
   }
   drawMacroRainHeads(macroHeads,start,offset,visualScales,lane,height);
@@ -2989,6 +3429,7 @@ function followSongPattern() {
   const oldPattern=patternIndex;
   patternIndex=currentFrame.patternIndex;
   selectedOrderIndex=currentFrame.orderIndex;
+  clearBlock();
   compareIndex=null;
   selected=Math.min(followMode?currentFrame.row??0:selected,rowCount()-1);
   chartStart=0;chartOffset=0;
@@ -3716,7 +4157,7 @@ function resetTransport(draw = true) {
   currentFrame = null;
   transportPatternIndex = patternIndex;
   transportCompareIndex = tab === 'sequence' ? compareIndex : null;
-  timelineCache = null;
+  timelineCache = null;rowScales.clear();
   updatePlayingRow(false);
   updateTransport();
   if(draw){refreshPlot();syncChartScroll();}
@@ -3828,7 +4269,7 @@ function dashboardCard(record,tag){
     <time>${escape(projectDate(record.time))}</time></button>`;
 }
 async function fileDialog() {
-  openDialog('Project dashboard',`<div class="dialog-actions project-dashboard-actions"><button class="button" id="import-json">${icon('open')}Import JSON</button><button class="button" id="new-project">${icon('plus')}New blank</button><button class="button play" id="open-example">Browse examples</button></div>
+  openDialog('Project dashboard',`<div class="dialog-actions project-dashboard-actions"><button class="button" id="import-json">${icon('open')}Import file</button><button class="button" id="new-project">${icon('plus')}New blank</button><button class="button play" id="open-example">Browse examples</button></div>
     <p class="dashboard-note">Projects are stored in this browser. Unsaved drafts are preserved before you open something else.</p>
     <div id="project-dashboard-grid" class="project-dashboard-grid"><p>Loading projects…</p></div>`);
   $('dialog').classList.add('dashboard-dialog');
@@ -3934,15 +4375,20 @@ function showGuide() {
     <p><strong>Piano entry.</strong> In Macros, press piano keys or hold the on-screen piano above Rainfall to audition the selected macro. Multiple fingers are independent; the −/+ buttons change octave. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the entire bottom keyboard row one octave (including , L . ; /), or raise the entire top row one octave (including I 9 O 0 P [ = ]). Extended notes above base byte 255 can be auditioned only; they are never wrapped into a sequence. Hold a key to audition the selected Macro at its configured rate, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row. The Play button starts from the cursor when stopped, and the seek bar jumps to a row even while playing.</p>
     <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead (750 ms on touch devices, more after a dropout, 3 seconds while hidden). Playback continues in a background tab or the Macros editor; the browser may still suspend audio when the device sleeps. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison (noise projects require Buffer). Macro Noise 0 disables the gate; 1–255 clocks a separate 15-bit LFSR logarithmically from 16 Hz to 16 kHz whose bit is ANDed with PWM. Stop cancels all scheduled audio, including live audition and release.</p>
     <p><strong>Examples.</strong> Open an original song or a macro experiment from Examples. Each has editable patterns and macros for comparison, playback, and export.</p>
-    <p><strong>Editing.</strong> Use Up, Down, or Enter to move through cells. Paste tab-separated sequence pitch, macro and volume columns or macro pitch, duty and volume columns. Save stores a version in this browser. Export JSON for a portable copy.</p>`);
+    <p><strong>Editing.</strong> Use Up, Down, or Enter to move through cells. Drag over cells, or hold Shift and use the arrows, to select a block: Merge makes one cell of its rows, per voice. The Frames button shows how long each row lasts; type a number to change one row, or clear it to follow the groove. With Advanced tempo on, row height is time: drag the lower edge of a step number to change it. Paste tab-separated sequence pitch, macro and volume columns or macro pitch, duty and volume columns. Save stores a version in this browser. Export JSON for a portable copy.</p>`);
 }
 
+let extending=false;                                    // Shift + arrows move the focus without starting over
 $('tracker').addEventListener('focusin', event => {
   const target = event.target.closest('[data-row]');
   if (!target) return;
   const voice = target.dataset.voice === undefined ? undefined : Number(target.dataset.voice);
   if(tab==='macro'&&macroCursorFields().includes(target.dataset.field))macroField=target.dataset.field;
-  selectRow(Number(target.dataset.row), voice, true);
+  const row=Number(target.dataset.row);
+  if(tab==='sequence'&&voice!==undefined&&target.dataset.field&&mergeTop(row,voice)!==row)return focusSequenceCell(row,voice,target.dataset.field);
+  selectRow(row, voice, true);
+  // One focused cell is the start of the next selection. A merged one shows as a whole.
+  if(tab==='sequence'&&!picking?.active&&!extending)setBlock([row,voice??0],[row,voice??0],voice===undefined&&target.matches('.row-select'));
 });
 
 $('tracker').addEventListener('click', event => {
@@ -3967,7 +4413,17 @@ $('tracker').addEventListener('click', event => {
   }
 });
 
+$('tracker').addEventListener('click', event => {
+  const cell=event.target.closest('.frames-cell[data-row]');
+  if(cell&&event.target!==framesInput)editFrames(Number(cell.dataset.row));
+});
+
 $('tracker').addEventListener('dblclick', event => {
+  if(event.target.matches('.row-grip')){
+    const rows=rowsWith(Number(event.target.closest('tr').dataset.row));
+    writeFrames(rows[0],Array(rows.length).fill('-').join('\n'));
+    return;
+  }
   const target = event.target.closest('button.row-select');
   if (tab !== 'sequence' || !target) return;
   const row = Number(target.dataset.row);
@@ -3992,6 +4448,33 @@ document.addEventListener('paste', event => {
 $('tracker').addEventListener('keydown', event => {
   const target = event.target;
   const seq = tab === 'sequence';
+  if(seq&&target.matches('.cell-input,.row-select')&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.isComposing){
+    const area=blockArea(),wide=blockIsWide(area);
+    if(event.shiftKey&&event.key.startsWith('Arrow')&&block){
+      event.preventDefault();
+      let [row,voice]=block.end;
+      const last=activeGridCount()-1;
+      if(event.key==='ArrowUp')row=Math.max(0,(block.end[0]<=block.anchor[0]?area.top:area.bottom)-1);
+      if(event.key==='ArrowDown')row=Math.min(last,(block.end[0]>=block.anchor[0]?area.bottom:area.top)+1);
+      if(!block.all)voice=Math.max(0,Math.min(VOICES.length-1,voice+(event.key==='ArrowLeft'?-1:event.key==='ArrowRight'?1:0)));
+      setBlock(block.anchor,[row,voice],block.all);
+      keepRowVisible(row);return;
+    }
+    const single=blockIsMerged(area)&&area.left===area.right;
+    if(wide&&!single&&event.key==='Escape'){event.preventDefault();event.stopPropagation();const row=Number(target.dataset.row),voice=Number(target.dataset.voice??0);setBlock([row,voice],[row,voice],target.matches('.row-select'));return;}
+    if(wide&&!single&&(event.key==='Delete'||event.key==='Backspace')){event.preventDefault();if(noteEdit)clearBlockCells();else note('Turn on Edit mode to clear cells.');return;}
+  }
+  if(target.matches('.frames-cell[data-row]')&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+    const row=Number(target.dataset.row);
+    if(/^\d$/.test(event.key)||event.key==='Enter'){event.preventDefault();editFrames(row,event.key==='Enter'?null:event.key);return;}
+    if(event.key==='Delete'||event.key==='Backspace'){event.preventDefault();if(noteEdit||timeRows)writeFrames(row,'');else note('Turn on Edit mode or Advanced tempo to change how long a row lasts.');return;}
+    if(event.key==='ArrowUp'||event.key==='ArrowDown'){
+      event.preventDefault();
+      const next=Math.max(0,Math.min(activeGridCount()-1,row+(event.key==='ArrowUp'?-1:1)));
+      keepRowVisible(next);playingRow(next)?.querySelector('.frames-cell')?.focus({preventScroll:true});return;
+    }
+    if(event.key==='ArrowRight'){event.preventDefault();focusSequenceCell(row,0,'base');return;}
+  }
   if(!seq&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.isComposing&&target.matches('[data-row]')){
     if(event.code==='Space'){event.preventDefault();if(!event.repeat)toggleMacroEdit();return;}
     if(macroEdit&&event.key.toLowerCase()==='n'&&target.dataset.field==='noise'){
@@ -4042,7 +4525,7 @@ $('tracker').addEventListener('keydown', event => {
       const next=editSequenceCell(cellAt(row,voice),'volume',value);
       editCell(row,voice,next);
       syncRow(row,voice);for(const cell of playingRow(row).querySelectorAll('[data-voice="'+voice+'"]'))cell.defaultValue=cell.value;
-      if(value!==null)focusSequenceCell(Math.min(row+1,rowCount()-1),voice,'volume');
+      if(value!==null)focusSequenceCell(cellStep(row,voice,1),voice,'volume');
       return;
     }
     if (noteEdit && target.matches('[data-field=macro]') && ['Delete','Backspace'].includes(event.key)) {
@@ -4054,6 +4537,7 @@ $('tracker').addEventListener('keydown', event => {
     if (target.matches('.cell-input') && ['ArrowLeft','ArrowRight'].includes(event.key)) {
       event.preventDefault();
       const column=Number(target.dataset.voice)*3+seqFields.indexOf(target.dataset.field);
+      if(!column&&event.key==='ArrowLeft'&&framesShown){playingRow(Number(target.dataset.row))?.querySelector('.frames-cell')?.focus({preventScroll:true});return;}
       const next=Math.max(0,Math.min(VOICES.length*3-1,column+(event.key==='ArrowLeft'?-1:1)));
       focusSequenceCell(Number(target.dataset.row),Math.floor(next/3),seqFields[next%3]);return;
     }
@@ -4063,7 +4547,7 @@ $('tracker').addEventListener('keydown', event => {
   event.preventDefault();
   if (!seq && target.matches('.cell-input')) commitCell(target);
   const direction=event.key==='ArrowUp'||(event.key==='Enter'&&event.shiftKey)?-1:1;
-  const row=Math.max(0,Math.min(activeGridCount()-1,Number(target.dataset.row)+direction));
+  const row=seq&&target.dataset.voice!==undefined?cellStep(Number(target.dataset.row),Number(target.dataset.voice),direction):Math.max(0,Math.min(activeGridCount()-1,Number(target.dataset.row)+direction));
   const selector=target.dataset.field?'[data-field="'+target.dataset.field+'"]':'.row-select';
   const voice=target.dataset.voice===undefined?'':'[data-voice="'+target.dataset.voice+'"]';
   if(!seq) selectRow(row,undefined,true);
@@ -4075,11 +4559,29 @@ $('tracker').addEventListener('keydown', event => {
 function syncChartScroll() {
   if (tab === 'sequence' && currentFrame !== null) { if (followingRow()) requestPlot(); return; }
   const top = $('grid-scroll').scrollTop;
+  if (scaledRows()) {
+    const scale = tableScale();
+    chartStart = Math.min(maxChartStart(), Math.max(0, Math.floor(scale.at(top) + 1e-6)));
+    chartOffset = Math.max(0, Math.min(scale.height(chartStart), top - scale.y(chartStart)));
+    requestPlot();
+    return;
+  }
   chartStart = Math.min(maxChartStart(), Math.floor(top / stepHeight));
   chartOffset = top % stepHeight;
   requestPlot();
 }
 
+// Ctrl + wheel, which is also what a trackpad pinch sends. Not for the macro table: its rows are steps, not time.
+for(const id of ['grid-scroll','rain-scroll'])$(id).addEventListener('wheel',event=>{
+  if(!event.ctrlKey||tab!=='sequence')return;
+  event.preventDefault();
+  wheelZoom+=Math.max(-1,Math.min(1,event.deltaY/40));
+  if(Math.abs(wheelZoom)<1)return;
+  const step=-Math.sign(wheelZoom);wheelZoom=0;
+  const box=$('grid-scroll'),head=$('tracker').tHead?.offsetHeight??0;
+  setRowZoom(ZOOMS.indexOf(rowZoom)+step,id==='grid-scroll'?Math.max(0,event.clientY-box.getBoundingClientRect().top-head):null);
+},{passive:false});
+let wheelZoom=0;
 $('grid-scroll').addEventListener('scroll', () => {
   markerGeometry=null;
   updateGridWindow();
@@ -4095,11 +4597,11 @@ for(const control of [$('rain-voices'),$('rain-axis-voices')])control.addEventLi
 
 $('rainfall').addEventListener('click', event => {
   if (!chartGeometry) return;
-  const {start, live, offset, lane, view, unified} = chartGeometry;
+  const {start, live, lane, view, unified, scale, topY} = chartGeometry;
   const x = event.offsetX;
   const voice = unified || x < chartGutter ? undefined : Math.max(0, Math.min(VOICES.length-1, Math.floor((x - chartGutter) / lane)));
   if (event.offsetY < chartAxis) return;
-  const index = Math.floor((event.offsetY - chartAxis + offset) / stepHeight);
+  const index = Math.floor(scale.at(topY + event.offsetY - chartAxis) + 1e-6) - start;
   const targetFrame = live ? view.find(frame => plotRow(frame) === start + index) : null;
   if(live&&songMode()&&(targetFrame?.patternIndex!==patternIndex||targetFrame.orderIndex!==currentFrame.orderIndex||gridSongWindow&&(plotRow(targetFrame)<gridSongWindow.activeBase||plotRow(targetFrame)>=gridSongWindow.activeEnd)))return;
   const row = live ? chartCursor(targetFrame) : start + index;
@@ -4163,6 +4665,7 @@ function setSpeed(groove) {
   if (groove.join() === projectGroove(project).join()) return;
   update(() => { project.framesPerRow = groove[0]; project.groove = [...groove]; }, false);
   updateTransport();
+  if (tab === 'sequence') updateGridWindow(true);
 }
 $('step').addEventListener('click', () => {
   if (playing) return;
@@ -4188,7 +4691,7 @@ $('audio').addEventListener('click', () => {
   }
 });
 $('note-edit').addEventListener('click', toggleNoteEdit);
-$('follow-mode').addEventListener('click', () => {
+function toggleFollowMode() {
   followMode = !followMode;
   try { localStorage.setItem('esp32-macro-tracker-follow', String(followMode)); } catch {}
   $('follow-mode').setAttribute('aria-pressed', String(followMode));
@@ -4197,7 +4700,7 @@ $('follow-mode').addEventListener('click', () => {
   if (active) centerFollowRow(currentFrame.row);
   else syncChartScroll();
   requestPlot();
-});
+}
 $('undo').addEventListener('click', () => restore(true));
 $('redo').addEventListener('click', () => restore(false));
 function headingValue(key) {
@@ -4248,11 +4751,29 @@ $('save').addEventListener('click', saveSnapshot);
 $('export').addEventListener('click', exportDialog);
 $('help').addEventListener('click', showGuide);
 $('close-dialog').addEventListener('click', () => $('dialog').close());
+// The converter is only loaded when somebody opens a module.
+async function importFamiTracker(bytes) {
+  const {readFamiTracker, famiTrackerProject} = await import('./ftm-import.mjs'), module = readFamiTracker(bytes);
+  const open = async number => {
+    try {
+      const {project: incoming, notes} = famiTrackerProject(module, number);
+      if (!await loadProject(incoming, {source: 'FamiTracker module'})) return;
+      const text = 'Imported ' + incoming.name + ' · ' + incoming.voiceCount + (incoming.voiceCount === 1 ? ' voice, ' : ' voices, ') + incoming.macros.length + ' macros.';
+      if (!notes.length) {$('dialog').close(); return note(text);}
+      openDialog('Imported from FamiTracker', '<p>' + escape(text) + '</p><ul>' + notes.map(n => '<li>' + escape(n[0].toUpperCase() + n.slice(1)) + '.</li>').join('') + '</ul>');
+    } catch (error) {note(error.message);}
+  };
+  if (module.songs.length < 2) return open(0);
+  openDialog('Choose a song', '<div class="dialog-actions">' + module.songs.map((song, i) => '<button class="button" type="button" data-ftm-song="' + i + '">' + (i + 1) + ' · ' + escape(song.name || 'Song ' + (i + 1)) + '</button>').join('') + '</div>');
+  $('dialog').querySelectorAll('[data-ftm-song]').forEach(button => button.addEventListener('click', () => open(Number(button.dataset.ftmSong))));
+}
 $('import-file').addEventListener('change', async event => {
   const file = event.target.files?.[0];
   if (!file) return;
   try {
-    const incoming = projectFromJSON(JSON.parse(await file.text()));
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (/\.(?:ftm|0cc|dnm)$/i.test(file.name) || new TextDecoder('latin1').decode(bytes.subarray(0, 24)).includes('FamiTracker')) return await importFamiTracker(bytes);
+    const incoming = projectFromJSON(JSON.parse(new TextDecoder().decode(bytes)));
     if(await loadProject(incoming,{source:'Imported JSON'})){
       $('dialog').close();
       note('Imported '+incoming.name+'.');

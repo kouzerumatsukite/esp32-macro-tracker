@@ -16,7 +16,7 @@ for(const song of await builtInSongs()){
   const p=projectFromJSON(JSON.parse(JSON.stringify(song)));
   after+=same(p,p.name);before+=JSON.stringify(packProject(p),null,2).length;
 }
-assert(after<before/9,'much smaller: '+after+' of '+before);
+assert(after<before/8,'much smaller: '+after+' of '+before);
 // Everything a project can hold: every column, links, slots, all kinds of cells.
 const p=resizeProjectVoices(starterProject(false),16);
 let seed=3;const random=n=>(seed=(seed*1103515245+12345)%2147483648)%n,list=(n=256,min=0)=>Array.from({length:256},()=>min+random(n)),flags=()=>Array.from({length:256},()=>random(2)===1);

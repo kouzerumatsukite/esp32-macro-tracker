@@ -4,7 +4,7 @@ import {newClock, advanceSong, projectFromJSON, HZ} from '../dist/engine.mjs';
 import {PwmRenderer} from '../dist/audio-buffer.mjs';
 
 const p=pocketSunrise(), clock=newClock(), rate=48000, renderer=new PwmRenderer(rate,4);
-assert.deepEqual(projectFromJSON(JSON.parse(JSON.stringify(p))),p);
+assert.deepEqual(projectFromJSON(JSON.parse(JSON.stringify(p))),{...p,noiseTop:32000});
 assert.equal(p.artist,'Sol');
 assert.equal(p.patterns.length,4);
 assert(p.patterns.every(pattern=>pattern.rows.length===96));

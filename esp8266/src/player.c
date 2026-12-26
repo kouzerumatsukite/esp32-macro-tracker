@@ -9,10 +9,12 @@ static void open_order_entry(Player *p) {
   p->empty_rows = 0;
   p->row = 0;
   p->groove = p->song->groove;
-  p->groove_count = p->song->groove_count;
+  p->groove_count = p->song->groove_count & 65535u;
+  p->groove_wide = p->song->groove_count >> 16;
   const uint32_t own = p->song->slot_grooves ? p->song->slot_grooves[p->order_index] : 0;
   if (own) {
-    p->groove = p->song->data + (own & 0xFFFFFFu) - 1;
+    p->groove = p->song->data + (own & 0x7FFFFFu) - 1;
+    p->groove_wide = own >> 23 & 1u;
     p->groove_count = (own >> 24) + 1u;
   }
 }
@@ -51,7 +53,8 @@ static HOT uint32_t next_row_frames(Player *p) {
   uint32_t speed = p->frames_per_row;
   if (p->groove_count && !p->ended) {
     const uint32_t i = p->row % p->groove_count;
-    speed = ((p->groove[i >> 2] >> ((i & 3u) * 8u)) & 255u) + 1u;
+    speed = p->groove_wide ? (p->groove[i >> 1] >> ((i & 1u) * 16u) & 65535u) + 1u
+                           : (p->groove[i >> 2] >> ((i & 3u) * 8u) & 255u) + 1u;
   }
   const uint32_t ideal = speed * 150u;
   if (ideal <= p->tempo) { p->tempo_debt = 0; return 1; }
