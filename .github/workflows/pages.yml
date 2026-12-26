@@ -29,6 +29,7 @@ jobs:
         run: |
           node esp8266/tests/player.mjs
           node esp8266/tests/encode.mjs
+          node esp8266/tests/files.mjs
 
   build-player:
     needs: test

@@ -1,3 +1,5 @@
+import {ensureMacroBudget,growthValues} from './macro-budget.mjs';
+import {lengthenMacro} from './macro-columns.mjs';
 // Shared register arrays are references in memory, indexed pools on disk.
 // Identical *values* do not imply sharing: only an explicit link does.
 export const COMPONENT_FIELDS=Object.freeze({
@@ -9,7 +11,7 @@ export const COMPONENT_FIELDS=Object.freeze({
 const late=['pan','phase','fine'];
 const optional=new Set(['noise','pan','phase','fine']);
 export const COMPONENT_NAMES=Object.freeze({pitch:'Pitch + ABS/REL',duty:'Duty',volume:'Volume',noise:'Noise',pan:'Pan',phase:'Phase',fine:'Fine pitch'});
-const kinds=Object.keys(COMPONENT_FIELDS);
+const kinds=Object.keys(COMPONENT_FIELDS), MOST=1024;
 const validate=(macros,id,kind)=>{
   if(!Number.isInteger(id)||!macros[id]||!COMPONENT_FIELDS[kind])throw new Error('Invalid macro component.');
 };
@@ -22,10 +24,14 @@ export function componentUsers(macros,id,kind){
 export function linkComponent(macros,id,source,kind){
   validate(macros,id,kind);validate(macros,source,kind);
   if(id===source)return;
+  const sourceMacro=macros[source], target=macros[id], fields=COMPONENT_FIELDS[kind];
+  const extra=fields.reduce((n,field)=>n+Math.max(0,(sourceMacro[field]?.length??0)-(target[field]?.length??0)),0);
+  ensureMacroBudget(macros,extra+growthValues(macros,sourceMacro,target.loopend));
   for(const field of COMPONENT_FIELDS[kind]){
-    if(!main(macros[source],kind))macros[source][COMPONENT_FIELDS[kind][0]]=Array(256).fill(kind==='volume'?255:0);
+    if(!main(macros[source],kind))macros[source][COMPONENT_FIELDS[kind][0]]=Array(Math.max(256,macros[source].loopend||0)).fill(kind==='volume'?255:0);
     if(macros[source][field])macros[id][field]=macros[source][field];else delete macros[id][field];
   }
+  lengthenMacro(macros[id]);
 }
 export function makeComponentUnique(macros,id,kind){
   validate(macros,id,kind);
@@ -67,7 +73,7 @@ export function packMacroComponents(macros){
       let at=sources[kind].findIndex(m=>same(m,macro,kind));
       if(at<0){
         at=pools[kind].length;sources[kind].push(macro);
-        const values=[...(main(macro,kind)??Array(256).fill(255))];
+        const values=[...(main(macro,kind)??Array(Math.max(256,macro.loopend||0)).fill(255))];
         pools[kind].push(kind==='pitch'?{pitches:[...pitches],relative:[...relative]}:macro[fields[1]]||(kind==='noise'&&noise)?{values,...(macro[fields[1]]?{relative:[...macro[fields[1]]]}:{}),...(kind==='noise'&&noise?{on:[...noiseOn]}:{})}:values);
       }
       components[kind]=at;
@@ -80,7 +86,7 @@ export function packMacroComponents(macros){
 export function expandMacroComponents(raw){
   if(raw?.schema!==2)return raw;
   const pools=raw.macroComponents;
-  if(!pools||!Array.isArray(raw.macros)||!raw.macros.length||raw.macros.length>256||!kinds.every(k=>(pools[k]===undefined&&late.includes(k))||Array.isArray(pools[k])&&pools[k].length<=256))throw new Error('Invalid shared macro component pools.');
+  if(!pools||!Array.isArray(raw.macros)||!raw.macros.length||raw.macros.length>MOST||!kinds.every(k=>(pools[k]===undefined&&late.includes(k))||Array.isArray(pools[k])&&pools[k].length<=MOST))throw new Error('Invalid shared macro component pools.');
   const macros=raw.macros.map(m=>{
     if(!m||!m.components)throw new Error('Invalid macro descriptor.');
     const {components,...metadata}=m;

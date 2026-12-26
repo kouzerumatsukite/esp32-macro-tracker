@@ -21,8 +21,10 @@ export function fineFrequency(frequencyOf, pitch, fine) {
   const frequency = frequencyOf(pitch);
   return fine ? frequency + Math.abs(frequencyOf(pitch + Math.sign(fine)) - frequency) * fine / 256 : frequency;
 }
-const STEPS = 256, FRESH = Object.freeze({duty: 128, volume: 255, noise: 0, pan: PAN_CENTER, fine: 0});   // a voice that never played
+const STEPS = 256, MOST_STEPS = 16384, FRESH = Object.freeze({duty: 128, volume: 255, noise: 0, pan: PAN_CENTER, fine: 0});   // a voice that never played
 const signed = byte => byte < 128 ? byte : byte - 256;
+// A column that is new needs a value for every step that its macros play.
+const blank = (users, value) => Array(Math.max(STEPS, ...users.map(macro => macro.loopend || 0))).fill(value);
 const clamp = (value, min) => value < min ? min : value > 255 ? 255 : value;
 
 export const columnRelative = (macro, field, step) => macro[MACRO_COLUMNS[field].relative]?.[step] ?? Boolean(MACRO_COLUMNS[field].relativeByDefault);
@@ -32,8 +34,8 @@ export const noiseSwitch = (macro, step) => macro.noiseFreq ? macro.noiseFreq[st
 export const usesNoise = macro => Boolean(macro.noiseFreq?.some(Boolean) || macro.noiseOn?.some(Boolean));
 function newNoise(users) {
   const old = users[0].noiseFreq, first = users[0];
-  const noise = old ? old.map(n => n ? n - 1 : 0) : first.noise ?? Array(STEPS).fill(0);
-  const noiseOn = old ? old.map(Boolean) : first.noiseOn ?? Array(STEPS).fill(false);
+  const noise = old ? old.map(n => n ? n - 1 : 0) : first.noise ?? blank(users, 0);
+  const noiseOn = old ? old.map(Boolean) : first.noiseOn ?? blank(users, false);
   for (const macro of users) {delete macro.noiseFreq; macro.noise = noise; macro.noiseOn = noiseOn;}
 }
 // Value 254 was 16 kHz before it became 32 kHz. The same clocks lie a little lower in the new range.
@@ -96,12 +98,19 @@ export function sampleExtras(macro, step, stepStart, sound, trigger) {
   return extras;
 }
 
+// More steps than its lists have: the last value goes on. Shared lists grow for all their macros.
+const LISTS = ['pitches', 'duties', 'volumes', 'relative', 'noiseFreq', 'noiseOn', ...Object.values(MACRO_COLUMNS).flatMap(({values, relative}) => [values, relative])];
+export function lengthenMacro(macro, steps = macro.loopend) {
+  for (const name of new Set(LISTS)) {const list = macro[name]; if (Array.isArray(list)) while (list.length < steps) list.push(list.at(-1));}
+  return macro;
+}
+
 // Left and right level. The center is full on both sides, so songs without pan sound as before.
 export const panGains = (pan = PAN_CENTER) => [pan > 0 ? (127 - pan) / 127 : 1, pan < 0 ? (127 + pan) / 127 : 1];
 export const panMono = pan => {const [left, right] = panGains(pan); return (left + right) / 2;};
 
 export function columnsValid(macro) {
-  const list = (value, check) => value === undefined || (Array.isArray(value) && value.length === STEPS && value.every(check));
+  const list = (value, check) => {if(value===undefined)return true;if(!Array.isArray(value)||value.length<Math.max(STEPS,macro.loopend)||value.length>MOST_STEPS)return false;for(const n of value)if(!check(n))return false;return true;};
   return Object.values(MACRO_COLUMNS).every(({values, relative}) => list(macro[relative], v => typeof v === 'boolean')
     && list(macro[values], v => Number.isInteger(v) && v >= 0 && v <= 255)) && list(macro.noiseOn, v => typeof v === 'boolean');
 }
@@ -114,14 +123,14 @@ export function keptColumns(macro) {
   }
   if (macro.noise && (kept.noiseRelative || macro.noiseOn?.some(Boolean) || macro.noise.some(Boolean))) {
     kept.noise = [...macro.noise];
-    kept.noiseOn = macro.noiseOn ? [...macro.noiseOn] : Array(STEPS).fill(false);
+    kept.noiseOn = macro.noiseOn ? [...macro.noiseOn] : blank([macro], false);
   } else delete kept.noiseRelative;
   if (macro.pan && (kept.panRelative || macro.pan.some(v => v !== PAN_CENTER))) kept.pan = [...macro.pan];
   else delete kept.panRelative;
   if (macro.fine && (kept.fineRelative || macro.fine.some(Boolean))) kept.fine = [...macro.fine];
   else delete kept.fineRelative;
   if (macro.phase?.some(Boolean) || macro.phaseRelative?.some(v => !v)) {
-    kept.phase = macro.phase ? [...macro.phase] : Array(STEPS).fill(0);
+    kept.phase = macro.phase ? [...macro.phase] : blank([macro], 0);
     if (macro.phaseRelative?.some(v => !v)) kept.phaseRelative = [...macro.phaseRelative];
   }
   return kept;
@@ -140,13 +149,13 @@ export function parseColumn(macro, field, step, value) {
 // users: every macro that shares this column, so that links survive a column's first use.
 export function writeColumn(users, field, step, value) {
   if (field === 'noise') newNoise(users);
-  const {values, plain} = MACRO_COLUMNS[field], list = users[0][values] ?? Array(STEPS).fill(plain);
+  const {values, plain} = MACRO_COLUMNS[field], list = users[0][values] ?? blank(users, plain);
   list[step] = value;
   for (const macro of users) macro[values] = list;
 }
 export function writeColumnMode(users, field, steps, relative) {
   if (field === 'noise') newNoise(users);
-  const column = MACRO_COLUMNS[field], modes = users[0][column.relative] ?? Array(STEPS).fill(Boolean(column.relativeByDefault));
+  const column = MACRO_COLUMNS[field], modes = users[0][column.relative] ?? blank(users, Boolean(column.relativeByDefault));
   for (const step of steps) {
     if (modes[step] === relative) continue;
     modes[step] = relative;

@@ -10,14 +10,14 @@ export function voiceTitleGlow(sample, active, muted) {
 const hex = values => '#' + values.map(v=>Math.round(v).toString(16).padStart(2,'0')).join('');
 // A golden-angle stride spreads adjacent macro IDs across the hue circle.
 // Precompute once; thousands of high-rate note glyphs reuse these strings.
-const MACRO_COLORS=Object.freeze(Array.from({length:256},(_,id)=>{
+const MACRO_COLORS=Object.freeze(Array.from({length:1024},(_,id)=>{
   const h=((id*137.507764+24)%360)/60;
-  const c=.65,x=c*(1-Math.abs(h%2-1)),m=.25;
+  const c=.65-.07*Math.floor(id/256),x=c*(1-Math.abs(h%2-1)),m=.25;
   const rgb=[[c,x,0],[x,c,0],[0,c,x],[0,x,c],[x,0,c],[c,0,x]][Math.floor(h)];
   return hex(rgb.map(v=>(v+m)*255));
 }));
 export function rainfallColor(voice,duty,mode='voice',macro=null) {
-  if(mode==='macro')return Number.isInteger(macro)&&macro>=0&&macro<256?MACRO_COLORS[macro]:VOICE_COLORS[voice]??VOICE_COLORS[0];
+  if(mode==='macro')return Number.isInteger(macro)&&macro>=0&&macro<MACRO_COLORS.length?MACRO_COLORS[macro]:VOICE_COLORS[voice]??VOICE_COLORS[0];
   if (mode==='default') return VOICE_COLORS[voice]??VOICE_COLORS[0];
   const d=byte(duty)/255;
   if (mode==='duty') {

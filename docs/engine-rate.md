@@ -8,7 +8,7 @@ engine Hz changes the wall-clock duration, not the stored notes or frame counts.
 
 Each macro has an optional `rate` (1, 0.5, 0.25, 0.125, 0.0625, or 0.03125); old files without
 it load as 1. Divide the engine tick by 1, 2, 4, 8, 16 or 32 respectively. At 480 Hz
-this gives 480/240/120/60/30/15 macro steps/s. At 60 Hz it gives 60/30/15/7.5/3.75/1.875. At 1920 Hz it gives 1920/960/480/240/120/60. A full-rate 256-step macro lasts 133.33 ms at 1920 Hz; at ÷32 it lasts 4.267 s.
+this gives 480/240/120/60/30/15 macro steps/s. At 60 Hz it gives 60/30/15/7.5/3.75/1.875. At 1920 Hz it gives 1920/960/480/240/120/60. A full-rate 256-step macro lasts 133.33 ms at 1920 Hz; at ÷32 it lasts 4.267 s. Macros can be longer, up to 16,384 steps ([huge-macros.md](huge-macros.md)).
 No macro requests an extra interrupt. On trigger, emit step zero immediately
 then hold for its divisor. Base pitch/inline volume updates are immediate
 and do not reset divider state. The release macro has its own divider and

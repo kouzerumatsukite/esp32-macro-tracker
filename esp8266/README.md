@@ -63,6 +63,10 @@ esptool --chip esp8266 --port /dev/ttyUSB0 --baud 460800 write-flash 0x0 build/t
 
 (`write_flash` in esptool before version 5.) Options go in front: `QUAD=1`, `OUTPUT_DAC=1`, `VOLUME=60`, `VOLUME=250` (about 7 dB louder with rounded peaks, for small buzzers), `OLED=0`, `RAIN=4` (slower rain from the start: 10 ms steps per line, 1 to 8), `FLASH_MHZ=40` if a board does not start at the default 80 MHz.
 
+## Songs without a compiler
+
+With an explicitly reserved, verified blank scratch region, the player can read compact songs (**Export → Song for the chip**, `.esptb`) from LittleFS. Default builds use the built-ins and do not write scratch: [docs/songs-on-littlefs.md](../docs/songs-on-littlefs.md).
+
 ## How it works
 
 - `tools/songs-to-c.mjs` squeezes songs into flash: only what changes is stored, in macros as well as in patterns, and the player reads it as it plays ([docs/song-data.md](../docs/song-data.md)). All 32 examples take 355,800 bytes of packed song data; the complete image size is reported by the firmware build. Noise values are an LFSR clock from 16 Hz to 32 kHz; a 15-bit LFSR per voice gates PWM, and duty 255 is noise only. The tool also levels the songs so they are equally loud.
@@ -80,14 +84,17 @@ esptool --chip esp8266 --port /dev/ttyUSB0 --baud 460800 write-flash 0x0 build/t
 - With `QUAD=1`, `src/audio_quad.c` sends the two sides and their opposites through the SPI transmitter in quad mode, 128 bits per pin every two samples (3.2 MHz). It has no DMA, so a timer interrupt refills it 24,038 times per second and starts every transfer at an exact CPU cycle. The transmitter needs a pause in between. Both pins of a pair are level then, so the buzzer sees 0 V, and it matters little if a transfer starts late. The encoder counts the pause as sound that is missing and makes up for it, half in the word before and half in the word after. `QUAD_DIV=24` or `23` leaves more time between two transfers, for a longer pause and rougher treble. `late` in the log counts transfers that began too late and should stay near 0.
 - `src/oled.c` draws one new line every 20 ms. The panel's start-line command moves the whole picture down, so only the changed pixels of that line are sent. `src/oled_port.c` sends them: on D7/D6 the bytes go out through the SPI transmitter in dual-line mode, MOSI as SDA and MISO as SCL (the trick from Minespclone's grey OLED modes). Each line waits until its sound is heard, not until it is rendered.
 - `src/font.c` is Kouzerumatsukite's kouzuNx7 font.
+- `src/files.c` finds songs on a LittleFS partition, with [LittleFS](https://github.com/littlefs-project/littlefs) 2.9.3 in `src/littlefs/`, compiled to read only. It borrows the sound's memory before playback; the bounded validator adds transient stack use.
 - `src/boot.c` sets the CPU to 160 MHz and maps the flash.
 
 ## Tests
 
-`node tests/player.mjs` (needs `gcc`) plays every example through the C engine and through the tracker, and checks that pitch, duty and volume are identical on every tick and that the audio matches. It also runs the OLED code against a simulated panel, pixel by pixel. `node tests/encode.mjs` exercises the shared one-bit, external DAC and ESP32 internal DAC encoders on the host.
+`node tests/player.mjs` (needs `gcc`) plays every example through the C engine and through the tracker, and checks that pitch, duty and volume are identical on every tick and that the audio matches. It also runs the OLED code against a simulated panel, pixel by pixel. `node tests/encode.mjs` exercises the shared one-bit, external DAC and ESP32 internal DAC encoders on the host. `node tests/files.mjs` reads songs from LittleFS partitions.
 
 Checked in [espemu](https://github.com/kouzerumatsukite/espemu), 2026-12-24: all 26 examples, button, song changes, both OLED wirings and the DAC build, with no gaps and at most 19 % CPU. The D7/D6 wiring needs an espemu with the "HSPI-owned I2C pins" fix. Run on a real Wemos D1 mini with the OLED and a buzzer by the owner on 2026-12-24: the 16-voice overture at 1920 Hz plays in time with the falling notes. CPU load on hardware has not been read yet.
 
 `QUAD=1`, 2026-12-25, only in espemu with quad lines and the HOLD input added: left and right match the tracker to better than -45 dB up to 6 kHz (less above: -31 to -44 dB from 8 to 16 kHz), no gaps, 25 % CPU for 16 voices at 1920 Hz plus 5 % for the OLED. Flash chips that take either command for ignoring HOLD, and one that takes none.
 
 On a real NodeMCU v3 (flash ID 16405E), 2026-12-25, with a logic analyzer at 6 MHz. The sound decoded from the pins matches the web app to -56 dB below 2 kHz and -43 dB from 6 to 12 kHz for the test sound (80/24; 80/25 the same), and to -53 dB on the right for the first 7 seconds of a 4-voice song. 469,250 transfers in a row without a break in the rhythm. No late transfers at 80/23, 24 or 25. 35 % CPU for the 4-voice song at 960 Hz, 48.0 kHz. Flash at 80 MHz: in one of five runs 57 of 256 blocks of 4 KB came out wrong while the sound pins moved, in the other four none, and never any with the pins quiet; at 40 MHz none either way. Probes were on S2 and other pins. In a later capture with two magnetic buzzers connected directly, both pairs were opposite in all 13,136,245 bits, no transfer was off the rhythm, and 4.4 seconds of a 16-voice song at 1920 Hz matched to -54 dB (left) and -53 dB (right) below 2 kHz. D6 went high for about half a microsecond in many of the pauses then, which it did not do without the buzzers (their coils push current back into the pin); at worst that adds an error of -26 dB on the left.
+
+The hardened LittleFS draft passed host tests; real-board and target-emulator verification of the safety changes remains pending.

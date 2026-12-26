@@ -18,9 +18,11 @@ flags=(-Os -std=gnu11 -Wall -Wextra -mlongcalls -mtext-section-literals -ffreest
   -ffunction-sections -fdata-sections -I"$here/src" -I"$shared/src" -DESP32=1
   -DSTEREO="${STEREO:-0}" -DOUTPUT_DAC="${OUTPUT_DAC:-0}" -DPDM_TABLE="${PDM_TABLE:-1}" -DOUTPUT_IDAC="${IDAC:-0}" -DVOLUME="${VOLUME:-$([ "${IDAC:-0}" = 1 ] && echo 100 || echo 250)}" -DOLED="${OLED:-1}" -DRAIN="${RAIN:-2}" -DOLED_KHZ="${OLED_KHZ:-400}" ${LED:-} ${PINS:-})
 objects=()
-for f in "$here"/src/{boot32,audio32,oled_port32}.c "$shared"/src/{main,encode,oled,font}.c "$out/songs.c"; do
+for f in "$here"/src/{boot32,audio32,oled_port32}.c "$shared"/src/{main,files,esptb,encode,oled,font}.c "$out/songs.c"; do
   "$cc" "${flags[@]}" -c "$f" -o "$out/$(basename "$f" .c).o"; objects+=("$out/$(basename "$f" .c).o")
 done
+"$cc" "${flags[@]}" -DLFS_READONLY -DLFS_NO_MALLOC -DLFS_NO_DEBUG -DLFS_NO_WARN -DLFS_NO_ERROR -DLFS_NO_ASSERT -c "$shared/src/littlefs/lfs.c" -o "$out/lfs.o"
+"$cc" "${flags[@]}" -DLFS_NO_MALLOC -c "$shared/src/littlefs/lfs_util.c" -o "$out/lfs_util.o"; objects+=("$out/lfs.o" "$out/lfs_util.o")
 "$cc" "${flags[@]}" -O2 -c "$shared/src/player.c" -o "$out/player.o"
 "$cc" -nostdlib -mlongcalls -Wl,--gc-sections -Wl,-Map="$out/player.map" -T "$here/src/player32.ld" \
   "${objects[@]}" "$out/player.o" -lgcc -o "$out/player.elf"

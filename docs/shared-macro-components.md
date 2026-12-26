@@ -11,6 +11,8 @@ Its four component references are independent:
 | Volume | 256 bytes |
 | Noise | 256 bytes, or null for disabled |
 
+Macros with more than 256 steps have longer lists. A list that several macros share is as long as the longest of them needs.
+
 The editor's Components dialog links selected components to another macro
 slot. Edits to an array are visible to every slot referencing it. Make unique
 duplicates just that component; Make all unique detaches shared components.

@@ -50,6 +50,10 @@ esptool --chip esp32 --port /dev/ttyUSB0 --baud 460800 write-flash 0x0 build/tra
 
 (`write_flash` in esptool before version 5.) `tracker32.bin` is one file for address 0 and replaces everything the board had, saved settings included. To update only the player later, write `build/app.bin` to 0x10000. Options go in front: `STEREO=1`, `IDAC=1`, `OUTPUT_DAC=1`, `VOLUME=100`, `OLED=0`, `RAIN=4` (slower rain from the start), and `PINS="-DAUDIO_PIN=18 -DAUDIO_PIN_2=19"` for other sound pins (also `RIGHT_PIN` and `RIGHT_PIN_2`; any of 4, 5, 14, 18, 19, 21 to 23, 25 to 27).
 
+## Songs without a compiler
+
+Put songs (**Export → Song for the chip**, `.esptb`) on the board's LittleFS partition, and the player plays those in place of the built-in ones: [docs/songs-on-littlefs.md](../docs/songs-on-littlefs.md).
+
 ## How it works
 
 - `src/audio32.c`: I2S0 sends 64 bits per sample (second-order delta-sigma, 3.08 MHz) from a DMA ring, without interrupts. The GPIO matrix copies the signal to a second pin and inverts it, at no cost. With `STEREO=1` the right side has I2S1 and a DMA ring of its own. Both divide the same clock and start together, so they stay in step.
@@ -67,3 +71,5 @@ Stereo, 2026-12-25, only in QEMU (with a model of I2S1 added) and host tests: `S
 On a real ESP32 DevKit, by the owner on 2026-12-25: the buzzer between GPIO25 and GPIO26 (much louder than on the ESP8266), the BOOT button, and the OLED on all three pin pairs through the SPI hardware. A video of Hat Lab v3 (1920 Hz) stays in time. The log shows no gaps, a 48.0 kHz sound clock and 17 % CPU for 4-voice songs (QEMU says 10 %, because it does not count flash and memory delays). Not yet tried on hardware: the internal DAC and an I2S DAC module.
 
 Host integration checks after applying these patches: 27 existing-song variants plus a noise-register fixture, 1,258,230 matching engine ticks, 3,000 OLED lines, and all three encoder modes tested with a DC-register sweep and undefined-behavior sanitizer (`node ../esp8266/tests/encode.mjs`). These are host checks, not new QEMU or real-board measurements.
+
+The hardened LittleFS draft passed host tests; real-board and target-emulator verification of the safety changes remains pending.

@@ -31,6 +31,7 @@ static void uart_putc(char c) {
   ring[ring_head] = (uint8_t)c;
   ring_head = next;
 }
+uint32_t uart_waiting(void) { return ring_tail != ring_head || (UART0_STATUS_REG >> 16 & 0xFFu); }
 void print(const char *s) { for (char c; (c = *s); ++s) uart_putc(c); }
 void print_number(uint32_t n, uint32_t digits) {
   char text[11];
@@ -165,6 +166,47 @@ static void NOSDK32_IRAM nosdk32_set_cpu_pll(uint32_t mhz, uint32_t xtal) {
   RTC_CNTL_STORE5_REG = (80000000u >> 12) | ((80000000u >> 12) << 16);
   ets_update_cpu_frequency_rom(mhz);
   ets_delay_us(20u);
+}
+
+// ---- Flash ----------------------------------------------------------------------------------
+// The cache shows any 64 KiB page of the flash where it is told to. Songs and constants begin at
+// 0x3F400000 and take at most 20 pages (1.25 MiB); the last 16 of the 64 show what is read here.
+#define WINDOW 0x3F700000u
+extern void Cache_Read_Disable_rom(int cpu), Cache_Flush_rom(int cpu), Cache_Read_Enable_rom(int cpu);
+extern unsigned int cache_flash_mmu_set_rom(int cpu, int process, unsigned int to, unsigned int from, int page_kb, int pages);
+static uint32_t shown[16];                             // page + 1
+static NOSDK32_IRAM unsigned int show_page(uint32_t page) {   // the program itself runs through the cache
+  uint32_t level;
+  __asm__ volatile("rsil %0, 15" : "=a"(level));
+  Cache_Read_Disable_rom(0);
+  Cache_Flush_rom(0);
+  const unsigned int failed = cache_flash_mmu_set_rom(0, 0, WINDOW + (page % 16u << 16), page << 16, 64, 1);
+  Cache_Read_Enable_rom(0);
+  __asm__ volatile("wsr.ps %0\n rsync" :: "a"(level));
+  return failed;
+}
+// ESP-IDF ROM table: first field is device_id (capacity in low byte; manufacturer high), second chip_size.
+extern uint32_t g_rom_flashchip[];
+uint32_t flash_capacity(void) {
+  uint32_t crypt=(REG32(0x3FF5A000u)>>20)&127u,parity=0;
+  while(crypt){parity^=crypt&1u;crypt>>=1;}if(parity)return 0; // encrypted flash: unsupported, no FS accesses
+  const uint32_t id=g_rom_flashchip[0], exp=id&255u, manufacturer=id>>16&255u, configured=g_rom_flashchip[1];
+  if(!manufacturer||manufacturer==255u||exp<20u||exp>24u)return 0;
+  const uint32_t measured=1u<<exp;
+  return configured && configured<measured ? configured : measured;
+}
+int flash_read(uint32_t from, void *to, uint32_t bytes) {
+  uint32_t *out = to;
+  for (; bytes; bytes -= 4u, from += 4u) {
+    const uint32_t page = from >> 16, slot = page % 16u;
+    if (shown[slot] != page + 1u) {
+      shown[slot] = 0;
+      if (show_page(page)) return 1;
+      shown[slot] = page + 1u;
+    }
+    *out++ = REG32(WINDOW + (slot << 16) + (from & 0xFFFFu));
+  }
+  return 0;
 }
 
 static void unlock_and_stop(uint32_t protect, uint32_t config) {

@@ -71,7 +71,7 @@ static HOT uint32_t next_row_frames(Player *p) {
   return frames;
 }
 
-// ---- Song data (written by tools/squeeze.mjs) ------------------------------------------------
+// ---- Song data (written by dist/squeeze.mjs) ------------------------------------------------
 
 // Flash only gives whole words.
 static inline uint32_t byte_at(const uint32_t *bytes, uint32_t at) { return bytes[at >> 2] >> ((at & 3u) * 8u) & 255u; }
@@ -138,6 +138,7 @@ static HOT void start_macro(const Song *song, Voice *v, uint32_t number) {
     Curve *c = &v->curve[column];
     c->at = song->curves_at + (byte_at(bytes, at) | byte_at(bytes, at + 1u) << 8);
     at += 2u;
+    if (song->wide) c->at += byte_at(bytes, at++) << 16;
     c->left = 0;
     c->table = 0;
     c->value = (uint8_t)byte_at(bytes, c->at++);
@@ -185,7 +186,10 @@ static HOT void next_row(Player *p) {
     }
     Voice *v = &p->v[head & 15u];
     uint32_t number = v->macro - 1u, base = v->base;
-    if (kind <= TRIGGER) number = byte_at(bytes, p->note_at++);
+    if (kind <= TRIGGER) {
+      number = byte_at(bytes, p->note_at++);
+      if (p->song->wide) number |= byte_at(bytes, p->note_at++) << 8;
+    }
     if (kind != AGAIN && kind != VOLUME_ONLY) base = byte_at(bytes, p->note_at++);
     if (kind == TRIGGER_ALL || kind == AGAIN_BASE_VOLUME || kind == VOLUME_ONLY) v->inline_volume = (uint8_t)byte_at(bytes, p->note_at++);
     if (kind <= AGAIN) {

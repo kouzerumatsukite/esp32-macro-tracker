@@ -66,7 +66,14 @@ const longRowFixture={...structuredClone(longGrooveFixture),name:'Long constant 
 for(const f of [longGrooveFixture,longRowFixture])f.patterns.forEach((pattern,i)=>pattern.rows.forEach((row,r)=>{row[0]={base:90+r*6+i,macro:0};}));
 // Every voice at another volume and place, over macros that pan by themselves.
 const mixerFixture={...structuredClone(columnsFixture),name:'Mixer fixture',mixer:[{volume:35},{pan:-90},{volume:180,pan:60},{name:'Off',volume:0}]};
-const {out, packed} = songsToC([...builtins,fixture,grooveFixture,lanesFixture,columnsFixture,mixerFixture,rowsFixture,longGrooveFixture,longRowFixture]);
+// More macros than a byte can count, macros of thousands of steps at the fastest clock, and more than 64 KB of curves.
+const hugeFixture=resizeProjectVoices(starterProject(false),2);
+const walk=(n,step,from=128)=>{let at=from;return Array.from({length:Math.max(256,n)},()=>at=Math.max(0,Math.min(255,at+random(2*step+1)-step)));};
+Object.assign(hugeFixture,{name:'Huge fixture',timingHz:1920,framesPerRow:480,songOrder:[0],songLoop:false,patterns:[blankPattern('Huge',44,2)]});
+hugeFixture.macros=Array.from({length:300},(_,i)=>{const n=[4,300,3000,16384][i<290?0:i%4],m=blankMacro('H'+i,n);
+  return {...m,loopstart:random(n),pitches:walk(n,3,40),duties:walk(n,30),volumes:walk(n,40),phase:Array.from({length:Math.max(256,n)},()=>random(256)),phaseRelative:Array.from({length:Math.max(256,n)},()=>random(4)>0)};});
+hugeFixture.patterns[0].rows.forEach((row,r)=>{row[r&1]={base:120+random(40),macro:r%5?290+random(10):random(300)};});
+const {out, packed} = songsToC([...builtins,hugeFixture,fixture,grooveFixture,lanesFixture,columnsFixture,mixerFixture,rowsFixture,longGrooveFixture,longRowFixture]);
 writeFileSync(dir + '/songs.c', out);
 for (const sides of [1, 2]) execFileSync(process.env.CC ?? 'gcc', ['-O2', '-DSTEREO=' + (sides - 1), '-I' + here + '/../src', here + '/host.c', here + '/../src/player.c', dir + '/songs.c', '-o', dir + '/host' + sides]);
 const SECONDS = 12;
@@ -114,7 +121,8 @@ packed.forEach(({song, level}, index) => {
     assert.ok(!power || db < -20, song.name + ': audio differs from the web renderer, ' + db.toFixed(1) + ' dB');
   });
 });
-console.log(builtins.length + ' songs + noise, silent groove, lanes, columns, mixer, row length and long groove fixtures, ' + ticks + ' engine ticks identical; mono, left and right audio differ by at most ' + worst.toFixed(1) + ' dB');
+assert(packed[builtins.length].wide&&packed[builtins.length].parts.curves>65536&&!packed.some((p,i)=>p.wide&&i!==builtins.length));
+console.log(builtins.length + ' songs + huge macros, noise, silent groove, lanes, columns, mixer, row length and long groove fixtures, ' + ticks + ' engine ticks identical; mono, left and right audio differ by at most ' + worst.toFixed(1) + ' dB');
 
 execFileSync(process.env.CC ?? 'gcc', ['-O1', '-I' + here + '/../src', here + '/oled.c', here + '/../src/font.c', '-o', dir + '/oled']);
 process.stdout.write('OLED: ' + execFileSync(dir + '/oled'));

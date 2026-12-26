@@ -29,7 +29,7 @@
 #endif
 #define FULL_SCALE (1 << 26)   // one bit of the output stream is +/- this
 
-// Song data, written by tools/songs-to-c.mjs. All fields are 32 bits: flash allows nothing smaller.
+// Song data, written by dist/song-data.mjs. All fields are 32 bits: flash allows nothing smaller.
 typedef struct { uint32_t inc, recip_shift; } PitchStep;           // recip (Q15 of 1/inc) | shift << 16
 // Macros, curves and notes are squeezed bytes, read as they are played: docs/song-data.md.
 typedef struct {
@@ -47,6 +47,7 @@ typedef struct {
   const uint32_t *slot_grooves; // per order entry: 0 = the song's groove, or (word offset + 1) | wide << 23 | (length - 1) << 24; null if unused.
                                 // wide = two (duration - 1) halves per word instead of four bytes
   const uint32_t *mix;        // per voice: gain, 256 = as written, | (pan & 255) << 16; null if the mixer is not used
+  uint32_t wide;              // big songs: macro numbers in the notes have two bytes, positions of curves three
 } Song;
 extern const PitchStep pitch_steps[];
 extern const uint32_t noise_steps[];
