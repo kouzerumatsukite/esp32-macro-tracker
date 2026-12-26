@@ -4652,8 +4652,11 @@ function showExamples(more) {
 }
 
 function download(text, suffix, type) {
-  const filename = project.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'macro-tracker';
-  const url = URL.createObjectURL(new Blob([text], {type}));
+  downloadBlob(new Blob([text], {type}),suffix,project.name);
+}
+function downloadBlob(blob,suffix,title) {
+  const filename = title.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'macro-tracker';
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = filename + suffix;
@@ -4663,10 +4666,42 @@ function download(text, suffix, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+let waveExportWorker=null;
+function cancelWaveExport(){
+  if(waveExportWorker){waveExportWorker.terminate();waveExportWorker=null;}
+}
+$('dialog').addEventListener('close',cancelWaveExport);
+function exportWave(format) {
+  cancelWaveExport();
+  const title=project.name,snapshot=compactProject(project);
+  openDialog('Export stereo WAV', '<p>Rendering one complete song in the background. Your project stays unchanged.</p><progress id="wave-export-progress" value="0" max="100" aria-label="Audio export progress"></progress><p id="wave-export-status" role="status">Preparing…</p><div class="dialog-actions"><button class="button" id="wave-export-cancel">Cancel</button></div>');
+  const status=$('wave-export-status'),progress=$('wave-export-progress'),button=$('wave-export-cancel');
+  const back=()=>{cancelWaveExport();exportDialog();};
+  button.onclick=back;
+  const failure=message=>{cancelWaveExport();setText(status,message);setText(button,'Back');};
+  try{
+    const worker=waveExportWorker=new Worker(new URL('./wav-export-worker.mjs',import.meta.url),{type:'module'});
+    worker.onmessage=event=>{
+      if(waveExportWorker!==worker||!status.isConnected||!$('dialog').open)return;
+      const result=event.data;
+      if(result.type==='progress'){
+        progress.value=result.percent;setText(status,'Rendering '+result.percent+'%');
+      }else if(result.type==='done'){
+        downloadBlob(result.blob,format==='float32'?'-float32.wav':'.wav',title);
+        cancelWaveExport();$('dialog').close();note('Stereo WAV exported.');
+      }else if(result.type==='error')failure(result.message);
+    };
+    worker.onerror=()=>failure('WAV export failed in this browser.');
+    worker.postMessage({project:snapshot,format});
+  }catch(error){failure(error.message??String(error));}
+}
+
 function exportDialog() {
   openDialog('Export project', `<div class="options-list">
     <button class="button" id="export-json"><span>Project file (.esptm)</span><span class="option-note">The whole project, small and editable. Opens in this version or newer</span></button>
     <button class="button" id="export-legacy-json"><span>Legacy JSON</span><span class="option-note">Flattened macro arrays for older trackers</span></button>
+    <button class="button" id="export-wav"><span>WAV audio</span><span class="option-note">48 kHz · 16-bit stereo · lossless</span></button>
+    <button class="button" id="export-wav-float"><span>WAV audio (float)</span><span class="option-note">48 kHz · 32-bit float stereo · for editing</span></button>
     <button class="button" id="export-shared-h"><span>Shared C header</span><span class="option-note">Macro component pointers and sequence bytes</span></button>
     <button class="button" id="export-h"><span>Legacy C header</span><span class="option-note">Inline macro arrays and sequence bytes</span></button>
   </div><p>The C header contains the data, the engine clock, per-macro rate divisors and groove timing settings, and the loop and trigger conventions.</p>`);
@@ -4674,6 +4709,8 @@ function exportDialog() {
     download(tidyJSON(compactProject(project)) + '\n', '.esptm', 'application/octet-stream');
     $('dialog').close();
   });
+  $('export-wav').addEventListener('click',()=>exportWave('pcm16'));
+  $('export-wav-float').addEventListener('click',()=>exportWave('float32'));
   $('export-legacy-json').addEventListener('click',()=>{download(tidyJSON(withOldNoise(project))+'\n','-legacy.json','application/json');$('dialog').close();});
   $('export-shared-h').addEventListener('click',()=>{download(cHeader(project,{shared:true}),'_tracker_shared.h','text/plain');$('dialog').close();});
   $('export-h').addEventListener('click', () => {
