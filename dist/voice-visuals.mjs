@@ -40,18 +40,22 @@ export const RAINFALL_SHADE = [1,140/255];
 export function rainfallShade(color) {
   return RAINFALL_SHADE.map(alpha=>color+Math.round(alpha*255).toString(16).padStart(2,'0'));
 }
+// A solo is a temporary listening mask. Manual M changes while soloing
+// toggle just one bit in that mask; turning S off restores the original mix.
 export function isMuted(mutes,solo,voice) {
-  return solo==null ? Boolean(mutes[voice]) : voice!==solo;
+  if(!solo)return Boolean(mutes[voice]);
+  return (voice!==solo.voice)!==Boolean(solo.toggles&(1<<voice));
 }
 export function muteVoice(mutes,solo,voice) {
-  // A manual mute during solo first exits solo, then toggles the clicked voice
-  // from its effective state. The other voices' saved mutes remain intact.
-  const result=[...mutes];
-  result[voice]=!isMuted(mutes,solo,voice);
+  if(solo)return {mutes,solo:{...solo,toggles:solo.toggles^(1<<voice)}};
+  const result=[...mutes];result[voice]=!result[voice];
   return {mutes:result,solo:null};
 }
 export function soloVoice(solo,voice) {
-  return solo===voice ? null : voice;
+  return solo?.voice===voice ? null : {voice,toggles:0};
+}
+export function resizeSolo(solo,count) {
+  return solo&&solo.voice<count?{...solo,toggles:solo.toggles&((1<<count)-1)}:null;
 }
 // A double click is never also a single click. Keyboard activation is immediate.
 export function scopeGestures(single,double,{delay=350,schedule=setTimeout,cancel=clearTimeout}={}) {
@@ -64,6 +68,7 @@ export function scopeGestures(single,double,{delay=350,schedule=setTimeout,cance
       if(detail===1) pending.set(voice,schedule(()=>{pending.delete(voice);single(voice);},delay));
     },
     double(voice){clear(voice);double(voice);},
+    cancel:clear,
     clear(){for(const voice of pending.keys())clear(voice);}
   };
 }

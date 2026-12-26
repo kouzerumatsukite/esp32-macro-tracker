@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {VOICE_COLORS,rainfallColor,rainfallOpacity,rainfallShade,isMuted,muteVoice,soloVoice,scopeGestures,voiceTitleGlow} from '../dist/voice-visuals.mjs';
+import {VOICE_COLORS,rainfallColor,rainfallOpacity,rainfallShade,isMuted,muteVoice,soloVoice,resizeSolo,scopeGestures,voiceTitleGlow} from '../dist/voice-visuals.mjs';
 for (let voice=0;voice<4;voice++){
   assert.equal(rainfallColor(voice,0,'default'),VOICE_COLORS[voice]);
   assert.equal(rainfallColor(voice,255,'default'),VOICE_COLORS[voice]);
@@ -25,7 +25,20 @@ let solo=soloVoice(null,2);
 assert.deepEqual(mutes.map((_,v)=>isMuted(mutes,solo,v)),[true,true,false,true]);
 solo=soloVoice(solo,2);
 assert.deepEqual(mutes.map((_,v)=>isMuted(mutes,solo,v)),mutes);
-assert.deepEqual(muteVoice(mutes,1,2),{mutes:[true,false,false,false],solo:null});
+const state=muteVoice(mutes,soloVoice(null,1),2);
+assert.deepEqual(state.mutes,mutes);
+assert.equal(state.solo.voice,1);
+assert.deepEqual(mutes.map((_,v)=>isMuted(state.mutes,state.solo,v)),[true,false,false,true]);
+const another=muteVoice(state.mutes,state.solo,3);
+assert.deepEqual(mutes.map((_,v)=>isMuted(another.mutes,another.solo,v)),[true,false,false,false]);
+assert.deepEqual(mutes.map((_,v)=>isMuted(another.mutes,soloVoice(another.solo,1),v)),mutes);
+assert.deepEqual(mutes.map((_,v)=>isMuted(another.mutes,soloVoice(another.solo,0),v)),[false,true,true,true]);
+const mutedSolo=muteVoice(mutes,soloVoice(null,2),2);
+assert.deepEqual(mutes.map((_,v)=>isMuted(mutedSolo.mutes,mutedSolo.solo,v)),[true,true,true,true]);
+assert.equal(resizeSolo(another.solo,1),null);
+assert.deepEqual(resizeSolo(another.solo,3),{voice:1,toggles:4});
+const big=Array(16).fill(false),bigSolo=muteVoice(big,soloVoice(null,0),15).solo;
+assert.equal(isMuted(big,bigSolo,15),false);assert.equal(isMuted(big,bigSolo,14),true);
 assert.deepEqual(muteVoice(mutes,null,1),{mutes:[true,true,true,false],solo:null});
 const actions=[],tasks=new Map();let seq=0;
 const g=scopeGestures(v=>actions.push(['mute',v]),v=>actions.push(['solo',v]),{schedule:f=>{tasks.set(++seq,f);return seq;},cancel:id=>tasks.delete(id)});

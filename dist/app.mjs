@@ -7,7 +7,7 @@ import {macroPitchPreview,macroPitchRect,macroPlayheads,macroRainLanes,macroMode
 import {createProjectLibrary,projectEntry,libraryId} from './project-library.mjs';
 import {EXAMPLE_CATALOG} from './example-catalog.mjs';
 import {macroBankHue,macroBankColor,macroUsage,bankOrder,remapBank,deleteMacro,bankPayload,singlePayload,parseBankPayload,pasteMacro,appendBank,replaceBank} from './macro-bank.mjs';
-import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, muteVoice, soloVoice, scopeGestures, voiceTitleGlow} from './voice-visuals.mjs';
+import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, muteVoice, soloVoice, resizeSolo, scopeGestures, voiceTitleGlow} from './voice-visuals.mjs';
 import {
   HZ, normalizeEngineHz, formatTickTime, formatStepNumber, noiseFrequency, MACRO_RATES, engineHz, macroRate, MAX_STEPS, macroRows, MAX_MACROS, MAX_BANK, MAX_FRAMES_PER_ROW, MAX_GROOVE_LENGTH, projectGroove, parseGroove, rowFrames, setRowFrames, parseRowFrames, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
   blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_NOTES, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
@@ -163,8 +163,8 @@ let rainPitchView=DEFAULT_RAIN_PITCH_VIEW;
 let unifiedRain = false, rainLayoutChosen = false;
 let VOICES=voiceLabels(DEFAULT_VOICES);
 const mutedVoices = Array(MAX_VOICES).fill(false);
-let soloedVoice = null;
-const voiceMuted = voice => isMuted(mutedVoices,soloedVoice,voice);
+let soloState = null;
+const voiceMuted = voice => isMuted(mutedVoices,soloState,voice);
 let chartStart = 0;
 let chartOffset = 0;
 let currentFrame = null;
@@ -2837,7 +2837,7 @@ function syncVoiceLayout(){
     sequenceDestination=undefined;voiceBuses=[];voiceAnalysers=[];previewBus=undefined;previewAnalyser=undefined;
     VOICES=voiceLabels(count);
     for(let i=count;i<MAX_VOICES;i++)mutedVoices[i]=false;
-    if(soloedVoice>=count)soloedVoice=null;
+    soloState=resizeSolo(soloState,count);
     selectedVoice=Math.min(selectedVoice,count-1);
     clock=newClock(count);compareClock=newClock(count);currentFrame=null;meterFrame=null;
     frames=[];compareFrames=[];invalidateRainTiles();prepareScopes();
@@ -3126,26 +3126,30 @@ function refreshMixer() {
   requestPlot();
 }
 function toggleVoiceMute(voice) {
-  const state = muteVoice(mutedVoices,soloedVoice,voice);
+  const state = muteVoice(mutedVoices,soloState,voice);
   mutedVoices.splice(0,mutedVoices.length,...state.mutes);
-  soloedVoice=state.solo;
+  soloState=state.solo;
   refreshMixer();
 }
 function toggleVoiceSolo(voice) {
-  soloedVoice=soloVoice(soloedVoice,voice);
+  soloState=soloVoice(soloState,voice);
   refreshMixer();
 }
 const scopeClicks=scopeGestures(toggleVoiceMute,toggleVoiceSolo);
 function updateScopeControls() {
   document.querySelectorAll('#scope-traces [data-scope-voice], #scope-registers [data-scope-voice]').forEach(el=>{
-    const voice=Number(el.dataset.scopeVoice);
-    const muted=String(voiceMuted(voice)),solo=String(soloedVoice===voice);
-    if(el.getAttribute('aria-pressed')===muted&&el.dataset.solo===solo)return;
-    el.dataset.muted=muted;
-    el.dataset.solo=solo;
-    el.setAttribute('aria-pressed',muted);
-    el.setAttribute('aria-label',(voiceMuted(voice)?'Unmute':'Mute')+' Voice '+(voice+1)+(soloedVoice===voice?' (solo)':'')+'; double-click or Shift+Enter to solo/unsolo');
-    if(el.classList.contains('scope-trace'))el.title='Click to mute/unmute · Double-click to solo/unsolo Voice '+(voice+1);
+    const voice=Number(el.dataset.scopeVoice), isMute=voiceMuted(voice), isSolo=soloState?.voice===voice;
+    setAttr(el,'data-muted',isMute);setAttr(el,'data-solo',isSolo);
+    const surface=el.querySelector('.scope-surface')??el;
+    setAttr(surface,'aria-pressed',isMute);
+    setAttr(surface,'aria-label',(isMute?'Unmute':'Mute')+' Voice '+(voice+1)+(isSolo?' (solo)':'')+'; double-click or Shift+Enter to solo/unsolo');
+    setValue(surface,'title','Click to mute/unmute · Double-click to solo/unsolo Voice '+(voice+1));
+    for(const [type,on] of [['mute',isMute],['solo',isSolo]]){
+      const btn=el.querySelector('[data-scope-action="'+type+'"]');if(!btn)continue;
+      setAttr(btn,'aria-pressed',on);
+      const label=(type==='mute'?(on?'Unmute':'Mute'):(on?'Unsolo':'Solo'))+' Voice '+(voice+1);
+      setAttr(btn,'aria-label',label);setValue(btn,'title',label);
+    }
   });
 }
 
@@ -4005,19 +4009,24 @@ function prepareScopes() {
     '<div class="register-line register-heading"><span data-register="pitch">---</span><span class="register-voice-label">V' + (v+1) + '</span><span data-register="macro">---</span></div>' +
     '<div class="register-line"><span data-register="step">S–</span><span data-register="duty">D–</span><span data-register="volume">V–</span></div></div>').join('');
   $('scope-traces').innerHTML = VOICES.map((_, v) =>
-    '<div class="scope-trace scope-control" role="button" tabindex="0" data-scope-voice="' + v + '" style="' + voiceStyle(v) + '"><span class="scope-voice-label">V' + (v+1) + '</span><canvas id="voice-scope-' + v + '" role="img" aria-label="Voice ' + (v+1) + ' waveform" title="Actual voice audio · centered rising edge · 20 ms"></canvas></div>').join('');
+    '<div class="scope-trace scope-control" role="group" aria-label="Voice ' + (v+1) + ' controls" data-scope-voice="' + v + '" style="' + voiceStyle(v) + '">' +
+    '<div class="scope-voice-header"><span class="scope-voice-label">V' + (v+1) + '</span><span class="scope-ms"><button type="button" class="scope-mini scope-mute" data-scope-action="mute">M</button><button type="button" class="scope-mini scope-solo" data-scope-action="solo">S</button></span></div>' +
+    '<button type="button" class="scope-surface"><canvas id="voice-scope-' + v + '" role="img" aria-label="Voice ' + (v+1) + ' waveform" title="Actual voice audio · centered rising edge · 20 ms"></canvas></button></div>').join('');
   scopeTitleNodes=Array.from($('scope-traces').children);
   scopeRegisterNodes=Array.from($('scope-registers').children);
   if(!scopeHandlersReady)for (const target of [$('scope-registers'),$('scope-traces')]) {
     target.addEventListener('click',e=>{
-      const el=e.target.closest('[data-scope-voice]');if(el)scopeClicks.click(Number(el.dataset.scopeVoice),e.detail);
+      const el=e.target.closest('[data-scope-voice]');if(!el)return;
+      const voice=Number(el.dataset.scopeVoice), action=e.target.closest('[data-scope-action]');
+      if(action){scopeClicks.cancel(voice);(action.dataset.scopeAction==='mute'?toggleVoiceMute:toggleVoiceSolo)(voice);return;}
+      scopeClicks.click(voice,e.detail);
     });
     target.addEventListener('dblclick',e=>{
-      const el=e.target.closest('[data-scope-voice]');if(el){e.preventDefault();scopeClicks.double(Number(el.dataset.scopeVoice));}
+      const el=e.target.closest('[data-scope-voice]');if(el&&!e.target.closest('[data-scope-action]')){e.preventDefault();scopeClicks.double(Number(el.dataset.scopeVoice));}
     });
     target.addEventListener('keydown',e=>{
       const el=e.target.closest('[data-scope-voice]');
-      if(!el||!['Enter',' '].includes(e.key)||e.repeat)return;
+      if(!el||e.target.closest('[data-scope-action]')||!['Enter',' '].includes(e.key)||e.repeat)return;
       e.preventDefault();e.stopPropagation();
       if(e.shiftKey)scopeClicks.double(Number(el.dataset.scopeVoice));
       else scopeClicks.click(Number(el.dataset.scopeVoice),0);
@@ -4632,7 +4641,7 @@ async function openExample(entry,button) {
     if(!guard())return;
     projectFromJSON(incoming);
     if(await loadProject(incoming,{source:'Example · '+(entry.catalog??EXAMPLE_CATALOG[entry.id])?.creator,key:'example:'+entry.id,exampleId:entry.id,guard})){
-      scopeClicks.clear();mutedVoices.fill(false);soloedVoice=null;refreshMixer();
+      scopeClicks.clear();mutedVoices.fill(false);soloState=null;refreshMixer();
       $('dialog').close();note('Opened '+entry.title+'. Press Play to listen, or Story to read what it is about.');
     }
   }catch(error){if(guard())note('Could not open '+entry.title+': '+error.message);}
@@ -5241,7 +5250,7 @@ function editMixer(voice,change,first){
 }
 function mixerDone(){writeDraft();updateButtons();setVoiceHeads();}
 mixer=createMixer({root:$('mixer'),edit:editMixer,done:mixerDone,mute:toggleVoiceMute,solo:toggleVoiceSolo,
-  voices:()=>VOICES.map((_,v)=>({...mixOf(project,v),muted:voiceMuted(v),solo:soloedVoice===v,style:voiceStyle(v)})),
+  voices:()=>VOICES.map((_,v)=>({...mixOf(project,v),muted:voiceMuted(v),solo:soloState?.voice===v,style:voiceStyle(v)})),
   levels:()=>VOICES.map((_,v)=>playing&&!audioMuted&&!voiceMuted(v)?voiceLevel(currentFrame?.voices[v])*mixGain(project,v):0),
   reset(){VOICES.forEach((_,v)=>editMixer(v,{volume:100,pan:0},v===0));mixerDone();mixer.show();}});
 notesPanel=createNotesPanel({root:$('song-notes'),button:$('notes-toggle'),limit:MAX_NOTES,read:songNotes,now:notesTime,

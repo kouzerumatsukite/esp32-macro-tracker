@@ -457,11 +457,17 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .scope-trace[data-muted=true] canvas { opacity:.35; }
 .scope-control[data-solo=true] { box-shadow:inset 0 2px var(--voice); }
 .scope-trace[data-solo=true] canvas { border-color:var(--voice); }
-.scope-trace[data-solo=true]::after,.scope-trace[data-muted=true]::after {
-  position:absolute;right:7px;top:5px;font:600 .65rem var(--mono);pointer-events:none;
-  padding:2px 4px;border-radius:3px;background:#171c25d9;color:var(--muted);content:'MUTE';
-}
-.scope-trace[data-solo=true]::after {content:'SOLO';color:var(--voice);}
+/* Compact explicit mixer controls above each scope. Their state is not
+   dimmed with the waveform, and the label wraps only in narrow voice lanes. */
+.scope-voice-header {display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:1px 3px;min-width:0;}
+.scope-ms {display:inline-flex;align-items:center;gap:2px;flex:none;}
+.scope-mini {width:17px;height:17px;min-height:0;padding:0;display:grid;place-items:center;border:1px solid #414b5c;border-radius:4px;background:#1d2530;color:#b5bfcc;font:700 .62rem/1 var(--mono);cursor:pointer;}
+.scope-mini:hover {background:#2a3442;color:white;}
+.scope-mini:focus-visible,.scope-surface:focus-visible {outline:2px solid var(--voice);outline-offset:-1px;}
+.scope-mute[aria-pressed=true] {background:#622b34;border-color:#f16c79;color:#ffd6d8;}
+.scope-solo[aria-pressed=true] {background:#4d421f;border-color:#e5c25a;color:#ffe9a8;}
+.scope-surface {width:100%;height:100%;min-width:0;min-height:0;padding:0;border:0;border-radius:3px;background:none;cursor:pointer;}
+@media(pointer:coarse){.scope-mini {width:21px;height:22px;}.voice-scope-panel {height:90px;min-height:90px;}}
 .scope-register[data-solo=true] { color:var(--voice); }
 .rain-voice .pitch-meter b { background:linear-gradient(180deg,#ffffff50,transparent 45%,#00000022),var(--note-color,var(--voice)); box-shadow:0 0 6px color-mix(in srgb,var(--note-color,var(--voice)) 55%,transparent),inset 0 1px #ffffff70; }
 
