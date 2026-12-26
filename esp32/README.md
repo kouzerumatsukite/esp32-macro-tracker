@@ -29,7 +29,7 @@ Macros can place their voice left or right (the Pan column). The normal build ha
 
 With `STEREO=1`, connect one piezo buzzer between GPIO25 and GPIO26 and another between GPIO27 and GPIO14. For a stereo line-in, give GPIO25 and GPIO27 each their own resistor and capacitors from the table above, and leave GPIO26 and GPIO14 open. The wiring of the normal build also works, but then you hear only the left side. A MAX98357A module plays one channel or both mixed, depending on its SD pin; a PCM5102 plays both.
 
-SSD1306 OLED (128×64, I2C): **SDA = GPIO21, SCL = GPIO22**. The player also looks on 23/19 and on 5/4 (Lolin32 boards with a built-in OLED).
+SSD1306 OLED (128×64, I2C): **SDA = GPIO21, SCL = GPIO22**. The player also looks on SDA/SCL 23/19, 5/4 (Lolin32 boards with a built-in OLED), and **32/33**. The last pair is on the same header as default stereo audio pins (25/26 and 27/14) on common 30-pin ESP32-WROOM DevKits. Use 3.3 V power and pull-ups, not 5 V; the 3V3 pin may be on the other header. Detection skips the new pair if a 32 kHz RTC crystal is powered or GPIO32/33 is reserved by audio or LED configuration.
 
 - **BOOT button** (GPIO0): tap for the next song, hold for the previous one, tap twice to change the rain speed, three times for the full pitch range.
 - **Serial terminal, 115200 baud**: `n` next, `b` back, `+` louder, `-` quieter, `f` faster rain, `s` slower rain, `w` pitch range 0 to 255 or -128 to 382. It also prints song names, CPU load, `gaps` (sound dropouts, should stay 0) and the measured sound clock (should say 48.0 or 48.1 kHz).

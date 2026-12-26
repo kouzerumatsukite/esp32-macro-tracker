@@ -49,13 +49,33 @@ static void gpio_pins(void) {
     pin_connect(pin, SIGNAL_GPIO, PULL_UP);
   }
 }
+static uint32_t pin_reserved(uint32_t pin) {
+  if (pin == LED_PIN || pin == BUTTON_PIN) return 1;
+#if OUTPUT_IDAC
+  return pin == 25u || pin == 26u;
+#else
+  if (pin == AUDIO_PIN || pin == AUDIO_PIN_2) return 1;
+#if OUTPUT_DAC
+  if (pin == AUDIO_PIN_3) return 1;
+#elif STEREO
+  if (pin == RIGHT_PIN || pin == RIGHT_PIN_2) return 1;
+#endif
+  return 0;
+#endif
+}
 static uint32_t probe(uint32_t sda, uint32_t scl) {
+  const uint32_t high = sda >= 32u || scl >= 32u;
+  if (high && (pin_reserved(sda) || pin_reserved(scl))) return 0;
+  // Do not disturb the optional 32 kHz RTC crystal.
+  const uint32_t rtc = high ? RTC_XTAL32K_PAD : 0u;
+  if (high && (rtc & RTC_XTAL32K_ACTIVE)) return 0;
   oled_sda = sda; oled_scl = scl;
   gpio_pins();
   for (uint32_t i = 0; i < 40u; ++i) half_bit();
   for (uint32_t i = 0; i < 9u; ++i) { line(scl, 0); half_bit(); line(scl, 1); half_bit(); }   // free a stuck bus
   if (GPIO_LEVEL(scl) && gpio_send(ADDRESS | STOP)) return 1;
   *pin_mux(sda) = *pin_mux(scl) = 2u << 12 | 2u << 10;  // not here: leave the pins alone
+  if (high) RTC_XTAL32K_PAD = rtc;
   return 0;
 }
 
@@ -115,7 +135,7 @@ static uint32_t spi_poll(void) {
 }
 
 uint32_t oled_port_start(void) {
-  if (!probe(21, 22) && !probe(23, 19) && !probe(5, 4)) return OLED_NONE;   // DevKit, SPI header, Lolin32 OLED boards
+  if (!probe(21, 22) && !probe(23, 19) && !probe(5, 4) && !probe(32, 33)) return OLED_NONE;  // DevKit, SPI header, Lolin32, left-side stereo
   return spi_open() ? OLED_SPI : OLED_GPIO;
 }
 uint32_t oled_poll(void) {

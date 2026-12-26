@@ -36,27 +36,39 @@
 #define BUTTON_PIN 0          // BOOT button
 
 #define CPU_MHZ 240u
+#ifndef REG32
 #define REG32(address) (*(volatile uint32_t *)(address))
+#endif
 static inline uint32_t cycles(void) { uint32_t c; __asm__ volatile("rsr.ccount %0" : "=a"(c)); return c; }
 
 // ---- GPIO matrix: any signal to any pin ------------------------------------------------------
-#define GPIO_OUT_SET(pin)     (REG32(0x3FF44008) = 1u << (pin))
-#define GPIO_OUT_CLEAR(pin)   (REG32(0x3FF4400C) = 1u << (pin))
-#define GPIO_DRIVE(pin)       (REG32(0x3FF44024) = 1u << (pin))
-#define GPIO_RELEASE(pin)     (REG32(0x3FF44028) = 1u << (pin))
-#define GPIO_LEVEL(pin)       (REG32(0x3FF4403C) >> (pin) & 1u)
+#define GPIO_OUT_SET(pin) (REG32((pin) < 32u ? 0x3FF44008u : 0x3FF44014u) = 1u << ((pin) & 31u))
+#define GPIO_OUT_CLEAR(pin) (REG32((pin) < 32u ? 0x3FF4400Cu : 0x3FF44018u) = 1u << ((pin) & 31u))
+#define GPIO_DRIVE(pin) (REG32((pin) < 32u ? 0x3FF44024u : 0x3FF44030u) = 1u << ((pin) & 31u))
+#define GPIO_RELEASE(pin) (REG32((pin) < 32u ? 0x3FF44028u : 0x3FF44034u) = 1u << ((pin) & 31u))
+#define GPIO_LEVEL(pin)       (REG32((pin) < 32u ? 0x3FF4403Cu : 0x3FF44040u) >> ((pin) & 31u) & 1u)
+#define RTC_XTAL32K_PAD REG32(0x3FF4848Cu)
+#define RTC_XTAL32K_ACTIVE (1u << 19)
 #define SIGNAL_GPIO           256u          // plain GPIO
 #define SIGNAL_INVERTED       (1u << 9)
 #define SIGNAL_KEEP_ENABLE    (1u << 10)    // the peripheral may not switch the pin off
 #define PULL_UP               (1u << 8)
 #define DRIVE_STRONG          (3u << 10)
 static inline volatile uint32_t *pin_mux(uint32_t pin) {
-  static const uint8_t offset[28] = {0x44, 0, 0x40, 0, 0x48, 0x6C, 0, 0, 0, 0, 0, 0, 0, 0, 0x30, 0,
-    0, 0, 0x70, 0x74, 0, 0x7C, 0x80, 0x8C, 0, 0x24, 0x28, 0x2C};
+  static const uint8_t offset[34] = {0x44, 0, 0x40, 0, 0x48, 0x6C, 0, 0, 0, 0, 0, 0, 0, 0, 0x30, 0,
+    0, 0, 0x70, 0x74, 0, 0x7C, 0x80, 0x8C, 0, 0x24, 0x28, 0x2C, 0, 0, 0, 0, 0x1C, 0x20};
   return &REG32(0x3FF49000 + offset[pin]);
 }
 // Pin as GPIO-matrix pin, readable, with the given extra IO_MUX bits, connected to an output signal.
 static inline void pin_connect(uint32_t pin, uint32_t signal, uint32_t mux_bits) {
+  // GPIO32 (X32P) and GPIO33 (X32N) use RTC pull controls.
+  // ESP-IDF rtcio_ll_function_select(DIGITAL) clears the RTC mux select.
+  if (pin == 32u || pin == 33u) {
+    const uint32_t mux = 1u << (pin == 32u ? 17u : 18u);
+    const uint32_t pull = 1u << (pin == 32u ? 22u : 27u);
+    RTC_XTAL32K_PAD = (RTC_XTAL32K_PAD & ~(mux | pull | (pull << 1))) |
+                    (mux_bits & PULL_UP ? pull : 0u);
+  }
   REG32(0x3FF44088 + 4u * pin) = 0;                    // push-pull, no interrupt
   REG32(0x3FF44530 + 4u * pin) = signal;
   *pin_mux(pin) = 2u << 12 | 1u << 9 | (mux_bits & DRIVE_STRONG ? 0 : 2u << 10) | mux_bits;

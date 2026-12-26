@@ -30,6 +30,8 @@ jobs:
           node esp8266/tests/player.mjs
           node esp8266/tests/encode.mjs
           node esp8266/tests/files.mjs
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -O2 esp32/tests/gpio32.c -o /tmp/tracker-gpio32-test
+          /tmp/tracker-gpio32-test
 
   build-player:
     needs: test
