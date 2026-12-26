@@ -10,11 +10,13 @@ import {resolve} from 'node:path';
 import {projectFromJSON, songPatternEnd, macroDivisor, engineHz, engineHzMilli, voiceCount, defaultSongOrder,
   transportTimeline, projectGroove, slotTiming, BYTE_FRAMES_PER_ROW, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, DEFAULT_FRAMES_PER_ROW, DEFAULT_TEMPO,
   newClock, advanceSong, noiseFrequency} from '../../dist/engine.mjs';
+import {packCurve, noteTokens, packNotes} from './squeeze.mjs';
 import {columnRelative, columnValue, noiseSwitch, usesNoise, panGains, panMono} from '../../dist/macro-columns.mjs';
 import {flattenLanes} from '../../dist/song-slots.mjs';
 
 export const SAMPLE_RATE = 160e6 / (4 * 13 * 64); // I2S bit clock 160 MHz / 52, 64 bits per audio sample
-export const EMPTY_ROWS = 0x80000000;
+// What a column is where a macro does not mention it: flags (pitch is REL), pitch, duty, volume, noise, pan, phase, fine.
+export const COLUMN_DEFAULTS = [1, 0, 128, 255, 0, 0, 0, 0];
 
 export function packSong(raw, sides = 2) {
   // Voices that play their own sequence are written out per slot, so the player only knows patterns.
@@ -26,41 +28,40 @@ export function packSong(raw, sides = 2) {
     if (!shared.has(key)) {shared.set(key, words.length); for (const word of list) words.push(word >>> 0);}
     return shared.get(key);
   };
-  const macros = song.macros.map(m => ({
-    data: add(Array.from({length: m.loopend}, (_, i) =>
-      m.pitches[i] | m.duties[i] << 8 | (m.volumes?.[i] ?? 255) << 16 | Number(m.relative[i]) << 24
-      | Number(columnRelative(m, 'duty', i)) << 25 | Number(columnRelative(m, 'volume', i)) << 26 | Number(columnRelative(m, 'noise', i)) << 27 | Number(noiseSwitch(m, i)) << 28)),
-    span: m.loopstart | m.loopend << 16, divisor: macroDivisor(m) | (m.resetPhase ? 256 : 0),
-    noise: usesNoise(m) ?
-      add(Array.from({length: Math.ceil(m.loopend/4)},(_,i)=>(
-        columnValue(m,'noise',i*4) | columnValue(m,'noise',i*4+1)<<8 | columnValue(m,'noise',i*4+2)<<16 | columnValue(m,'noise',i*4+3)<<24
-      ))) : null,
-    extra: m.pan || m.phase || m.fine ? add(Array.from({length: m.loopend}, (_, i) => columnValue(m, 'pan', i) | columnValue(m, 'phase', i) << 8
-      | Number(columnRelative(m, 'pan', i)) << 16 | Number(!columnRelative(m, 'phase', i)) << 17 | Number(columnRelative(m, 'fine', i)) << 18 | columnValue(m, 'fine', i) << 24)) : null
-  }));
-  const used = new Set(order);
-  const patterns = song.patterns.map((pattern, index) => {
-    if (!used.has(index)) return {data: 0, rows: 0};
-    const rows = songPatternEnd(pattern), list = [];
-    let empty = 0;
-    const flush = () => {if (empty) list.push(EMPTY_ROWS | empty); empty = 0;};
-    for (let r = 0; r < rows; r++) {
-      const events = [];
-      pattern.rows[r].forEach((cell, voice) => {
-        if (!cell) return;
-        const hasBase = cell.base != null, hasMacro = cell.macro != null, hasVolume = cell.volume != null;
-        if (!hasBase && !hasMacro && !hasVolume) return;
-        events.push((cell.base ?? 0) | (cell.macro ?? 0) << 8 | (cell.volume ?? 0) << 16
-          | hasBase << 20 | hasMacro << 21 | hasVolume << 22 | voice << 24);
-      });
-      if (!events.length) {empty++; continue;}
-      flush();
-      events[events.length - 1] |= 1 << 28; // last event of this row
-      list.push(...events);
-    }
-    flush();
-    return {data: add(list), rows};
+  // Macros: a record each, then their curves, then the notes, all as bytes. See docs/song-data.md.
+  const curves = [], places = new Map(), records = song.macros.map(m => {
+    const steps = Array.from({length: m.loopend}, (_, i) => i), list = f => steps.map(f);
+    let noise = 0;                                                     // a step without noise keeps the last value, which costs nothing
+    const columns = [
+      list(i => Number(m.relative[i]) | columnRelative(m, 'duty', i) << 1 | columnRelative(m, 'volume', i) << 2 | noiseSwitch(m, i) << 3 | (noiseSwitch(m, i) && columnRelative(m, 'noise', i)) << 4
+        | (m.pan && columnRelative(m, 'pan', i)) << 5 | (m.phase && !columnRelative(m, 'phase', i)) << 6 | (m.fine && columnRelative(m, 'fine', i)) << 7),
+      list(i => m.pitches[i]), list(i => m.duties[i]), list(i => m.volumes?.[i] ?? 255), list(i => noise = noiseSwitch(m, i) ? columnValue(m, 'noise', i) : noise),
+      ...['pan', 'phase', 'fine'].map(field => list(i => m[field] ? columnValue(m, field, i) : 0))];
+    let present = 0, moving = 0; const fields = [];
+    columns.forEach((values, c) => {
+      const {constant, bytes} = packCurve(values, m.loopstart);
+      if (constant === COLUMN_DEFAULTS[c]) return;
+      present |= 1 << c;
+      if (constant !== undefined) return fields.push(constant);
+      moving |= 1 << c;
+      const key = bytes.join();
+      if (!places.has(key)) {places.set(key, curves.length); curves.push(...bytes);}
+      fields.push({at: places.get(key)});
+    });
+    return [Math.log2(macroDivisor(m)) | (m.resetPhase ? 8 : 0), present, moving, ...fields];
   });
+  if (curves.length > 65536) throw new Error(song.name + ': more than 64 KB of macro curves.');
+  const used = new Set(order), streams = [], shape = new Map();        // equal patterns are stored once
+  const patterns = song.patterns.map((pattern, index) => {
+    if (!used.has(index)) return {stream: null, rows: 0};
+    const rows = songPatternEnd(pattern), tokens = noteTokens(pattern.rows.slice(0, rows)), key = tokens.join('|');
+    if (!shape.has(key)) {shape.set(key, streams.length); streams.push(tokens);}
+    return {stream: shape.get(key), rows};
+  });
+  const notes = packNotes(streams), bytes = [], macros = [];
+  for (const record of records) {macros.push(bytes.length); for (const field of record) if (typeof field === 'number') bytes.push(field); else bytes.push(field.at & 255, field.at >> 8);}
+  const curvesAt = bytes.length, notesAt = curvesAt + curves.length;
+  bytes.push(...curves, ...notes.bytes); while (bytes.length % 4) bytes.push(0);
   const orderAt = add(order);
   const groove=projectGroove(song), grooveCount=groove.length>1?groove.length:0;
   const addGroove=list=>add(Array.from({length:Math.ceil(list.length/4)},(_,i)=>{
@@ -73,7 +74,12 @@ export function packSong(raw, sides = 2) {
   const grooveAt=grooveCount?addRows(groove):null, grooveSize=grooveCount|(grooveCount&&wide(groove))<<16;
   const slotGrooves=order.map((_,slot)=>{const own=slotTiming(song,slot);return own?(addTiming(own)+1|own.length-1<<24)>>>0:0;});
   const slotGroovesAt=slotGrooves.some(Boolean)?add(slotGrooves):null;
-  return {song, words, macros, patterns, order, orderAt, grooveAt, grooveSize, slotGroovesAt, level: songLevel(song, sides)};
+  // Tables of positions in the bytes: two 16-bit halves per word for the macros, one word per pattern with its rows.
+  const macrosAt=add(Array.from({length:Math.ceil(macros.length/2)},(_,i)=>macros[i*2]|(macros[i*2+1]??0)<<16));
+  const patternsAt=add(patterns.map(q=>(q.stream===null?0:notesAt+notes.starts[q.stream])|Math.max(0,q.rows-1)<<24));
+  const bytesAt=words.length;for(let i=0;i<bytes.length;i+=4)words.push((bytes[i]|bytes[i+1]<<8|bytes[i+2]<<16|bytes[i+3]<<24)>>>0);
+  return {song, words, macrosAt, patternsAt, bytesAt, curvesAt, notesAt, order, orderAt, grooveAt, grooveSize, slotGroovesAt, level: songLevel(song, sides),
+    size: words.length*4, parts: {macros: curvesAt+macros.length*2, curves: curves.length, notes: notes.bytes.length}};
 }
 
 // Songs differ in level: sixteen voices are mixed lower than four. Bring each one to the same loudness,
@@ -126,12 +132,10 @@ export function songsToC(list, sides = 2) {
     + 'const PitchStep pitch_steps[] FLASH = {\n' + dump(pitchTable(), 6) + '\n};\n'+
       'const uint32_t noise_steps[] FLASH = {\n'+dump(Array.from({length:257},(_,i)=>Math.round(noiseFrequency(i)/SAMPLE_RATE*2**32)+'u'))+'\n};\n';
   packed.forEach((p, i) => {
-    out += '\n// ' + p.song.name + '\nstatic const uint32_t data_' + i + '[] FLASH = {\n' + dump(p.words) + '\n};\n'
-      + 'static const PackedMacro macros_' + i + '[] FLASH = {\n' + dump(p.macros.map(m => '{data_' + i + ' + ' + m.data + ', ' + m.span + 'u, ' + m.divisor + ', ' + (m.noise===null ? '0' : 'data_'+i+' + '+m.noise) + ', ' + (m.extra===null ? '0' : 'data_'+i+' + '+m.extra) + '}'), 4) + '\n};\n'
-      + 'static const PackedPattern patterns_' + i + '[] FLASH = {\n' + dump(p.patterns.map(q => '{data_' + i + ' + ' + q.data + ', ' + q.rows + '}'), 5) + '\n};\n';
+    out += '\n// ' + p.song.name + '\nstatic const uint32_t data_' + i + '[] FLASH = {\n' + dump(p.words) + '\n};\n';
   });
   out += '\nconst Song songs[] FLASH = {\n' + packed.map((p, i) =>
-    '  {' + [c(p.song.name), 'macros_' + i, 'patterns_' + i, 'data_' + i + ' + ' + p.orderAt, p.order.length, voiceCount(p.song),
+    '  {' + [c(p.song.name), ...[p.bytesAt, p.macrosAt, p.patternsAt, p.orderAt].map(at => 'data_' + i + ' + ' + at), p.curvesAt, p.notesAt, p.order.length, voiceCount(p.song),
       engineHzMilli(engineHz(p.song)), projectGroove(p.song)[0], p.song.tempo ?? DEFAULT_TEMPO,
       Math.round(transportTimeline({...p.song, playMode: 'song'}).ticks / engineHz(p.song)), p.level.unit,p.grooveAt===null?'0':'data_'+i+' + '+p.grooveAt,p.grooveSize,'data_'+i,p.slotGroovesAt===null?'0':'data_'+i+' + '+p.slotGroovesAt].join(', ') + '}').join(',\n')
     + '\n};\nconst uint32_t song_count = ' + packed.length + ';\n';
@@ -147,7 +151,7 @@ if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pat
   writeFileSync(outDir + '/songs.c', out);
   let total = 0;
   packed.forEach((p, i) => {
-    const bytes = p.words.length * 4 + p.macros.length * 20 + p.patterns.length * 8;
+    const bytes = p.size;
     total += bytes;
     console.log(String(i + 1).padStart(3) + '  ' + (bytes / 1024).toFixed(1).padStart(6) + ' KB  x' + p.level.boost.toFixed(1) + '  ' + p.song.name);
   });

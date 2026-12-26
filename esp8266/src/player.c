@@ -3,9 +3,10 @@
 // ---- Song clock (mirrors advance() in dist/engine.mjs) ---------------------------------------
 
 static void open_order_entry(Player *p) {
-  const PackedPattern *pattern = &p->song->patterns[p->song->order[p->order_index]];
-  p->stream = pattern->data;
-  p->rows_left = pattern->rows;
+  const uint32_t pattern = p->song->patterns[p->song->order[p->order_index]];
+  p->note_at = pattern & 0xFFFFFFu;
+  p->borrowed = 0;
+  p->rows_left = (pattern >> 24) + 1u;
   p->empty_rows = 0;
   p->row = 0;
   p->groove = p->song->groove;
@@ -65,6 +66,99 @@ static HOT uint32_t next_row_frames(Player *p) {
   return frames;
 }
 
+// ---- Song data (written by tools/squeeze.mjs) ------------------------------------------------
+
+// Flash only gives whole words.
+static inline uint32_t byte_at(const uint32_t *bytes, uint32_t at) { return bytes[at >> 2] >> ((at & 3u) * 8u) & 255u; }
+
+enum {CODE_RAMP = 1, CODE_DELTA = 1, CODE_PLAIN = 8, CODE_RAW = 16, CODE_SMALL = 17, CODE_TABLE = 30, CODE_END = 31};
+// SMALL segments: bits per step | (16 + lowest change) << 3, a byte each.
+static const uint32_t small_steps[4] FLASH = {0x6A7A7279u, 0x81444B63u, 0x056B8382u, 0x00000071u};
+
+// The next step of a column that changes.
+static HOT void curve_step(const uint32_t *bytes, Voice *v, uint32_t column) {
+  Curve *c = &v->curve[column];
+  if (!c->left) {
+    const uint32_t start = c->at, head = byte_at(bytes, c->at++), code = head >> 3, length = head & 7u;
+    if (code == CODE_END) {
+      if (!length) { v->moving &= (uint8_t)~(1u << column); return; }          // stays as it is
+      c->value = (uint8_t)byte_at(bytes, c->at);
+      c->at = start - (byte_at(bytes, c->at + 1u) | (length == 2u ? byte_at(bytes, c->at + 2u) << 8 : 0u));
+      goto done;
+    }
+    c->left = (uint16_t)(length ? 1u << (length - 1u) : byte_at(bytes, c->at++) + 1u);
+    c->bit = c->bits = c->low = c->plain = 0;
+    if (code >= CODE_SMALL) {
+      const uint32_t s = byte_at(small_steps, code - CODE_SMALL);
+      c->bits = s & 7u;
+      c->low = (uint8_t)((s >> 3) - 16u);
+    } else if (code == CODE_RAW) c->bits = 8, c->plain = 1;
+    else if (code) {
+      c->low = (uint8_t)byte_at(bytes, c->at++);
+      if (code > CODE_PLAIN) c->bits = (uint8_t)(code - CODE_PLAIN), c->plain = 1;
+      else c->bits = (uint8_t)(code - CODE_DELTA);
+    }
+  }
+  uint32_t n = c->low;
+  if (c->bits) {
+    const uint32_t shift = (c->at & 3u) * 8u + c->bit;
+    uint32_t w = bytes[c->at >> 2] >> shift;
+    if (shift + c->bits > 32u) w |= bytes[(c->at >> 2) + 1u] << (32u - shift);
+    n += w & ((1u << c->bits) - 1u);
+    const uint32_t bit = c->bit + c->bits;
+    c->at += bit >> 3;
+    c->bit = bit & 7u;
+  }
+  c->value = (uint8_t)(c->plain ? n : c->value + n);
+  if (!--c->left && c->bit) ++c->at;                                            // segments end on whole bytes
+done:
+  v->now.is[column] = c->table ? (uint8_t)byte_at(bytes, c->table + c->value) : c->value;
+}
+
+static HOT void start_macro(const Song *song, Voice *v, uint32_t number) {
+  const uint32_t *bytes = song->bytes;
+  uint32_t at = song->macros[number >> 1] >> ((number & 1u) * 16u) & 65535u;
+  const uint32_t head = byte_at(bytes, at), present = byte_at(bytes, at + 1u);
+  v->macro = number + 1u;
+  v->divisor = (uint8_t)(1u << (head & 7u));
+  if (head & 8u) v->phase = 0;
+  v->moving = (uint8_t)byte_at(bytes, at + 2u);
+  v->hold = 0;
+  at += 3u;
+  v->now.words[0] = 0xFF800001u;                         // pitch is REL and 0, duty 128, volume 255
+  v->now.words[1] = 0;
+  for (uint32_t column = 0; column < COLUMNS; ++column) {
+    if (!(present >> column & 1u)) continue;
+    if (!(v->moving >> column & 1u)) { v->now.is[column] = (uint8_t)byte_at(bytes, at++); continue; }
+    Curve *c = &v->curve[column];
+    c->at = song->curves_at + (byte_at(bytes, at) | byte_at(bytes, at + 1u) << 8);
+    at += 2u;
+    c->left = 0;
+    c->table = 0;
+    c->value = (uint8_t)byte_at(bytes, c->at++);
+    if (byte_at(bytes, c->at) >> 3 == CODE_TABLE) {
+      c->table = c->at + 2u;
+      c->at = c->table + byte_at(bytes, c->at + 1u);
+      v->now.is[column] = (uint8_t)byte_at(bytes, c->table + c->value);
+    } else v->now.is[column] = c->value;
+  }
+}
+
+enum {TRIGGER_ALL, TRIGGER, AGAIN_BASE_VOLUME, AGAIN_BASE, AGAIN, BASE_ONLY, VOLUME_ONLY, OTHER, LONG_REST = 30, BORROW = 31};
+static HOT uint32_t next_note(Player *p) {
+  const uint32_t *bytes = p->song->bytes;
+  for (;;) {
+    if (p->borrowed && !p->borrow_left--) { p->borrowed = 0; p->note_at = p->return_at; }
+    const uint32_t head = byte_at(bytes, p->note_at++);
+    if (head != (OTHER << 5 | BORROW)) return head;
+    const uint32_t at = p->note_at;
+    p->return_at = at + 3u;
+    p->borrow_left = byte_at(bytes, at + 2u) + 1u;
+    p->borrowed = 1;
+    p->note_at = p->song->notes_at + (byte_at(bytes, at) | byte_at(bytes, at + 1u) << 8);
+  }
+}
+
 static HOT void next_row(Player *p) {
   p->frame_in_row = 0;
   if (p->ended) { p->row_frames = next_row_frames(p); return; }
@@ -74,31 +168,29 @@ static HOT void next_row(Player *p) {
   } else if (p->tick) ++p->row;
   p->row_frames = next_row_frames(p);
   --p->rows_left;
-  if (!p->empty_rows && (*p->stream & 0x80000000u)) p->empty_rows = *p->stream++ & 0xFFFFu;
   if (p->empty_rows) { --p->empty_rows; return; }
-  uint32_t e;
+  const uint32_t *bytes = p->song->bytes;
+  uint32_t head;
   do {
-    e = *p->stream++;
-    Voice *v = &p->v[(e >> 24) & 15u];
-    if (e & (1u << 22)) v->inline_volume = (e >> 16) & 15u;
-    if (e & (1u << 21)) {
-      const PackedMacro *m = &p->song->macros[(e >> 8) & 255u];
-      const uint32_t span = m->span;
-      v->macro = m->data;
-      v->noise_data = m->noise;
-      v->extra = m->extra;
+    head = next_note(p);
+    const uint32_t kind = head >> 5;
+    if (kind == OTHER) {
+      p->empty_rows = (head & 31u) == LONG_REST ? byte_at(bytes, p->note_at++) : (head & 31u) - 1u;
+      return;
+    }
+    Voice *v = &p->v[head & 15u];
+    uint32_t number = v->macro - 1u, base = v->base;
+    if (kind <= TRIGGER) number = byte_at(bytes, p->note_at++);
+    if (kind != AGAIN && kind != VOLUME_ONLY) base = byte_at(bytes, p->note_at++);
+    if (kind == TRIGGER_ALL || kind == AGAIN_BASE_VOLUME || kind == VOLUME_ONLY) v->inline_volume = (uint8_t)byte_at(bytes, p->note_at++);
+    if (kind <= AGAIN) {
       v->from_duty = v->duty; v->from_level = v->level; v->from_noise = v->noise_freq; v->from_pan = v->pan; v->from_fine = v->fine;
-      v->loopstart = (uint16_t)span;
-      v->loopend = (uint16_t)(span >> 16);
-      v->divisor = (uint8_t)m->divisor;
-      if (m->divisor & 256u) v->phase = 0;
-      v->base = (uint8_t)e;
-      v->step = 0;
-      v->hold = 0;
+      start_macro(p->song, v, number);
       v->struck = 1;
       ++p->triggers;
-    } else if ((e & (1u << 20)) && v->macro) v->base = (uint8_t)e;
-  } while (!(e & (1u << 28)));
+    }
+    if (v->macro) v->base = (uint8_t)base;
+  } while (!(head & 16u));
 }
 
 // One line of falling notes: louder is wider, and a new note has a wide head.
@@ -132,34 +224,27 @@ HOT void player_tick(Player *p) {
   for (uint32_t i = 0; i < p->voices; ++i) {
     Voice *v = &p->v[i];
     if (!v->macro) continue;
-    const uint32_t s = v->macro[v->step];
-    int32_t pitch = (int32_t)(s & 255u);
-    uint32_t duty = s >> 8 & 255u, level = s >> 16 & 255u, noise = 0;
-    int32_t pan = 0, fine = 0;
-    if (s & 1u << 28) {
-      const int32_t value = (int32_t)(v->noise_data[v->step >> 2] >> ((v->step & 3u) * 8u) & 255u);
-      noise = (uint32_t)value + 1u;
-      if (s & 1u << 27) {                              // REL: a change of the noise there was, if any
-        const int32_t next = v->from_noise + (int8_t)value;
+    const uint8_t *now = v->now.is;
+    const uint32_t flags = now[COL_FLAGS];
+    int32_t pitch = flags & 1u ? (int32_t)v->base + (int8_t)now[COL_PITCH] : now[COL_PITCH];
+    uint32_t duty = now[COL_DUTY], level = now[COL_VOLUME], noise = 0;
+    int32_t pan = (int8_t)now[COL_PAN], fine = (int8_t)now[COL_FINE];
+    if (flags & 8u) {
+      noise = now[COL_NOISE] + 1u;
+      if (flags & 16u) {                               // REL: a change of the noise there was, if any
+        const int32_t next = v->from_noise + (int8_t)now[COL_NOISE];
         noise = !v->from_noise ? 0 : next < 1 ? 1 : next > 256 ? 256 : (uint32_t)next;
       }
     }
-    if (s >> 24 & 7u) {                                // some of it is relative
-      if (s & 1u << 24) pitch = (int32_t)v->base + (int8_t)pitch;
-      if (s & 1u << 25) duty = change(v->from_duty, duty);
-      if (s & 1u << 26) level = (2u * v->from_level * level + 255u) / 510u;
-    }
-    if (v->extra) {
-      const uint32_t x = v->extra[v->step];
-      pan = (int8_t)x + (x & 1u << 16 ? v->from_pan : 0);
-      if (pan > 127) pan = 127;
-      if (pan < -127) pan = -127;
-      fine = (int32_t)x >> 24;
-      if (x & 1u << 18) { fine += v->from_fine; if (fine > 127) fine = 127; if (fine < -128) fine = -128; }
-      if (!v->hold) {
-        if (x & 1u << 17) v->phase = 0;
-        v->phase += (x >> 8 & 255u) << 24;
-      }
+    if (flags & 2u) duty = change(v->from_duty, duty);
+    if (flags & 4u) level = (2u * v->from_level * level + 255u) / 510u;
+    if (flags & 32u) pan += v->from_pan;
+    if (pan > 127) pan = 127;
+    if (pan < -127) pan = -127;
+    if (flags & 128u) { fine += v->from_fine; if (fine > 127) fine = 127; if (fine < -128) fine = -128; }
+    if (!v->hold) {
+      if (flags & 64u) v->phase = 0;
+      v->phase += (uint32_t)now[COL_PHASE] << 24;
     }
     v->pitch = (int16_t)pitch;
     v->duty = (uint8_t)duty;
@@ -173,7 +258,7 @@ HOT void player_tick(Player *p) {
     draw_voice(p, v);
     if (++v->hold >= v->divisor) {
       v->hold = 0;
-      if (++v->step >= v->loopend) v->step = v->loopstart;
+      for (uint32_t moving = v->moving; moving; moving &= moving - 1u) curve_step(p->song->bytes, v, (uint32_t)__builtin_ctz(moving));
     }
   }
 }

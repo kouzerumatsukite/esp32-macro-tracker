@@ -11,9 +11,9 @@ static uint32_t pixels(const uint32_t *r) {
 }
 int main(void) {
   Player p = {0};
-  uint32_t r[4], dummy = 0;
+  uint32_t r[4];
   p.voices = 1;
-  p.v[0].macro = &dummy;
+  p.v[0].macro = 1;
   p.v[0].duty = 128;
   p.v[0].volume = 24;
   p.v[0].pitch = 128;

@@ -31,13 +31,14 @@
 
 // Song data, written by tools/songs-to-c.mjs. All fields are 32 bits: flash allows nothing smaller.
 typedef struct { uint32_t inc, recip_shift; } PitchStep;           // recip (Q15 of 1/inc) | shift << 16
-typedef struct { const uint32_t *data; uint32_t span, divisor; const uint32_t *noise, *extra; } PackedMacro;   // span: loopstart | loopend << 16. divisor + 256: a trigger resets the phase
-typedef struct { const uint32_t *data; uint32_t rows; } PackedPattern;
+// Macros, curves and notes are squeezed bytes, read as they are played: docs/song-data.md.
 typedef struct {
   const char *name;
-  const PackedMacro *macros;
-  const PackedPattern *patterns;
+  const uint32_t *bytes;
+  const uint32_t *macros;     // where each macro starts in bytes, two 16-bit halves per word
+  const uint32_t *patterns;   // where its notes start in bytes | (rows - 1) << 24
   const uint32_t *order;
+  uint32_t curves_at, notes_at;   // what positions inside macros and notes count from
   uint32_t order_count, voices, hz_milli, frames_per_row, tempo, seconds;
   uint32_t unit;              // amplitude of volume 1, levelled so all songs are equally loud
   const uint32_t *groove;      // (duration - 1) of each row, four bytes per aligned word; null for constant timing
@@ -52,12 +53,20 @@ extern const Song songs[];
 extern const uint32_t song_count;
 extern const uint32_t title_font[][2];
 
+// Columns of a macro. Flags: 1 pitch, 2 duty, 4 volume, 32 pan, 128 fine are REL; 8 noise is on, 16 and REL; 64 phase is ABS.
+enum {COL_FLAGS, COL_PITCH, COL_DUTY, COL_VOLUME, COL_NOISE, COL_PAN, COL_PHASE, COL_FINE, COLUMNS};
+typedef struct {
+  uint32_t at, table;         // the next byte; where the values of its table are, 0 = none
+  uint16_t left;              // steps left in this segment
+  uint8_t bit, bits, low, plain, value;
+} Curve;
+
 typedef struct {
   // tracker state
-  const uint32_t *macro;      // current macro data, 0 = never triggered
-  const uint32_t *noise_data; // optional packed four noise bytes per flash word
-  const uint32_t *extra;      // optional, a word per step: pan | phase << 8 | pan is REL << 16 | phase is ABS << 17 | fine is REL << 18 | fine << 24
-  uint16_t loopstart, loopend, step;
+  uint32_t macro;             // number of the current macro + 1, 0 = never triggered
+  union {uint32_t words[2]; uint8_t is[COLUMNS];} now;   // this step of every column
+  Curve curve[COLUMNS];
+  uint8_t moving;             // columns that still change, a bit each
   uint8_t hold, divisor, base, inline_volume;
   // what the engine emits this tick
   int16_t pitch;
@@ -87,7 +96,8 @@ typedef struct {
   const uint32_t *groove;     // of the current order entry
   uint32_t groove_count;
   uint32_t groove_wide;       // its rows have two bytes each
-  const uint32_t *stream;
+  uint32_t note_at, return_at, borrow_left;   // the next note; while it borrows a phrase, where to go on and how many events are left
+  uint8_t borrowed;
   uint8_t ended;              // the last order entry has finished; macros keep running
   uint32_t row, tick, triggers;
   // audio clock: samples per tick, with the exact remainder carried along

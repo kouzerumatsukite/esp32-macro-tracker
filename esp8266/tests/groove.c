@@ -3,11 +3,11 @@
 #include "player.h"
 const PitchStep pitch_steps[511] = {0};
 const uint32_t noise_steps[256] = {0};
-const uint32_t stream1[] = {0x80000005u}, stream2[] = {0x80000003u};
-const PackedPattern patterns[] = {{stream1,5},{stream2,3}};
+const uint32_t bytes[] = {0x0000E3E5u};                     // five empty rows, three empty rows
+const uint32_t patterns[] = {0u | 4u << 24, 1u | 2u << 24};
 const uint32_t order[] = {0,1,0};
 const uint32_t groove[] = {0x00ff0406u}; // 7,5,256,1
-const Song song={.name="Silent timing",.patterns=patterns,.order=order,.order_count=3,.voices=1,.hz_milli=60000,.frames_per_row=7,.tempo=150,.groove=groove,.groove_count=4};
+const Song song={.name="Silent timing",.bytes=bytes,.patterns=patterns,.order=order,.order_count=3,.voices=1,.hz_milli=60000,.frames_per_row=7,.tempo=150,.groove=groove,.groove_count=4};
 int main(void){
  Player p;
  player_start(&p,&song,48000,1,100);
