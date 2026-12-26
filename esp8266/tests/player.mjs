@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {songsToC, builtInSongs, SAMPLE_RATE} from '../tools/songs-to-c.mjs';
 import {newClock, advanceSong, engineHz, voiceCount, blankMacro, blankPattern, starterProject, resizeProjectVoices, continuingRelease} from '../../dist/engine.mjs';
 import {panMono, panGains} from '../../dist/macro-columns.mjs';
+import {mixGain, panned} from '../../dist/mixer.mjs';
 import {PwmRenderer, sampleBoundary} from '../../dist/audio-buffer.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), dir = mkdtempSync(join(tmpdir(), 'player-'));
@@ -63,7 +64,9 @@ Object.assign(longGrooveFixture,{name:'Long groove fixture',groove:[649,5,300],f
   patterns:[blankPattern('Five',5,1),blankPattern('Four',4,1)]});
 const longRowFixture={...structuredClone(longGrooveFixture),name:'Long constant rows',groove:[480],framesPerRow:480,songSlots:undefined};
 for(const f of [longGrooveFixture,longRowFixture])f.patterns.forEach((pattern,i)=>pattern.rows.forEach((row,r)=>{row[0]={base:90+r*6+i,macro:0};}));
-const {out, packed} = songsToC([...builtins,fixture,grooveFixture,lanesFixture,columnsFixture,rowsFixture,longGrooveFixture,longRowFixture]);
+// Every voice at another volume and place, over macros that pan by themselves.
+const mixerFixture={...structuredClone(columnsFixture),name:'Mixer fixture',mixer:[{volume:35},{pan:-90},{volume:180,pan:60},{name:'Off',volume:0}]};
+const {out, packed} = songsToC([...builtins,fixture,grooveFixture,lanesFixture,columnsFixture,mixerFixture,rowsFixture,longGrooveFixture,longRowFixture]);
 writeFileSync(dir + '/songs.c', out);
 for (const sides of [1, 2]) execFileSync(process.env.CC ?? 'gcc', ['-O2', '-DSTEREO=' + (sides - 1), '-I' + here + '/../src', here + '/host.c', here + '/../src/player.c', dir + '/songs.c', '-o', dir + '/host' + sides]);
 const SECONDS = 12;
@@ -92,10 +95,10 @@ packed.forEach(({song, level}, index) => {
   for (let tick = 0; ; tick++) {
     const from = Math.round(sampleBoundary(tick, SAMPLE_RATE, engineHz(song))), to = Math.round(sampleBoundary(tick + 1, SAMPLE_RATE, engineHz(song)));
     if (from >= n) break;
-    const voices = advanceSong(clock2, once).voices, end = Math.min(to, n + 8000);
+    const voices = panned(advanceSong(clock2, once).voices, song), end = Math.min(to, n + 8000);
     web.render(channels, from, end - from, voices);
     outputs.forEach((o, k) => voices.forEach((s, v) => {
-      const gain = bus * (s?.pan === undefined ? 1 : o.gain(s.pan));
+      const gain = bus * mixGain(song, v) * (s?.pan === undefined ? 1 : o.gain(s.pan));
       for (let i = from; i < end; i++) mixes[k][i] += channels[v][i] * gain;
     }));
   }
@@ -111,7 +114,7 @@ packed.forEach(({song, level}, index) => {
     assert.ok(!power || db < -20, song.name + ': audio differs from the web renderer, ' + db.toFixed(1) + ' dB');
   });
 });
-console.log(builtins.length + ' songs + noise, silent groove, lanes, columns, row length and long groove fixtures, ' + ticks + ' engine ticks identical; mono, left and right audio differ by at most ' + worst.toFixed(1) + ' dB');
+console.log(builtins.length + ' songs + noise, silent groove, lanes, columns, mixer, row length and long groove fixtures, ' + ticks + ' engine ticks identical; mono, left and right audio differ by at most ' + worst.toFixed(1) + ' dB');
 
 execFileSync(process.env.CC ?? 'gcc', ['-O1', '-I' + here + '/../src', here + '/oled.c', here + '/../src/font.c', '-o', dir + '/oled']);
 process.stdout.write('OLED: ' + execFileSync(dir + '/oled'));

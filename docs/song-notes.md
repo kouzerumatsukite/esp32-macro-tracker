@@ -1,6 +1,6 @@
 # Song notes
 
-**Story**, the book next to the title, shows what a song is about. Notes are part of the project, like its title, and are saved in its JSON file. A project without notes stays exactly as it was, and notes never reach the chip.
+**Story**, the book next to the title, shows what a song is about. Notes are part of the project, like its title, and are saved in its file. A project without notes stays exactly as it was, and notes never reach the chip.
 
 - The text is plain, up to 20,000 characters. `# ` starts a heading.
 - A line that starts with a time (`1:07`, `1:02:03`) is a moment of the song. Click it to go there; it lights up while that part plays. Notes have whole seconds, so a click takes the pattern that starts within that second.

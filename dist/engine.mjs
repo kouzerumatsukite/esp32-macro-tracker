@@ -1,3 +1,4 @@
+import {mixerFromJSON, hasMix, mixOf} from './mixer.mjs';
 import {expandMacroComponents,restoreComponentLinks,packMacroComponents} from './macro-components.mjs';
 import {usesNoise, widenNoise, noiseSwitch, columnValue, stepSound, soundBefore, sampleExtras, columnsValid, keptColumns, makeContinuing, MACRO_COLUMNS, columnRelative} from './macro-columns.mjs';
 import {expandProject} from './project-file.mjs';
@@ -99,6 +100,7 @@ export function resizeProjectVoices(project,count){
     row.length=count;
   }
   for(const slot of project.songSlots??[])if(slot?.lanes){while(slot.lanes.length<count)slot.lanes.push(null);slot.lanes.length=count;}
+  if(project.mixer){project.mixer=mixerFromJSON(project.mixer.slice(0,count),count);if(!project.mixer)delete project.mixer;}
   project.voiceCount=count;
   project.patterns.forEach(tidyMerges);
   return project;
@@ -524,9 +526,10 @@ export function projectFromJSON(raw) {
   if (!int(songLoopStart,0,songOrder.length-1)) throw new Error('Song loop start must reference an existing order occurrence.');
   const songSlots=songSlotsFromJSON(raw.songSlots,{order:songOrder,voices:count,patterns:raw.patterns.length,
     grooveValid:g=>Array.isArray(g)&&g.length>=1&&g.length<=MAX_GROOVE_LENGTH&&g.every(v=>int(v,1,MAX_FRAMES_PER_ROW))});
+  const mixer=mixerFromJSON(raw.mixer,count);
   if (typeof songLoop !== 'boolean' || !['song','pattern'].includes(playMode)) throw new Error('Invalid song playback settings.');
   const result = {
-    schema: 1, ...(raw.voiceCount!==undefined||count!==DEFAULT_VOICES?{voiceCount:count}:{}), timingHz, framesPerRow, ...(groove!==undefined?{groove:[...groove]}:{}), tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), ...(raw.notes != null ? {notes: raw.notes} : {}), songOrder: [...songOrder], ...(songOrderColors!==undefined?{songOrderColors:[...songOrderColors]}:{}), ...(songSlots?{songSlots}:{}), songLoop, ...(raw.songLoopStart!==undefined?{songLoopStart}:{}), playMode, macroKeys: [...macroKeys], name: raw.name, noiseTop: NOISE_TOP,
+    schema: 1, ...(raw.voiceCount!==undefined||count!==DEFAULT_VOICES?{voiceCount:count}:{}), timingHz, framesPerRow, ...(groove!==undefined?{groove:[...groove]}:{}), tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), ...(raw.notes != null ? {notes: raw.notes} : {}), ...(mixer ? {mixer} : {}), songOrder: [...songOrder], ...(songOrderColors!==undefined?{songOrderColors:[...songOrderColors]}:{}), ...(songSlots?{songSlots}:{}), songLoop, ...(raw.songLoopStart!==undefined?{songLoopStart}:{}), playMode, macroKeys: [...macroKeys], name: raw.name, noiseTop: NOISE_TOP,
     macros: raw.macros.map(({name, loopstart, loopend, pitches, duties, volumes, relative, releaseMacro, rate, noiseFreq,bankHue,bankColor,resetPhase,...rest}) => (
       {name, loopstart, loopend, pitches:pitches.map(n=>n<0?wrap(n):n), duties, volumes: volumes ?? Array(STEPS).fill(255), relative, releaseMacro: releaseMacro ?? null, rate:rate??1, ...(resetPhase?{resetPhase:true}:{}), ...(bankHue!==undefined?{bankHue}:{}), ...(bankColor!==undefined?{bankColor}:{}), ...(noiseFreq?.some(Boolean) && !rest.noise ? {noiseFreq:[...noiseFreq]} : {}), ...keptColumns(rest)}
     )),
@@ -744,6 +747,11 @@ ${patterns}
 };
 
 static const uint8_t tracker_song_order[TRACKER_SONG_ORDER_COUNT] = ${array(project.songOrder ?? defaultSongOrder(project.patterns))};
-#endif
+${hasMix(project) ? `
+/* The mixer, per voice. Multiply the finished amplitude by volume / 100, and add pan to the pan of the macro
+ * (0 without one), clamped to -127..127. */
+static const uint8_t tracker_mix_volume[TRACKER_VOICES] = ${array(Array.from({length:count}, (_, v) => mixOf(project, v).volume))};
+static const int8_t tracker_mix_pan[TRACKER_VOICES] = ${array(Array.from({length:count}, (_, v) => mixOf(project, v).pan))};
+` : ''}#endif
 `;
 }

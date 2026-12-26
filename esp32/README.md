@@ -43,7 +43,7 @@ Needs `node`, `esptool` and `xtensa-esp32-elf-gcc`. The script finds the compile
 
 ```sh
 ./build.sh                       # all built-in examples
-./build.sh my-song.json          # or your own songs, exported as JSON from the tracker
+./build.sh my-song.esptm         # or your own songs: Export → Project file in the tracker
 
 esptool --chip esp32 --port /dev/ttyUSB0 --baud 460800 write-flash 0x0 build/tracker32.bin
 ```

@@ -56,4 +56,4 @@ One voice per ear again, but now as a real head hears it: the ear on the far sid
 
 Optional fields of a macro, each with 256 entries: `dutyRelative`, `volumeRelative`, `noise`, `noiseOn`, `noiseRelative`, `pan`, `panRelative`, `phase`, `phaseRelative` (missing = all REL), `fine`, `fineRelative`. Pan and fine are two's complement bytes, like REL pitches. With shared components, an ABS/REL list belongs to its column: a pool entry is then `{"values": […], "relative": […], "on": […]}` with only the lists it needs (`on` is the noise switch), and `pan`, `phase` and `fine` have pools of their own.
 
-The C header adds `pan`, `phase`, `fine` and `modes` to `TrackerMacro` when a project uses them. In the chip player's flash the ABS/REL flags of duty, volume and noise and the noise switch use spare bits of the step's word; pan, phase and fine share one more word per step in the macros that have any of them.
+The C header adds `pan`, `phase`, `fine` and `modes` to `TrackerMacro` when a project uses them. The chip players store each macro column as a compressed byte curve, with its ABS/REL and noise flags; see [Packed song data](song-data.md) for the flash representation.

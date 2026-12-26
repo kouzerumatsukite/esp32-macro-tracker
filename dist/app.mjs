@@ -27,6 +27,9 @@ import {RainPitchMotion,pitchProjection,projectionRange,rainGlyphExtent,rainGlyp
 
 import {installPanelSplitter} from './panel-split.mjs';
 import {createNotesPanel, rowForTime} from './notes-panel.mjs';
+import {createMixer, voiceLevel} from './mixer-panel.mjs';
+import {createPlugins, importerFor, IMPORTERS} from './plugins.mjs';
+import {mixOf, mixGain, setMix, panned} from './mixer.mjs';
 
 const $ = id => document.getElementById(id);
 // Hot-path DOM updates must not invalidate style/layout for unchanged values.
@@ -123,7 +126,7 @@ const period = () => 1000 / engineHz(project);
 
 let project;
 let snapshots = [];
-let tab = 'sequence';
+let tab = 'sequence', mixerOpen = false, mixer;     // the Mixer lies over the Sequence tab, which goes on underneath
 let noteEdit = false;
 let macroEdit = false, macroField = 'pitch';
 // Pan, phase and the ABS/REL switches beside pitch are only shown when asked for, or when a macro uses them.
@@ -482,7 +485,7 @@ async function saveSnapshot() {
   }catch{
     const next=[{time,project:savedProject},...snapshots];
     try{localStorage.setItem(snapshotsKey,JSON.stringify(next.map(item=>({...item,project:compactProject(item.project)}))));snapshots=next;}
-    catch{note('Browser storage is full or unavailable. Export JSON for a project copy.');return;}
+    catch{note('Browser storage is full or unavailable. Export a project file to keep a copy.');return;}
   }
   if(draftMeta.time===before){draftMeta.dirty=false;writeDraft(false);}
   note('Saved a project version in this browser.');
@@ -515,23 +518,30 @@ function update(change, full = true) {
   }
 }
 
+// Steps that only moved the mixer: undoing them does not stop the music.
+const mixerSteps = new WeakSet();
 function restore(backward) {
   if(notesPanel?.isEditing())return note('Finish or cancel the song notes before undoing or redoing.');
   const source = backward ? past : future;
   if (!source.length) return;
   const target = backward ? future : past;
   target.push(clone(project));
+  const onlyMixer = mixerSteps.has(source.at(-1));
+  if (onlyMixer) mixerSteps.add(target.at(-1));
   project = source.pop();
   orderClipboard = null;
   timelineCache = null;rowScales.clear();
-  resetTransport(false);
+  if (onlyMixer) {trimSequenceBuffer(); syncVoiceGains(true);} else resetTransport(false);
   clampSelection();
   writeDraft();
   render();
 }
 
+const openTab = () => mixerOpen ? 'mixer' : tab;
 function setTab(next) {
-  if (tab === next) return;
+  if (openTab() === next) return;
+  if (next === 'mixer') {if (tab !== 'sequence') setTab('sequence'); noteEdit = false; mixerOpen = true; render(); return;}
+  if (mixerOpen) {mixerOpen = false; if (tab === next) {render(); return;}}
   stopAuditions();
   tab = next;
   if (next === 'sequence' && currentFrame?.patternIndex != null && followMode) patternIndex = currentFrame.patternIndex;
@@ -2777,13 +2787,16 @@ function updateRainWidth(){
 function render() {
   refreshNoiseMode();
   syncVoiceLayout();
+  syncVoiceGains(true);
   syncSongHeading();
-  for (const name of ['sequence', 'macro']) {
+  for (const name of ['sequence', 'macro', 'mixer']) {
     const button = $('tab-' + name);
-    button.setAttribute('aria-selected', tab === name);
-    button.tabIndex = tab === name ? 0 : -1;
+    button.setAttribute('aria-selected', openTab() === name);
+    button.tabIndex = openTab() === name ? 0 : -1;
   }
-  $('workspace-pane').setAttribute('aria-labelledby', 'tab-' + tab);
+  $('workspace-pane').setAttribute('aria-labelledby', 'tab-' + openTab());
+  $('mixer').hidden = !mixerOpen; document.querySelector('.panels').hidden = mixerOpen;
+  if (mixerOpen) {mixer.show(); mixer.wake();}
   $('editor-title').textContent = tab === 'sequence' ? 'Pattern editor' : 'Macro steps';
   renderControls();
   renderGrid();
@@ -2940,6 +2953,7 @@ function updateVoiceMeters(shown=meterFrame) {
     setValue(button,'title',chord?label:(voiceMuted(voice)?'Unmute':'Mute')+' voice · '+(visible?VOICES[voice]+' · '+macroId(visible.macro)+' · macro step '+stepNumber(visible.step)+' · duty '+visible.duty+' · volume '+(visible.volume??255):VOICES[voice]));
   }
 }
+const voiceTitle = voice => mixOf(project, voice).name || 'Voice ' + (voice + 1);
 function setVoiceHeads() {
   const target = $('rain-voices'),count=rainVoiceCount(),labels=Array.from({length:count},(_,i)=>VOICES[i]??'Preview voice '+(i+1)),chord=tab==='macro'&&macroRainNotes.length>0;
   setClass(target,'unified-meters',unifiedRain);
@@ -2970,6 +2984,8 @@ function setVoiceHeads() {
   // The visible axis title is the keyboard control in separate mode; the
   // meter stays clickable. Unified mode keeps its original labelled buttons.
   rainTitleNodes.forEach(button=>setValue(button,'tabIndex',unifiedRain?0:-1));
+  // Names from the mixer
+  if(!chord){for(const [v,button] of rainTitleNodes.entries()){setText(button.firstElementChild,voiceTitle(v));}rainAxisNodes.forEach((button,v)=>setText(button,voiceTitle(v)));}
   sequenceTitleNodes=Array.from($('tracker').querySelectorAll('[data-header-voice]'));
   sequenceTitleNodes.forEach(button=>{
     const v=Number(button.dataset.headerVoice);
@@ -2977,7 +2993,8 @@ function setVoiceHeads() {
     button.setAttribute('aria-label',(voiceMuted(v)?'Unmute':'Mute')+' Voice '+(v+1)+' sequence');
     button.closest('.voice-head').dataset.selected = String(v === selectedVoice);
     button.classList.toggle('voice-muted',voiceMuted(v));
-    button.title=(voiceMuted(v)?'Unmute':'Mute')+' Voice '+(v+1);
+    setText(button,voiceTitle(v));
+    button.title=(voiceMuted(v)?'Unmute':'Mute')+' Voice '+(v+1)+(mixOf(project,v).name?' · '+mixOf(project,v).name:'');
   });
   syncLaneTags();syncSlotVoices();
 }
@@ -2985,6 +3002,7 @@ function refreshMixer() {
   syncVoiceGains();
   setVoiceHeads();
   updateScopeControls();
+  if (mixerOpen) mixer.show();
   requestScope();
   requestPlot();
 }
@@ -3665,11 +3683,11 @@ function updateTransport() {
   updateTransportReadout();
 }
 
-const quickBar = createQuickBar({document, onPlay: () => togglePlay()});
+const quickBar = createQuickBar({document, onPlay: () => togglePlay(), onPlace: id => {if (id === 'rain' && mixerOpen) setTab('sequence');}});
 function updateQuickBar() {
   const index = playing || currentFrame ? transportPatternIndex : patternIndex;
   quickBar.update({playing, playLabel: playing ? 'Pause' : currentFrame ? 'Resume' : 'Play', playIcon: icon(playing ? 'pause' : 'play'),
-    text: patternId(index) + ' · ' + (project.patterns[index]?.name ?? ''), tableLabel: tab === 'macro' ? 'Steps' : 'Notes'});
+    text: patternId(index) + ' · ' + (project.patterns[index]?.name ?? ''), tableLabel: mixerOpen ? 'Mixer' : tab === 'macro' ? 'Steps' : 'Notes', ...(mixerOpen ? {tableTarget: 'mixer'} : {})});
 }
 
 function updateTransportReadout() {
@@ -3687,12 +3705,13 @@ function updateTransportReadout() {
     : currentFrame ? 'Paused' : 'Stopped');
 }
 
-function syncVoiceGains() {
+function syncVoiceGains(smooth = false) {
   if (!audioContext) return;
   const now = audioContext.currentTime;
   voiceBuses.forEach((bus, voice) => {
     bus.gain.cancelScheduledValues(now);
-    bus.gain.setValueAtTime(voiceMuted(voice) ? 0 : Math.min(1,4/VOICES.length), now);
+    const gain = voiceMuted(voice) ? 0 : Math.min(1,4/VOICES.length) * mixGain(project, voice);
+    if (smooth) bus.gain.setTargetAtTime(gain, now, .01); else bus.gain.setValueAtTime(gain, now);
   });
 }
 
@@ -4163,6 +4182,7 @@ function recordFrame(frame, compared) {
   currentFrame = frame;
   appendFrameHistory(frames,frame);
   if(compared)appendFrameHistory(compareFrames,compared);
+  if(mixerOpen)mixer.wake();
 }
 
 function tickOnce() {
@@ -4174,7 +4194,7 @@ function tickOnce() {
 function produceSequenceFrame() {
   const frame = advancePlayback(renderClock);
   const compared = advanceComparison(renderCompareClock);
-  return {samples: frame.voices, frame, compared, clock: copyClock(renderClock), compareClock: copyClock(renderCompareClock)};
+  return {samples: panned(frame.voices, project), frame, compared, clock: copyClock(renderClock), compareClock: copyClock(renderCompareClock)};
 }
 
 function acceptSequenceFrame(entry) {
@@ -4459,7 +4479,7 @@ async function openExample(entry,button) {
     if(SONG_NOTES[entry.id]&&incoming.notes==null)incoming.notes=SONG_NOTES[entry.id];
     if(!guard())return;
     projectFromJSON(incoming);
-    if(await loadProject(incoming,{source:'Example · '+(EXAMPLE_CATALOG[entry.id]?.creator??'Tracker'),key:'example:'+entry.id,exampleId:entry.id,guard})){
+    if(await loadProject(incoming,{source:'Example · '+(entry.catalog??EXAMPLE_CATALOG[entry.id])?.creator,key:'example:'+entry.id,exampleId:entry.id,guard})){
       scopeClicks.clear();mutedVoices.fill(false);soloedVoice=null;refreshMixer();
       $('dialog').close();note('Opened '+entry.title+'. Press Play to listen, or Story to read what it is about.');
     }
@@ -4474,10 +4494,15 @@ function dashboardCard(record,tag){
 async function fileDialog() {
   openDialog('Project dashboard',`<div class="dialog-actions project-dashboard-actions"><button class="button" id="import-json">${icon('open')}Import file</button><button class="button" id="new-project">${icon('plus')}New blank</button><button class="button play" id="open-example">Browse examples</button></div>
     <p class="dashboard-note">Projects are stored in this browser. Unsaved drafts are preserved before you open something else.</p>
+    <p class="dashboard-note" id="dashboard-plugins" hidden></p>
     <div id="project-dashboard-grid" class="project-dashboard-grid"><p>Loading projects…</p></div>`);
   $('dialog').classList.add('dashboard-dialog');
   const grid=$('project-dashboard-grid'), guard=()=>grid.isConnected&&$('dialog').open;
   $('import-json').onclick=()=>$('import-file').click();
+  Promise.all(IMPORTERS.map(async importer=>[importer,await plugins.find(importer.id)])).then(list=>{
+    const line=$('dashboard-plugins');if(!line)return;
+    line.innerHTML=list.map(([importer,plugin])=>'<a href="'+importer.home+'" target="_blank" rel="noopener">'+escape(importer.id)+'</a> '+(plugin?escape(plugin.version)+' is here: Import file also opens '+escape(importer.extensions.join(', '))+(plugin.examples.length?', and Browse examples has '+(plugin.examples.length===1?'one more song':plugin.examples.length+' more songs'):'')+'.':'is not here. With this plugin, Import file also opens '+escape(importerFiles(importer))+'.')).join('<br>');line.hidden=false;
+  });
   $('new-project').onclick=async()=>{try{if(await loadProject(starterProject(false),{source:'New blank',guard}))$('dialog').close();}catch(error){note(error.message);}};
   $('open-example').onclick=exampleDialog;
   const entries=await projectLibrary.list();
@@ -4509,12 +4534,28 @@ async function fileDialog() {
   });
 }
 
+// Songs that come with plugins, once those are found.
+async function pluginExamples(){
+  const lists=await Promise.all(IMPORTERS.map(async({id})=>{const plugin=await plugins.find(id);return (plugin?.examples??[]).map(e=>({...e,kind:'Music',plugin:id,catalog:{creator:e.creator,added:e.added,meta:[...e.meta,id]},load:()=>plugins.example(plugin,e)}));}));
+  return lists.flat().filter(e=>!allExamples.some(own=>own.id===e.id));
+}
 function exampleDialog() {
+  showExamples([]);
+  const shown=$('back-to-projects');
+  pluginExamples().then(more=>{
+    // Only while the list is open and nothing has been chosen from it.
+    if(!more.length||!shown.isConnected||!$('dialog').open||$('dialog-content').querySelector('[data-example]:disabled'))return;
+    const top=$('dialog').scrollTop,at=document.activeElement?.dataset?.example;showExamples(more);$('dialog').scrollTop=top;
+    if(at)$('dialog-content').querySelector('[data-example="'+at+'"]')?.focus({preventScroll:true});
+  });
+}
+function showExamples(more) {
   // Catalog metadata is static; loading the dashboard does not instantiate
   // every song. Only the selected card loads its project.
   const grouped=new Map();
-  for(const entry of allExamples){
-    const meta=EXAMPLE_CATALOG[entry.id]??{creator:'Tracker originals',added:null,meta:entry.meta??[]};
+  const offered=[...allExamples,...more];
+  for(const entry of offered){
+    const meta=entry.catalog??EXAMPLE_CATALOG[entry.id]??{creator:'Tracker originals',added:null,meta:entry.meta??[]};
     const item={...entry,catalog:meta};
     if(!grouped.has(meta.creator))grouped.set(meta.creator,[]);
     grouped.get(meta.creator).push(item);
@@ -4528,7 +4569,7 @@ function exampleDialog() {
   $('dialog-content').querySelectorAll('[data-example]').forEach(button=>button.onclick=async()=>{
     const choices=[...$('dialog-content').querySelectorAll('[data-example]')];
     choices.forEach(c=>c.disabled=true);
-    await openExample(allExamples.find(e=>e.id===button.dataset.example),button);
+    await openExample(offered.find(e=>e.id===button.dataset.example),button);
     choices.forEach(c=>c.disabled=false);
   });
 }
@@ -4547,13 +4588,13 @@ function download(text, suffix, type) {
 
 function exportDialog() {
   openDialog('Export project', `<div class="options-list">
-    <button class="button" id="export-json"><span>Project JSON</span><span class="option-note">The project, small and editable. Opens in this version or newer</span></button>
+    <button class="button" id="export-json"><span>Project file (.esptm)</span><span class="option-note">The whole project, small and editable. Opens in this version or newer</span></button>
     <button class="button" id="export-legacy-json"><span>Legacy JSON</span><span class="option-note">Flattened macro arrays for older trackers</span></button>
     <button class="button" id="export-shared-h"><span>Shared C header</span><span class="option-note">Macro component pointers and sequence bytes</span></button>
     <button class="button" id="export-h"><span>Legacy C header</span><span class="option-note">Inline macro arrays and sequence bytes</span></button>
   </div><p>The C header contains the data, the engine clock, per-macro rate divisors and groove timing settings, and the loop and trigger conventions.</p>`);
   $('export-json').addEventListener('click', () => {
-    download(tidyJSON(compactProject(project)) + '\n', '.json', 'application/json');
+    download(tidyJSON(compactProject(project)) + '\n', '.esptm', 'application/octet-stream');
     $('dialog').close();
   });
   $('export-legacy-json').addEventListener('click',()=>{download(tidyJSON(withOldNoise(project))+'\n','-legacy.json','application/json');$('dialog').close();});
@@ -4569,6 +4610,7 @@ function showGuide() {
     <p><strong>Sequence.</strong> Each row lasts as many steps as the Groove says (6 by default). A step is one tick of the adjustable 12–1920 Hz engine clock (60 Hz default), and a macro at rate ×1 plays one of its steps in each. A note with a macro index triggers that voice; a pitch-only note changes the base without restarting the running macro. An empty cell continues the current macro. Retriggers start at macro step 0, including when they select the same macro.</p>
     <p><strong>Song order.</strong> Song plays the full arrangement (P01, P02, … by default), continuously carrying active macros into the next pattern. Edit Order to rearrange or repeat patterns; Loop song wraps the order. Each entry plays once, from row 0 to loop end when the pattern loop is enabled, otherwise its full length. Pattern mode auditions only the selected pattern and respects its individual loop start/end. Comparing patterns switches to Pattern mode. Shift+Space starts at the selected order occurrence in Song mode. Drag the transport seek bar to jump to another position. First/Last jump to row 000 of the first or last sequence occurrence; Previous/Next jump to row 000 of adjacent occurrences. In Pattern mode these buttons use the pattern bank. Groove and Tempo live together in Song order.</p>
     <p><strong>Volume.</strong> The inline sequence V column accepts hexadecimal 0–F in Edit mode. Blank leaves the volume unchanged, and volume-only edits never retrigger a macro. Macro Volume is 0–255 per step. Output amplitude = macro volume × inline volume / 15; PWM duty remains independent. Hardware needs separate amplitude control to reproduce this.</p>
+    <p><strong>Mixer.</strong> A fader (0–200 %), a pan and a name for each voice. They come after macros and patterns, so nothing in the song has to be rewritten, and they are saved, exported and undone like any other change. The pan is added to that of the macros. Mute and solo are only for listening. Double-click a slider to set it back.</p>
     <p><strong>Tempo.</strong> At tempo 150, the Groove is steps/row. Other tempos distribute Groove × 150 / tempo across whole steps; macro timing is unchanged.</p>
     <p><strong>Macros.</strong> Edit <code>pitches[256]</code> and <code>duties[256]</code> with ABS or REL on each step. A byte spans 64 semitones in four fine steps each. ABS is an unsigned byte (0–255). REL is a signed byte (−128 to +127) added to the unsigned base, yielding effective pitch −128 to 382 without wrapping. Existing files keep their two’s-complement byte encoding. Sequence pitch also accepts notes such as C4+1.</p>
     <p><strong>Timing.</strong> Set the engine clock in the transport to 12–1920 Hz. A macro uses its own Rate (×1, 1/2, 1/4, 1/8, 1/16, 1/32), holding every step for 1, 2, 4, 8, 16 or 32 engine ticks. Fractional Hz is supported to 0.001 Hz. The sequence advances one row per Groove steps (6 = 10 rows/second at 60 Hz, tempo 150). Buffered PCM is required above 60 Hz for exact audio timing. Changing the Groove during playback takes effect at the next row. Loop end is exclusive. In a macro it also sets the active length. Duty 0 mutes that step while its macro clock advances. When a finite sequence ends, the macros keep looping. Stop resets all voices to muted.</p>
@@ -4579,7 +4621,9 @@ function showGuide() {
     <p><strong>Piano entry.</strong> In Macros, press piano keys or hold the on-screen piano above Rainfall to audition the selected macro. Multiple fingers are independent; the −/+ buttons change octave. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the entire bottom keyboard row one octave (including , L . ; /), or raise the entire top row one octave (including I 9 O 0 P [ = ]). Extended notes above base byte 255 can be auditioned only; they are never wrapped into a sequence. Hold a key to audition the selected Macro at its configured rate, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row. The Play button starts from the cursor when stopped, and the seek bar jumps to a row even while playing.</p>
     <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead (750 ms on touch devices, more after a dropout, 3 seconds while hidden). Playback continues in a background tab or the Macros editor; the browser may still suspend audio when the device sleeps. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison (noise projects require Buffer). Macro Noise 0 disables the gate; 1–255 clocks a separate 15-bit LFSR logarithmically from 16 Hz to 16 kHz whose bit is ANDed with PWM. Stop cancels all scheduled audio, including live audition and release.</p>
     <p><strong>Examples.</strong> Open an original song or a macro experiment from Examples. Each has editable patterns and macros for comparison, playback, and export.</p>
-    <p><strong>Editing.</strong> Use Up, Down, or Enter to move through cells. Drag over cells, or hold Shift and use the arrows, to select a block: Merge makes one cell of its rows, per voice. The Steps button shows how many steps each row lasts; type a number to change one row, or clear it to follow the groove. With Advanced tempo on, row height is time: drag the line under a number in Rows or Steps to change it. In Edit mode, drag the line above a note to start it at another row: the cells above and below fit themselves around it. Hold Shift to move everything after it in that voice too. Alt + Up / Down does the same for the selected cell. Paste tab-separated sequence pitch, macro and volume columns or macro pitch, duty and volume columns. Save stores a version in this browser. Export JSON for a portable copy.</p>`);
+    <p><strong>Editing.</strong> Use Up, Down, or Enter to move through cells. Drag over cells, or hold Shift and use the arrows, to select a block: Merge makes one cell of its rows, per voice. The Steps button shows how many steps each row lasts; type a number to change one row, or clear it to follow the groove. With Advanced tempo on, row height is time: drag the line under a number in Rows or Steps to change it. In Edit mode, drag the line above a note to start it at another row: the cells above and below fit themselves around it. Hold Shift to move everything after it in that voice too. Alt + Up / Down does the same for the selected cell. Paste tab-separated sequence pitch, macro and volume columns or macro pitch, duty and volume columns. Save stores a version in this browser. Export a project file (.esptm) for a portable copy; Open → Import file reads it, and the .json files from before.</p>
+    <p><strong>Plugins.</strong> FamiTracker modules (.ftm, .0cc, .dnm) are opened by a plugin, <a href="https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm" target="_blank" rel="noopener">esp32-macro-tracker-ftm</a>. The tracker finds it by itself when it is on the same website. Choose Open → Import file. A plugin can also bring songs of its own; they appear in Examples.</p>
+    <p><strong>License.</strong> The tracker and its ESP8266 and ESP32 players are free to use under the MIT License. What you make and export is yours, and the built-in songs belong to their composers. <a href="https://github.com/kouzerumatsukite/esp32-macro-tracker#license" target="_blank" rel="noopener">Source code, license and credits</a></p>`);
 }
 
 let extending=false;                                    // Shift + arrows move the focus without starting over
@@ -4851,10 +4895,12 @@ $('rainfall').addEventListener('keydown', event => {
 
 $('tab-sequence').addEventListener('click', () => setTab('sequence'));
 $('tab-macro').addEventListener('click', () => setTab('macro'));
+$('tab-mixer').addEventListener('click', () => setTab('mixer'));
 document.querySelector('.tabs').addEventListener('keydown', event => {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
   event.preventDefault();
-  const next = event.key === 'Home' ? 'sequence' : event.key === 'End' ? 'macro' : tab === 'sequence' ? 'macro' : 'sequence';
+  const names = ['sequence', 'macro', 'mixer'], at = names.indexOf(openTab());
+  const next = names[event.key === 'Home' ? 0 : event.key === 'End' ? 2 : (at + (event.key === 'ArrowLeft' ? 2 : 1)) % 3];
   setTab(next);
   $('tab-' + next).focus();
 });
@@ -4963,6 +5009,19 @@ function notesTime() {
   const timeline=seekTimeline(),at=timeline.rows[timeline.starts[currentFrame.orderIndex]+currentFrame.row];
   return at?(at.tick+(currentFrame.frameInRow??0))/engineHz(project):null;
 }
+// The mixer moves while the song plays: volume at once, pan by rendering what is queued again.
+let mixerTrim=0;
+function editMixer(voice,change,first){
+  if(first){past.push(clone(project));mixerSteps.add(past.at(-1));if(past.length>60)past.shift();future=[];}
+  setMix(project,voice,change,VOICES.length);
+  if(change.volume!==undefined)syncVoiceGains(true);
+  if(change.pan!==undefined&&!mixerTrim)mixerTrim=requestAnimationFrame(()=>{mixerTrim=0;trimSequenceBuffer();});
+}
+function mixerDone(){writeDraft();updateButtons();setVoiceHeads();}
+mixer=createMixer({root:$('mixer'),edit:editMixer,done:mixerDone,mute:toggleVoiceMute,solo:toggleVoiceSolo,
+  voices:()=>VOICES.map((_,v)=>({...mixOf(project,v),muted:voiceMuted(v),solo:soloedVoice===v,style:voiceStyle(v)})),
+  levels:()=>VOICES.map((_,v)=>playing&&!audioMuted&&!voiceMuted(v)?voiceLevel(currentFrame?.voices[v])*mixGain(project,v):0),
+  reset(){VOICES.forEach((_,v)=>editMixer(v,{volume:100,pan:0},v===0));mixerDone();mixer.show();}});
 notesPanel=createNotesPanel({root:$('song-notes'),button:$('notes-toggle'),limit:MAX_NOTES,read:songNotes,now:notesTime,
   write(text){
     if(text===songNotes())return;
@@ -5006,35 +5065,43 @@ $('save').addEventListener('click', saveSnapshot);
 $('export').addEventListener('click', exportDialog);
 $('help').addEventListener('click', showGuide);
 $('close-dialog').addEventListener('click', () => $('dialog').close());
-// The converter is only loaded when somebody opens a module.
-async function importFamiTracker(bytes) {
-  const {readFamiTracker, famiTrackerProject} = await import('./ftm-import.mjs'), module = readFamiTracker(bytes);
-  const open = async number => {
+// Files of other programs are opened by plugins, which are only loaded when somebody chooses such a file.
+const plugins=createPlugins({page:location.href,fetch:(...args)=>fetch(...args),Worker,URL,Blob});
+const importerFiles=importer=>importer.name+' files ('+importer.extensions.join(', ')+')';
+async function importWithPlugin(importer,name,bytes) {
+  const plugin=await plugins.find(importer.id);
+  if(!plugin)return openDialog('Plugin needed','<p>'+escape(importerFiles(importer))+' are opened by the '+escape(importer.id)+' plugin, and it was not found next to this tracker or on the website. Check your connection and try again, or get the plugin here:</p><div class="dialog-actions"><a class="button" href="'+importer.home+'" target="_blank" rel="noopener">'+escape(importer.id)+'</a></div>');
+  const open=async song=>{
     try {
-      const {project: incoming, notes} = famiTrackerProject(module, number);
-      if (!await loadProject(incoming, {source: 'FamiTracker module'})) return;
-      const text = 'Imported ' + incoming.name + ' · ' + incoming.voiceCount + (incoming.voiceCount === 1 ? ' voice, ' : ' voices, ') + incoming.macros.length + ' macros.';
-      if (!notes.length) {$('dialog').close(); return note(text);}
-      openDialog('Imported from FamiTracker', '<p>' + escape(text) + '</p><ul>' + notes.map(n => '<li>' + escape(n[0].toUpperCase() + n.slice(1)) + '.</li>').join('') + '</ul>');
-    } catch (error) {note(error.message);}
+      const {songs,project:incoming,notes}=await plugins.run(plugin,{name,bytes,song});
+      if(songs){
+        openDialog('Choose a song','<div class="dialog-actions">'+songs.map((title,i)=>'<button class="button" type="button" data-plugin-song="'+i+'">'+(i+1)+' · '+escape(title)+'</button>').join('')+'</div>');
+        $('dialog').querySelectorAll('[data-plugin-song]').forEach(button=>button.addEventListener('click',()=>open(Number(button.dataset.pluginSong))));
+        return;
+      }
+      const checked=projectFromJSON(incoming);
+      if(!await loadProject(checked,{source:importer.name+' file'}))return;
+      const text='Imported '+checked.name+' · '+voiceCount(checked)+(voiceCount(checked)===1?' voice, ':' voices, ')+checked.macros.length+' macros.';
+      if(!notes.length){$('dialog').close();return note(text);}
+      openDialog('Imported from '+importer.name,'<p>'+escape(text)+'</p><ul>'+notes.map(n=>'<li>'+escape(n[0].toUpperCase()+n.slice(1))+'.</li>').join('')+'</ul>');
+    } catch(error) {note(error.message);}
   };
-  if (module.songs.length < 2) return open(0);
-  openDialog('Choose a song', '<div class="dialog-actions">' + module.songs.map((song, i) => '<button class="button" type="button" data-ftm-song="' + i + '">' + (i + 1) + ' · ' + escape(song.name || 'Song ' + (i + 1)) + '</button>').join('') + '</div>');
-  $('dialog').querySelectorAll('[data-ftm-song]').forEach(button => button.addEventListener('click', () => open(Number(button.dataset.ftmSong))));
+  return open();
 }
 $('import-file').addEventListener('change', async event => {
   const file = event.target.files?.[0];
   if (!file) return;
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    if (/\.(?:ftm|0cc|dnm)$/i.test(file.name) || new TextDecoder('latin1').decode(bytes.subarray(0, 24)).includes('FamiTracker')) return await importFamiTracker(bytes);
+    const importer=importerFor(file.name,bytes);
+    if(importer)return await importWithPlugin(importer,file.name,bytes);
     const incoming = projectFromJSON(JSON.parse(new TextDecoder().decode(bytes)));
-    if(await loadProject(incoming,{source:'Imported JSON'})){
+    if(await loadProject(incoming,{source:'Imported file'})){
       $('dialog').close();
       note('Imported '+incoming.name+'.');
     }
   } catch (error) {
-    note(error instanceof SyntaxError ? 'This file is not valid JSON.' : error.message);
+    note(error instanceof SyntaxError ? 'This is not a project file.' : error.message);
   } finally {
     event.target.value = '';
   }
@@ -5042,7 +5109,7 @@ $('import-file').addEventListener('change', async event => {
 
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || $('dialog').open || event.altKey || event.target.closest('.panel-divider')) return;
-  const editing = event.target.matches('input:not([readonly]), textarea, select, [contenteditable=true]');
+  const editing = event.target.matches('input:not([readonly]):not([type=range]), textarea, select, [contenteditable=true]');
   const key = event.key.toLowerCase();
   if(tab==='macro'&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.isComposing&&event.code==='Space'&&
     (!editing&&!event.target.closest('button,input,textarea,select,.tabs,[contenteditable]')||event.target.id==='piano-audition')){

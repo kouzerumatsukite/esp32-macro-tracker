@@ -12,7 +12,8 @@ export function placeInView(tops, slack = 24) {
   return current;
 }
 
-export function createQuickBar({document, onPlay}) {
+// onPlace(id) runs before a jump, to show a place that is hidden behind the mixer.
+export function createQuickBar({document, onPlay, onPlace = () => {}}) {
   const bar = document.createElement('nav');
   bar.id = 'quick-bar';
   bar.className = 'quick-bar';
@@ -22,17 +23,20 @@ export function createQuickBar({document, onPlay}) {
   const play = bar.querySelector('.quick-play'), now = bar.querySelector('.quick-now');
   const buttons = [...bar.querySelectorAll('[data-place]')];
   const view = document.defaultView;
-  const tops = () => QUICK_PLACES.map(p => document.getElementById(p.target)?.getBoundingClientRect().top ?? Infinity);
+  let table = QUICK_PLACES[1].target;
+  const targets = () => QUICK_PLACES.map((p, i) => i === 1 ? table : p.target);
+  const tops = () => targets().map(id => {const box = document.getElementById(id)?.getBoundingClientRect(); return box?.height ? box.top : Infinity;});
   const mark = () => {
     if (!bar.offsetParent && view.getComputedStyle(bar).display === 'none') return;
     const atEnd = view.innerHeight + view.scrollY >= document.documentElement.scrollHeight - 2;
-    const current = atEnd ? QUICK_PLACES.length - 1 : placeInView(tops());
+    const places = tops(), current = atEnd ? places.findLastIndex(top => top < Infinity) : placeInView(places);
     buttons.forEach((b, i) => { const on = String(i === current); if (b.getAttribute('aria-current') !== on) b.setAttribute('aria-current', on); });
   };
   play.addEventListener('click', onPlay);
   buttons.forEach((b, i) => b.addEventListener('click', () => {
     const calm = view.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    document.getElementById(QUICK_PLACES[i].target)?.scrollIntoView({behavior: calm ? 'auto' : 'smooth', block: 'start'});
+    onPlace(QUICK_PLACES[i].id);
+    document.getElementById(targets()[i])?.scrollIntoView({behavior: calm ? 'auto' : 'smooth', block: 'start'});
   }));
   let waiting = false;
   view.addEventListener('scroll', () => {
@@ -44,10 +48,10 @@ export function createQuickBar({document, onPlay}) {
   let last = '';
   return {
     // Cheap enough to call for every painted frame: it touches the page only after a change.
-    update({playing, playLabel, playIcon, text, tableLabel}) {
+    update({playing, playLabel, playIcon, text, tableLabel, tableTarget = QUICK_PLACES[1].target}) {
       const key = [playing, playLabel, text, tableLabel].join('\n');
       if (key === last) return;
-      last = key;
+      last = key; table = tableTarget;
       play.innerHTML = playIcon;
       play.setAttribute('aria-label', playLabel);
       now.textContent = now.title = text;

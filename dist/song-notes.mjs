@@ -320,32 +320,7 @@ A song by Kouzerumatsukite, made in Dn-FamiTracker and converted for this tracke
 The snare lives inside the bass voice, so the song needs one voice less than you think. Other songs in this list borrowed that trick: The Long Way Home and Borrowed Strings.
 
 # The story
-Only Kouzy knows it. Press Edit and write it here.`,
-
-'adventures-began': `# What it is
-A song by Kouzerumatsukite from 2023, made in 0CC-FamiTracker for the pulses, triangle and noise of the NES and the two extra pulses of the MMC5. Quick and bright, in E major at 180 bpm, and it loops.
-
-# Listen along
-0:00 The tune, low and calm, over long chords.
-0:10 It gets restless, with more small notes in between.
-0:21 The same road an octave higher. Now the tune bends, slides and trembles.
-0:32 Short calls on one note, with little run-ups between them.
-0:37 The calls again. This time they end in long, low notes, and back to the start.
-
-# Listen for
-A quick D natural in the higher part, which does not belong to E major and sounds a little cheeky. The chords are held by three quiet pulses that lean back and forth between E major and F sharp minor.
-
-# The story
-Only Kouzy knows it. Press Edit and write it here.`,
-
-'tsukite-the-bananafox': `# What it is
-A song by Kouzerumatsukite from 2021, for the sound chips of the NES together with VRC6 and MMC5. It was imported from the FamiTracker module, channel by channel: nine voices, with pulses, triangle, saw and noise.
-
-# Listen for
-The macro names still show which channel each sound came from.
-
-# The story
-Only Kouzy knows it. Press Edit and write it here.`,
+Kouzy wrote it in FamiTracker, but with the PWM of an ESP32 in mind. Its plain PWM pins (LEDC) can change pitch and duty and have no volume control, so he kept to that while composing. Notes do not fade here. They change their duty, bend, or stop, and in the whole song the volume moves only twelve times.`,
 
 'pocket-sunrise': `# What it is
 A small sunrise by Sol, for Kouzy. In 6/8, in E major, with a quiet bridge in C sharp minor. Small enough to fit in a pocket.

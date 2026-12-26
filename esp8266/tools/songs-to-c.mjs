@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Pack tracker songs into one flash image for the ESP8266 player.
 //   node esp8266/tools/songs-to-c.mjs OUT_DIR                   every built-in example
-//   node esp8266/tools/songs-to-c.mjs OUT_DIR a.json b.json     your own exported songs
+//   node esp8266/tools/songs-to-c.mjs OUT_DIR a.esptm b.esptm    your own exported songs
 // SIDES=1 in front: for a player with one output, where panned voices are quieter than on two.
 // Everything is made of 32-bit words, because the ESP8266 can only read
 // flash 32 bits at a time without raising an exception.
@@ -13,6 +13,7 @@ import {projectFromJSON, songPatternEnd, macroDivisor, engineHz, engineHzMilli, 
 import {packCurve, noteTokens, packNotes} from './squeeze.mjs';
 import {columnRelative, columnValue, noiseSwitch, usesNoise, panGains, panMono} from '../../dist/macro-columns.mjs';
 import {flattenLanes} from '../../dist/song-slots.mjs';
+import {hasMix, mixOf, mixGain, panned} from '../../dist/mixer.mjs';
 
 export const SAMPLE_RATE = 160e6 / (4 * 13 * 64); // I2S bit clock 160 MHz / 52, 64 bits per audio sample
 // What a column is where a macro does not mention it: flags (pitch is REL), pitch, duty, volume, noise, pan, phase, fine.
@@ -77,8 +78,9 @@ export function packSong(raw, sides = 2) {
   // Tables of positions in the bytes: two 16-bit halves per word for the macros, one word per pattern with its rows.
   const macrosAt=add(Array.from({length:Math.ceil(macros.length/2)},(_,i)=>macros[i*2]|(macros[i*2+1]??0)<<16));
   const patternsAt=add(patterns.map(q=>(q.stream===null?0:notesAt+notes.starts[q.stream])|Math.max(0,q.rows-1)<<24));
+  const mixAt=hasMix(song)?add(Array.from({length:voiceCount(song)},(_,v)=>(Math.round(mixGain(song,v)*256)|(mixOf(song,v).pan&255)<<16)>>>0)):null;
   const bytesAt=words.length;for(let i=0;i<bytes.length;i+=4)words.push((bytes[i]|bytes[i+1]<<8|bytes[i+2]<<16|bytes[i+3]<<24)>>>0);
-  return {song, words, macrosAt, patternsAt, bytesAt, curvesAt, notesAt, order, orderAt, grooveAt, grooveSize, slotGroovesAt, level: songLevel(song, sides),
+  return {song, words, macrosAt, patternsAt, bytesAt, curvesAt, notesAt, order, orderAt, grooveAt, grooveSize, slotGroovesAt, mixAt, level: songLevel(song, sides),
     size: words.length*4, parts: {macros: curvesAt+macros.length*2, curves: curves.length, notes: notes.bytes.length}};
 }
 
@@ -94,8 +96,8 @@ export function songLevel(song, sides = 2) {
     const frame = advanceSong(clock, once);
     if (frame.row === null) break;
     let power = 0, reachLeft = 0, reachRight = 0;
-    for (const s of frame.voices) if (s && s.duty && (s.duty!==255||s.noiseFreq) && s.volume) {
-      const a = gain * s.volume / 255, [left, right] = sides === 1 ? [panMono(s.pan), panMono(s.pan)] : panGains(s.pan), d = s.duty / 255 * (s.noiseFreq ? .5 : 1);
+    for (const [v, s] of panned(frame.voices, song).entries()) if (s && s.duty && (s.duty!==255||s.noiseFreq) && s.volume) {
+      const a = gain * mixGain(song, v) * s.volume / 255, [left, right] = sides === 1 ? [panMono(s.pan), panMono(s.pan)] : panGains(s.pan), d = s.duty / 255 * (s.noiseFreq ? .5 : 1);
       power += a * a * d * (1 - d) * (left * left + right * right) / 2;
       reachLeft += a * left * Math.max(d, 1 - d); reachRight += a * right * Math.max(d, 1 - d);
     }
@@ -137,14 +139,14 @@ export function songsToC(list, sides = 2) {
   out += '\nconst Song songs[] FLASH = {\n' + packed.map((p, i) =>
     '  {' + [c(p.song.name), ...[p.bytesAt, p.macrosAt, p.patternsAt, p.orderAt].map(at => 'data_' + i + ' + ' + at), p.curvesAt, p.notesAt, p.order.length, voiceCount(p.song),
       engineHzMilli(engineHz(p.song)), projectGroove(p.song)[0], p.song.tempo ?? DEFAULT_TEMPO,
-      Math.round(transportTimeline({...p.song, playMode: 'song'}).ticks / engineHz(p.song)), p.level.unit,p.grooveAt===null?'0':'data_'+i+' + '+p.grooveAt,p.grooveSize,'data_'+i,p.slotGroovesAt===null?'0':'data_'+i+' + '+p.slotGroovesAt].join(', ') + '}').join(',\n')
+      Math.round(transportTimeline({...p.song, playMode: 'song'}).ticks / engineHz(p.song)), p.level.unit,p.grooveAt===null?'0':'data_'+i+' + '+p.grooveAt,p.grooveSize,'data_'+i,p.slotGroovesAt===null?'0':'data_'+i+' + '+p.slotGroovesAt,p.mixAt===null?'0':'data_'+i+' + '+p.mixAt].join(', ') + '}').join(',\n')
     + '\n};\nconst uint32_t song_count = ' + packed.length + ';\n';
   return {out, packed};
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pathname) {
   const [outDir, ...files] = process.argv.slice(2);
-  if (!outDir) {console.error('usage: songs-to-c.mjs OUT_DIR [song.json ...]'); process.exit(1);}
+  if (!outDir) {console.error('usage: songs-to-c.mjs OUT_DIR [song.esptm ...]'); process.exit(1);}
   const list = files.length ? files.map(f => JSON.parse(readFileSync(f, 'utf8'))) : await builtInSongs();
   const {out, packed} = songsToC(list, Number(process.env.SIDES ?? 2));
   mkdirSync(outDir, {recursive: true});

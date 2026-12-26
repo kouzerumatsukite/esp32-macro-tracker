@@ -22,7 +22,11 @@ static void open_order_entry(Player *p) {
 
 void player_volume(Player *p, uint32_t percent) {
   p->unit = (int32_t)(p->song->unit * percent / 100u);
-  if (p->unit > (1 << 27) / 256) p->unit = (1 << 27) / 256;      // what render_voice() can hold
+  const uint32_t *mix = p->song->mix;
+  for (uint32_t i = 0; i < p->song->voices; ++i) {
+    const uint32_t unit = mix ? (uint32_t)((uint64_t)(uint32_t)p->unit * (mix[i] & 65535u) >> 8) : (uint32_t)p->unit;
+    p->v[i].unit = unit > (1u << 27) / 256u ? (1 << 27) / 256 : (int32_t)unit;      // what render_voice() can hold
+  }
 }
 
 void player_start(Player *p, const Song *song, uint32_t rate_num, uint32_t rate_den, uint32_t volume_percent) {
@@ -45,6 +49,7 @@ void player_start(Player *p, const Song *song, uint32_t rate_num, uint32_t rate_
     p->v[i].level = 255;
     p->v[i].lfsr = (uint16_t)(0x7fffu ^ i);
     p->v[i].osc_pitch = PITCH_MIN - 1;
+    if (song->mix && i < song->voices) p->v[i].mix_pan = (int8_t)(song->mix[i] >> 16);
   }
   open_order_entry(p);
 }
@@ -251,6 +256,8 @@ HOT void player_tick(Player *p) {
     v->level = (uint8_t)level;
     v->noise_freq = (uint16_t)noise;
     v->pan = (int8_t)pan;
+    if (v->mix_pan) { pan += v->mix_pan; if (pan > 127) pan = 127; if (pan < -127) pan = -127; }
+    v->side = (int8_t)pan;
     v->fine = (int8_t)fine;
     // round(volume * inline / 15)
     const uint32_t vi = level * v->inline_volume;
@@ -269,8 +276,8 @@ HOT void player_tick(Player *p) {
 // One output: a panned voice is the average of its two sides.
 static HOT uint32_t height(const Voice *v, int32_t unit) {
   const uint32_t amp = (uint32_t)unit * v->volume;
-  if (!v->pan) return amp;
-  return (amp >> 9) * (256u + (uint32_t)(127 - (v->pan < 0 ? -v->pan : v->pan)) * 256u / 127u);
+  if (!v->side) return amp;
+  return (amp >> 9) * (256u + (uint32_t)(127 - (v->side < 0 ? -v->side : v->side)) * 256u / 127u);
 }
 #else
 #define height(v, unit) ((uint32_t)(unit) * (v)->volume)
@@ -359,19 +366,19 @@ HOT void player_render(Player *p, int32_t mix[SIDES][AUDIO_BLOCK], uint32_t coun
     }
     const uint32_t n = count - at < p->samples_left ? count - at : p->samples_left;
 #if SIDES == 1
-    for (uint32_t i = 0; i < p->voices; ++i) render_voice(&p->v[i], mix[0] + at, n, p->unit);
+    for (uint32_t i = 0; i < p->voices; ++i) render_voice(&p->v[i], mix[0] + at, n, p->v[i].unit);
 #else
     // Voices in the center are the same on both sides: mix them once, copy, then add the others.
     int32_t *left = mix[0] + at, *right = mix[1] + at;
-    for (uint32_t i = 0; i < p->voices; ++i) if (!p->v[i].pan) render_voice(&p->v[i], left, n, p->unit);
+    for (uint32_t i = 0; i < p->voices; ++i) if (!p->v[i].side) render_voice(&p->v[i], left, n, p->v[i].unit);
     for (uint32_t i = 0; i < n; ++i) right[i] = left[i];
     for (uint32_t i = 0; i < p->voices; ++i) {
       Voice *v = &p->v[i];
-      if (!v->pan || !v->macro) continue;
+      if (!v->side || !v->macro) continue;
       for (uint32_t k = 0; k < n; ++k) one[k] = 0;
-      render_voice(v, one, n, p->unit);
-      const int32_t near = 127 - (v->pan < 0 ? -v->pan : v->pan), part = near * 256 / 127;   // of 256
-      int32_t *full = v->pan < 0 ? left : right, *less = v->pan < 0 ? right : left;
+      render_voice(v, one, n, v->unit);
+      const int32_t near = 127 - (v->side < 0 ? -v->side : v->side), part = near * 256 / 127;   // of 256
+      int32_t *full = v->side < 0 ? left : right, *less = v->side < 0 ? right : left;
       for (uint32_t k = 0; k < n; ++k) { full[k] += one[k]; less[k] += (one[k] >> 8) * part; }
     }
 #endif

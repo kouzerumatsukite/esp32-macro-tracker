@@ -1,6 +1,8 @@
 # Project files
 
-**Save as Project JSON** writes schema 3: the same data as before without what repeats, about a tenth of the size.
+A project is saved as `name.esptm`, an ESP tracker module. Inside it is plain JSON, so every text editor can open it. Files from before are called `.json` and open the same way, because the tracker looks at what is inside and not at the name.
+
+**Export → Project file** writes schema 3: the same data as before without what repeats, about a tenth of the size.
 
 - A list of 256 macro steps stops where only its last value follows: `[152, 90, 0]` goes on with 0. ABS/REL lists and the noise switch use 1 and 0.
 - A pattern has its number of `rows` and `cells` with only what is there: `[row, voice, base]`, `[row, voice, base, macro]` or `[row, voice, base, macro, volume]`, with null for what is not set.

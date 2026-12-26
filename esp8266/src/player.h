@@ -46,6 +46,7 @@ typedef struct {
   const uint32_t *data;       // start of the song's words
   const uint32_t *slot_grooves; // per order entry: 0 = the song's groove, or (word offset + 1) | wide << 23 | (length - 1) << 24; null if unused.
                                 // wide = two (duration - 1) halves per word instead of four bytes
+  const uint32_t *mix;        // per voice: gain, 256 = as written, | (pan & 255) << 16; null if the mixer is not used
 } Song;
 extern const PitchStep pitch_steps[];
 extern const uint32_t noise_steps[];
@@ -73,6 +74,8 @@ typedef struct {
   uint8_t duty, volume;
   uint16_t noise_freq, from_noise;    // 0 = no noise, otherwise its value + 1
   int8_t pan, from_pan;               // -127 left, 0 center, 127 right
+  int8_t mix_pan, side;               // the mixer's pan, and both together: where the voice is heard
+  int32_t unit;               // amplitude of volume 1 after the mixer
   uint8_t level;              // volume before the pattern's own
   int8_t fine, from_fine, osc_fine;   // 1/256 pitch step
   uint8_t from_duty, from_level;   // what REL steps start from: the sound before the trigger

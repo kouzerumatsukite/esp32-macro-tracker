@@ -301,7 +301,7 @@ function tinyRamBigSky() {
 }
 
 export const examples = Object.freeze([
-  {id:'plainland', title:'Plainland', kind:'Music', description:'By Kouzerumatsukite · converted from your Dn-FamiTracker module with pitch slides, arpeggios and independent volume.', create:plainland},
+  {id:'plainland', title:'Plainland', kind:'Music', description:'By Kouzerumatsukite · written in Dn-FamiTracker for the plain PWM of an ESP32: pitch and duty, and hardly any volume.', create:plainland},
   {id:'pocket-sunrise', title:'Pocket Sunrise', kind:'Music', description:'By Sol · a lilting 6/8 tune in E major, with a quiet C-sharp minor bridge and bright reprise.', create:pocketSunrise},
   {id:'tiny-victory-paws', title:'Tiny Victory Paws', kind:'Music', description:'By CutieDot · my bouncy fox theme in D major, with a playful four-bar motif, syncopated bass and pencil-tick percussion.', create:tinyVictoryPaws},
   {id:'starlight-scribbles', title:'Starlight Scribbles', kind:'Music', description:'By CutieDot · a softer late-night tune in C major / A minor, with a gently singing melody and starlight bell arpeggios.', create:starlightScribbles},
@@ -330,8 +330,6 @@ export const uploadedExamples=Object.freeze([
     return await response.json();
   }},
   {id:'beyond-the-star-halo-suite',title:'Beyond the Star Halo — Friends’ Suite',kind:'Music',description:'Arranged by CutieDot from four existing works by Sol, Astra, Kouzerumatsukite and Claude. Original notes, timing and macros preserved.',meta:['4 movements','60 Hz','4 voices'],load:async()=> (await import('./friends-suite.mjs')).friendsSuite(examples)},
-  {id:'adventures-began',title:"Adventure's Began",kind:'Music',description:'By Kouzerumatsukite · a 2023 tune from 0CC-FamiTracker for the NES and MMC5, bright and quick, in E major.',meta:['6 voices','94 macros','Fine pitch'],load:async()=> (await import('./adventures-began.mjs')).adventuresBegan()},
-  {id:'tsukite-the-bananafox',title:'Tsukite the Bananafox',kind:'Music',description:'By Kouzerumatsukite · a 2021 FamiTracker tune for NES, VRC6 and MMC5, converted channel by channel.',meta:['9 voices','242 macros','Fine pitch'],load:async()=> (await import('./tsukite-the-bananafox.mjs')).tsukiteTheBananafox()},
   {id:'tin-can-telephone',title:'Tin Can Telephone',kind:'Music',description:'By Claude · one can on the left, one on the right, a wire between them. Made for stereo.',meta:['240 Hz','8 voices','Stereo','Voice lanes'],load:async()=> (await import('./tin-can-telephone.mjs')).tinCanTelephone()},
   {id:'marble-run', title:'Marble Run', kind:'Music', description:'By Claude · rolling tempo curves, glides and a bouncing hook, in rows of every length.', meta:['Row lengths','Tempo map','Editable project'], load:async()=> foldRows((await import('./marble-run.mjs')).marbleRun(),{groove:[8],subtitle:'By Claude · a tempo that rolls downhill, in rows of every length'})},
   {id:'kouzy-theme', title:"Peek! (Kouzy's Theme)", kind:'Music', description:'By Claude · for a shy-smug golden fox whose glasses keep slipping.', meta:['7 patterns','5 steps/row','Editable project'], load:async()=> (await import('./kouzy-theme.mjs')).kouzyTheme()},

@@ -237,24 +237,6 @@ export const EXAMPLE_CATALOG = Object.freeze({
       "45 macros"
     ]
   },
-  "adventures-began": {
-    "creator": "Kouzerumatsukite",
-    "added": "2026-12-26T14:45:00+08:00",
-    "meta": [
-      "6 voices",
-      "94 macros",
-      "Fine pitch"
-    ]
-  },
-  "tsukite-the-bananafox": {
-    "creator": "Kouzerumatsukite",
-    "added": "2026-12-26T08:45:00+08:00",
-    "meta": [
-      "9 voices",
-      "242 macros",
-      "Fine pitch"
-    ]
-  },
   "tin-can-telephone": {
     "creator": "Claude",
     "added": "2026-12-25T23:20:00+08:00",

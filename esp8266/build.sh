@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the bare-metal ESP8266 player.   ./build.sh [song.json ...]
+# Build the bare-metal ESP8266 player.   ./build.sh [song.esptm ...]
 # No songs given: every built-in example. Options: QUAD=1 (stereo on D7/D6 and S3/S2)  QUAD_TEST=1 (the same, with a hardware test first)  OUTPUT_DAC=1  VOLUME=100  FLASH_MHZ=80|40  OLED=0  PDM_TABLE=0 (1-bit output bit by bit)
 # Needs node, esptool, and xtensa-lx106-elf-gcc (apt: gcc-xtensa-lx106, or the one from the Arduino ESP8266 core).
 set -euo pipefail

@@ -10,9 +10,11 @@ A browser-based four-voice PWM music workstation inspired by classic trackers, b
 
 - Four independent voices, sequence patterns, song order, loop bounds and a synchronized rainfall pitch visualization.
 - 256-step pitch and duty macros with looping, relative and absolute pitch, release macros and per-voice volume.
+- A Mixer tab with volume, pan, name, level meter, mute and solo for each voice.
 - A 60 Hz macro clock independent of sequence speed and tempo; 8-bit pitch wraps across 64 semitones (four fine steps per semitone).
 - Keyboard note entry, live macro audition, undo/redo, Auto Macro, Follow-mode, per-voice mute, four individual scopes above the editor, and the summed mix with registers above Rainfall.
-- Web Audio preview using buffered PWM or oscillators, local browser saves, project JSON import/export and C header export.
+- Opens FamiTracker modules with the [esp32-macro-tracker-ftm](https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm) plugin, a separate program that the tracker finds by itself ([docs/plugins.md](docs/plugins.md)).
+- Web Audio preview using buffered PWM or oscillators, local browser saves, project files (`.esptm`) and C header export.
 
 - Background playback while switching browser tabs or the editor, with extended PCM lookahead.
 - Up to 16 simultaneous macro auditions on a separate preview mix.
@@ -25,8 +27,7 @@ First-time visitors open **The Long Way Home** by Claude. Returning visitors kee
 
 | Example | Composer | Description |
 | --- | --- | --- |
-| Plainland | Kouzerumatsukite | Adapted from the original Dn-FamiTracker composition, including slides and independent volume |
-| Tsukite the Bananafox | Kouzerumatsukite | 2021 FamiTracker tune for 2A03, VRC6 and MMC5, opened with the FamiTracker import |
+| Plainland | Kouzerumatsukite | Written in Dn-FamiTracker within the limits of plain ESP32 PWM: pitch, duty, slides, and hardly any volume |
 | Tiny Victory Paws | CutieDot | Playful D-major fox theme |
 | Starlight Scribbles | CutieDot | Gentle C-major / A-minor night theme |
 | Tiny RAM, Big Sky | Astra | G-major climb with glass bells |
@@ -62,3 +63,11 @@ node --test tests/*.mjs
 The exported C header contains tracker data for hardware integration; the browser preview does not itself program the ESP32.
 
 Project by **Kouzerumatsukite** with **CutieDot**. Plainland retains its original author's credit.
+
+## License
+
+The tracker and its ESP8266 and ESP32 players are under the [MIT License](LICENSE), Copyright (c) 2026 Kouzerumatsukite. Use them in your own projects, free or sold; only keep the copyright notice with the code. Games, toys, demos: if there is retro music in your project because of this one, that makes the author happy.
+
+- **What you make is yours.** Projects, audio and C headers that you export belong to you. An exported C header needs no notice, although it has a few small helper functions.
+- **The songs belong to their composers** and are not under the MIT License. Please ask the composer before you use a built-in song or its notes somewhere else.
+- **Parts by others** are listed with their licenses in [THIRD-PARTY.md](THIRD-PARTY.md).

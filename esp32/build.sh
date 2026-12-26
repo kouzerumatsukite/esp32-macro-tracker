@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the bare-metal ESP32 player.   ./build.sh [song.json ...]
+# Build the bare-metal ESP32 player.   ./build.sh [song.esptm ...]
 # No songs given: every built-in example. Options: STEREO=1 (right side on GPIO27 and 14)  IDAC=1 (internal DAC)  OUTPUT_DAC=1 (I2S module)  VOLUME=100  LED="-DLED_PIN=5 -DLED_ON=0"  OLED=0  PDM_TABLE=0 (1-bit output bit by bit)
 # Needs node, esptool, and xtensa-esp32-elf-gcc (from ESP-IDF, PlatformIO or the Arduino ESP32 core).
 set -euo pipefail
