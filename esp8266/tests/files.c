@@ -86,6 +86,19 @@ int main(int n, char **v) {
   if(getenv("TEST_TINY_PARTITION"))allowed_end=base+8192u;
   chip[0x8000 / 4 + 10] = allowed_end-base;
   if(getenv("TEST_BAD_TABLE"))chip[0x8000 / 4 + 10]=SIZE;
+#ifdef ESP32
+  const char*image=getenv("TEST_LIBRARY_IMAGE");
+  if(image){
+    allowed_end=SIZE;
+    chip[0x8000/4+10]=SIZE-base;
+    FILE*f=fopen(image,"rb");if(!f)return 5;
+    if(fread((char*)chip+base,1,SIZE-base,f)!=SIZE-base||fgetc(f)!=EOF){fclose(f);return 6;}fclose(f);
+    static uint32_t before[SIZE/4u];memcpy(before,chip,sizeof chip);
+    report("custom");
+    if(memcmp(before,chip,sizeof chip))return 7;
+    return 0;
+  }
+#endif
   report("nothing");
   static uint8_t read[256], prog[256], look[16];
   const struct lfs_config c = {.read = rd, .prog = wr, .erase = er, .sync = sy, .read_size = 256, .prog_size = 256, .cache_size = 256, .block_size = block_size,

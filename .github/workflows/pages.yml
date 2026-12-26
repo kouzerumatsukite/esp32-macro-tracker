@@ -24,6 +24,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Build and test browser LittleFS generator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+          bash tools/build-library-wasm.sh
+          node --test tests/library-image.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tracker-library-wasm
+          path: dist/library-image.wasm
+          if-no-files-found: error
       - run: node --test tests/*.mjs
       - name: Check native player register parity and encoders
         run: |
@@ -115,6 +126,19 @@ jobs:
           python -m esptool --chip esp32 image_info "$RUNNER_TEMP/tracker32-stereo/app.bin"
           cp "$RUNNER_TEMP/tracker32-stereo/tracker32.bin" player-artifact/tracker32-stereo.bin
 
+      - name: Build classic ESP32 empty-catalog variants
+        if: matrix.chip == 'esp32'
+        run: |
+          for mode in pdm stereo-pdm i2s idac; do
+            dir="$RUNNER_TEMP/tracker-library-$mode"
+            stereo=0; dac=0; idac=0; volume=250
+            case "$mode" in stereo-pdm) stereo=1;; i2s) dac=1; volume=100;; idac) idac=1; volume=100;; esac
+            EMPTY_CATALOG=1 STEREO="$stereo" OUTPUT_DAC="$dac" IDAC="$idac" VOLUME="$volume" OUT_DIR="$dir" bash esp32/build.sh
+            grep -Fx "const uint32_t song_count = 0;" "$dir/songs.c"
+            python -m esptool --chip esp32 image_info "$dir/app.bin"
+            cp "$dir/tracker32.bin" "player-artifact/tracker32-library-$mode.bin"
+          done
+
       - name: Retain flashable binary
         uses: actions/upload-artifact@v4
         with:
@@ -151,6 +175,12 @@ jobs:
           merge-multiple: true
       - name: Verify all eight complete images and generate manifests
         run: node tools/player-manifest.mjs dist/firmware "$GITHUB_SHA"
+      - uses: actions/download-artifact@v4
+        with:
+          name: tracker-library-wasm
+          path: dist
+      - name: Generate verified custom-library manifest
+        run: node tools/library-manifest.mjs dist/firmware "$GITHUB_SHA"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

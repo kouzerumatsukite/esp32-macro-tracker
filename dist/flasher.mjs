@@ -1,4 +1,4 @@
-import {SlipDecoder,RomLoader,firmwareHeader,verifyTarget} from './player-flash-protocol.mjs';
+import {SlipDecoder,RomLoader,firmwareHeader,verifyTarget,compressionSupported} from './player-flash-protocol.mjs';
 import {fetchManifest,downloadFirmware,playerEntry} from './player-firmware-manifest.mjs';
 const $=id=>document.getElementById(id),safe=!!navigator.serial&&isSecureContext;
 let target='esp8266',profile='buzzer',output='pdm',catalog=null,image=null,transport=null,loader=null,busy=false,monitor=false,clearedAt=new Date(),logText='';
@@ -21,11 +21,17 @@ function refresh(){
   $('profile-amp').disabled=busy;
   if(output==='stereo-pdm')$('target-info').textContent+=target==='esp8266'?' · Experimental four-pin stereo · 100% volume':' · Differential stereo · 250% volume';else if(output!=='pdm')$('target-info').textContent+=' · '+(output==='i2s'?'External I²S DAC':'Internal DAC')+(catalog?.manifest?.schema>=4?' stereo':'')+' · 100% volume';else if(target==='esp8266')$('target-info').textContent+=' · '+(profile==='buzzer'?'Buzzer 250% (rounded peaks)':'Amp 100% (cleaner peaks)');else $('target-info').textContent+=' · Delta-sigma/PDM · 250% startup volume';
   $('load-latest').disabled=busy||!selectedEntry();$('download-bin').disabled=busy||!image;$('local-bin').disabled=busy;$('target-8266').disabled=busy;$('target-32').disabled=busy;$('reload-build').disabled=busy;
+  const compression=$('compression');
+  for(const opt of compression.options)opt.disabled=!compressionSupported(target,opt.value);
+  if(!compressionSupported(target,compression.value))compression.value='raw';
+  compression.disabled=busy;$('baud').disabled=busy;
+  $('compression-info').textContent=compression.value==='xz'?'ESPemu MIT RAM stub: strict sector readback and CRC. No skipped sectors.':compression.value==='deflate'?'ESP32 ROM zlib transfer: compressed blocks acknowledged, no full flash readback.':target==='esp8266'?'Uncompressed ROM transfer. ESP8266 ROM does not support zlib; choose xz for compression.':'Uncompressed ROM transfer. Choose zlib for compression.';
   $('detect').disabled=busy||!transport;$('connect').disabled=busy||!safe||!!transport;$('disconnect').disabled=busy||!transport;$('flash').disabled=busy||!image||loader?.chip!==target;$('reset').disabled=busy||!transport;
   $('monitor').disabled=busy||!transport;$('monitor').textContent=monitor?'Stop monitor':'Start monitor';$('monitor-state').textContent=monitor?'Monitor ON · 115200':'Idle';$('uart-line').disabled=busy||!monitor;$('send-line').disabled=busy||!monitor;
   $('image-info').textContent=image?image.name+' · '+image.bytes.length.toLocaleString()+' B · '+(image.verified?'SHA-256 verified':'Local image · header checked'):'No image loaded.';
   if(transport&&!busy&&loader?.chip)status('Detected '+loader.chip.toUpperCase(),true);
 }
+$('compression').onchange=refresh;
 function choose(chip){target=chip;output='pdm';image=null;refresh();}for(const mode of ['pdm','stereo-pdm','i2s','idac'])$('output-'+mode).onclick=()=>{output=mode;image=null;refresh();};$('profile-buzzer').onclick=()=>{profile='buzzer';image=null;refresh();};$('profile-amp').onclick=()=>{profile='amp';image=null;refresh();};$('target-8266').onclick=()=>choose('esp8266');$('target-32').onclick=()=>choose('esp32');$('compat').hidden=safe;
 async function probe(){$('build-info').textContent='Checking the latest successful CI build…';catalog=null;refresh();try{catalog=await fetchManifest();if(!playerEntry(catalog.manifest,'esp8266',profile)){profile='amp';image=null;}if(!selectedEntry()){output='pdm';image=null;}$('build-info').textContent='Published build '+catalog.manifest.commit.slice(0,12)+' · '+catalog.manifest.firmware.length+' images / two chips';}catch(error){$('build-info').textContent=error.message;}refresh();}
 $('reload-build').onclick=probe;
@@ -49,9 +55,9 @@ $('connect').onclick=()=>work(async()=>{const port=await navigator.serial.reques
 $('detect').onclick=()=>work(async()=>{monitor=false;transport.clear();if(transport.baud!==115200)await transport.reopen(115200);await loader.detect();progress(0,'Choose the matching image, then Flash player.');});
 $('disconnect').onclick=()=>work(async()=>{monitor=false;await transport.close();transport=loader=null;status('Disconnected');log('Serial disconnected.');});
 $('reset').onclick=()=>work(async()=>{monitor=false;await loader.hardReset();if(transport.baud!==115200)await transport.reopen(115200);status('Connected · reset',true);});
-$('flash').onclick=()=>{try{verifyTarget(loader?.chip,target);if(!image)return;$('confirm-info').textContent=image.name+' · '+image.bytes.length.toLocaleString()+' bytes → '+target.toUpperCase();$('confirm').showModal();}catch(e){log(e.message);}};
+$('flash').onclick=()=>{try{verifyTarget(loader?.chip,target);if(!image)return;$('confirm-info').textContent=image.name+' · '+image.bytes.length.toLocaleString()+' bytes → '+target.toUpperCase()+' · '+$('compression').selectedOptions[0].textContent;$('confirm').showModal();}catch(e){log(e.message);}};
 $('cancel-flash').onclick=()=>$('confirm').close();
-$('confirm-flash').onclick=()=>{$('confirm').close();work(async()=>{if(!image)throw new Error('No image selected.');monitor=false;status('Flashing…');await loader.flash(image.bytes,target,Number($('baud').value));status('Firmware written',true);if(transport.baud!==115200)await transport.reopen(115200);monitor=$('auto-monitor').checked;await loader.hardReset();log('Board reset; player boot is not yet verified.');});};
+$('confirm-flash').onclick=()=>{$('confirm').close();work(async()=>{if(!image)throw new Error('No image selected.');monitor=false;status('Flashing…');await loader.flash(image.bytes,target,Number($('baud').value),$('compression').value);status('Firmware written',true);if(transport.baud!==115200)await transport.reopen(115200);monitor=$('auto-monitor').checked;await loader.hardReset();log('Board reset; player boot is not yet verified.');});};
 $('monitor').onclick=()=>work(async()=>{if(transport.baud!==115200)await transport.reopen(115200);monitor=!monitor;transport.clear();loader.chip=null;log(monitor?'Serial monitor ON (115200)':'Serial monitor OFF');status('Connected · 115200',true);});
 async function send(){if(!monitor||!transport)return;try{await transport.write(new TextEncoder().encode($('uart-line').value+'\r\n'));$('uart-line').value='';}catch(e){log(e.message);}}
 $('send-line').onclick=send;$('uart-line').onkeydown=e=>{if(e.key==='Enter')send();};

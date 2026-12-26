@@ -7,6 +7,7 @@ here="$(cd "$(dirname "$0")" && pwd)"; out="${OUT_DIR:-$here/build}"
 cc="${XTENSA_CC:-xtensa-lx106-elf-gcc}"
 mkdir -p "$out"
 quad="${QUAD:-${QUAD_TEST:-0}}"; two=0; if [ "$quad" = 1 ] || [ "${OUTPUT_DAC:-0}" = 1 ]; then two=1; fi
+if [ "${EMPTY_CATALOG:-0}" = 1 ]; then echo "ESP8266 empty library is not supported without explicit mapped scratch ownership" >&2; exit 1; fi
 if [ "${QUAD_TEST:-0}" = 1 ]; then set -- "$here/tools/quad-check.json" "$@"; fi   # the sound of the test comes first
 SIDES=$((1 + two)) node "$here/tools/songs-to-c.mjs" "$out" "$@"
 flags=(-Os -std=gnu11 -Wall -Wextra -mlongcalls -mtext-section-literals -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns
