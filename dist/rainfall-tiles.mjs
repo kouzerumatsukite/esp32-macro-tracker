@@ -25,12 +25,12 @@ export function rainFrameEqual(a,b) {
 // from a continuing hold. A retrigger, pitch/volume/duty change, missing
 // tick, or tile boundary always ends the rectangle.
 // scale (row-scale.mjs) is only given for rows of different heights.
-export function* rainNoteRuns(source,voice,tileStart,stepHeight,sequence,byteOnly=false,scale=null){
+export function* rainNoteRuns(source,voice,tileStart,stepHeight,sequence,pitchRange=null,scale=null){
   const origin=scale?.y(tileStart);
   let run=null,lastTick=-Infinity,lastHold=-1;
   for(const frame of source){
     const sample=frame.voices[voice];
-    if(!sample?.duty||sample.volume===0||(byteOnly&&(sample.pitch<0||sample.pitch>255))){
+    if(!sample?.duty||sample.volume===0||(pitchRange&&(sample.pitch<pitchRange[0]||sample.pitch>pitchRange[1]))){
       if(run)yield run;
       run=null;continue;
     }

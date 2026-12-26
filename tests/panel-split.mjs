@@ -3,6 +3,10 @@ import {splitAxis,splitColumns,splitHeights,loadSplitPreference} from '../dist/p
 assert.equal(splitAxis(false,380,4,false,true),'y');
 assert.equal(splitAxis(true,1300,4,false),'x');
 assert.equal(splitAxis(true,1300,16,false),'y');
+assert.equal(splitAxis(true,1300,16,false,false,true),'x');
+assert.equal(splitAxis(false,380,16,false,false,true),'y');
+const compact=splitColumns(1300,16,false,null,true);
+assert(compact.editor>=50+52*16&&compact.available-compact.editor>=280);
 assert.equal(splitAxis(true,1300,16,false,true),'x');
 assert.equal(splitAxis(true,1700,16,false),'x');
 assert.equal(splitAxis(true,1300,16,true),'x');

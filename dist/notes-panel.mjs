@@ -15,6 +15,16 @@ export function readNotes(text) {
 }
 
 // Notes have whole seconds, so a part may start a moment after its time: take a pattern that starts within that second.
+// Only complete, standalone HTTP(S) URLs become links. All other note
+// content stays text, never a fragment of executable HTML.
+export function noteLink(text) {
+  if(!/^https?:\/\/[^\s<>]+$/i.test(text))return null;
+  try {
+    const url=new URL(text);
+    return url.username||url.password?null:url.href;
+  } catch {return null;}
+}
+
 export function rowForTime(rows, seconds, hz) {
   const from = seconds * hz - 1e-6, first = rows.findIndex(r => r.tick >= from);
   if (first < 0) return rows.length - 1;
@@ -48,7 +58,15 @@ export function createNotesPanel({root, button, limit, read, write, now, go}) {
       const section = make('section', 'song-notes-part');
       if (title) section.append(make('h3', '', title));
       for (const line of lines) {
-        if (line.seconds == null) {section.append(make('p', '', line.text)); continue;}
+        if (line.seconds == null) {
+          const p=make('p',''),url=noteLink(line.text);
+          if(url){
+            const link=make('a','song-notes-link',line.text);
+            link.href=url;link.target='_blank';link.rel='noopener noreferrer';
+            p.append(link);
+          }else p.textContent=line.text;
+          section.append(p);continue;
+        }
         const row = make('button', 'song-notes-moment'); row.type = 'button';
         row.append(make('span', '', line.time), make('span', '', line.text));
         row.title = 'Go to ' + line.time;
@@ -65,7 +83,7 @@ export function createNotesPanel({root, button, limit, read, write, now, go}) {
 
   function edit() {
     editing = true;
-    const head = make('div', 'song-notes-head'), field = make('textarea', 'song-notes-field'), help = make('p', 'song-notes-help', 'Start a line with # for a heading, or with a time such as 0:12 to make it clickable.');
+    const head = make('div', 'song-notes-head'), field = make('textarea', 'song-notes-field'), help = make('p', 'song-notes-help', 'Start a line with # for a heading, or with a time such as 0:12 to seek. A standalone web URL becomes a link.');
     field.value = read(); field.maxLength = limit; field.placeholder = HINT; field.setAttribute('aria-label', 'Song notes');
     const done = keep => {editing = false; shown = null; if (keep) write(field.value.replace(/\s+$/, '')); sync(); root.querySelector('.notes-edit')?.focus();};
     const time = action('Insert time', 'notes-time', () => {

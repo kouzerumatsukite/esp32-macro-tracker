@@ -2,19 +2,19 @@
 // the desktop columns and one for the stacked panel heights.
 export const SPLIT_GUTTER = 12;
 const clamp = (n,lo,hi) => Math.min(hi,Math.max(lo,n));
-export function splitColumns(width,voices,macro,preferred=null) {
+export function splitColumns(width,voices,macro,preferred=null,compact=false) {
   const available=Math.max(0,width-SPLIT_GUTTER);
   const wide=voices>4&&!macro;
-  const editorBase=50+76*voices;
+  const editorBase=50+(compact?52:76)*voices;
   const ratio=preferred??(wide?(editorBase+Math.max(0,available-editorBase-340)*.75)/Math.max(1,available):1.18/2.18);
   // Deliberately keep narrow panes scrollable rather than crushing their cells.
   const min=Math.min(300,available*.5),max=Math.max(min,available-280);
   const editor=Math.round(clamp(available*ratio,min,max));
   return {editor,available,min,max,ratio:available?editor/available:.5};
 }
-export function splitAxis(desktop,width,voices,macro,forced=false) {
+export function splitAxis(desktop,width,voices,macro,forced=false,compact=false) {
   if(!desktop)return 'y';
-  return forced||macro||voices<=4||width-SPLIT_GUTTER>=50+76*voices+340?'x':'y';
+  return forced||macro||voices<=4||width-SPLIT_GUTTER>=50+(compact?52:76)*voices+340?'x':'y';
 }
 export function splitHeights(total,preferred=.5) {
   const min=Math.min(180,total/2),max=total-min;
@@ -40,13 +40,13 @@ export function installPanelSplitter(panels,grip,sideButton,context) {
   const grid=editor.querySelector('.grid-scroll'),chart=rain.querySelector('.chart-shell');
   const save=()=>{try{localStorage.setItem(key,JSON.stringify(preference));}catch{}};
   function limits(){
-    const {voices,macro}=context();
-    return axis==='x'?splitColumns(panels.clientWidth,voices,macro,preference.columns):
+    const {voices,macro,compact}=context();
+    return axis==='x'?splitColumns(panels.clientWidth,voices,macro,preference.columns,compact):
       splitHeights(grid.clientHeight+chart.clientHeight,preference.heights??.5);
   }
   function refresh(){
-    const {voices,macro}=context();
-    axis=splitAxis(desktop.matches,panels.clientWidth,voices,macro,preference.forced);
+    const {voices,macro,compact}=context();
+    axis=splitAxis(desktop.matches,panels.clientWidth,voices,macro,preference.forced,compact);
     if(panels.dataset.splitAxis!==axis)panels.dataset.splitAxis=axis;
     sideButton.hidden=!(desktop.matches&&axis==='y');
     const bounds=limits();

@@ -19,7 +19,7 @@ const expected=[
  ['small-warm-room','Small Warm Room','smallWarmRoom','8fb4e59f6654d817beb7d00a929ac2cb37516a3059296086d6e9e4267a64ebbb'],
  ['sea-glass','Sea Glass','seaGlass','7762ab024bbcef15e7517eb3b722b40c34e76a1ab23a640f7c05e7cae82ccd06']
 ];
-assert.equal(uploadedExamples.length,expected.length+8);
+assert.equal(uploadedExamples.length,expected.length+9);
 assert.equal(new Set([...examples,...uploadedExamples].map(e=>e.id)).size,examples.length+uploadedExamples.length);
 for(const [id,title,fn,digest] of expected){
  const item=uploadedExamples.find(e=>e.id===id);
@@ -107,3 +107,16 @@ assert.equal(createHash('sha256').update(pawsBytes).digest('hex'),'34fd1d7d643d1
 const paws=projectFromJSON(JSON.parse(pawsBytes.toString('utf8')));
 assert.equal(paws.name,'Paws Around You');assert.equal(paws.artist,'Claude');assert.equal(paws.voiceCount,16);
 assert.equal(paws.patterns.length,53);assert.equal(paws.macros.length,177);assert.equal(paws.timingHz,1920);
+
+const moonEntry=uploadedExamples.find(e=>e.id==='the-fox-who-ferried-the-moon');
+const moonBytes=readFileSync(new URL('../dist/the-fox-who-ferried-the-moon.json',import.meta.url));
+assert.equal(createHash('sha256').update(moonBytes).digest('hex'),'70161726da85b6e265006b811fb9d29171625bfb8050cea3d42dee0b1d24b318');
+const moonOriginal=JSON.parse(moonBytes.toString('utf8'));
+globalThis.fetch=async url=>({ok:true,json:async()=>JSON.parse(readFileSync(url,'utf8'))});
+const moon=await moonEntry.load();
+assert.equal(moon.artist,'Astra');assert.equal(moon.name,'The Fox Who Ferried the Moon');
+assert.equal(moon.voiceCount,4);assert.equal(moon.timingHz,120);assert.equal(moon.patterns.length,21);assert.equal(moon.macros.length,33);
+assert.equal(moon.notes,moonOriginal.notes.trimEnd()+'\n\n# Creation conversation\nhttps://chatgpt.com/share/6b2f9546-d020-83ec-9c22-6161d3c1c5f7\n');
+assert.deepEqual({...moon,notes:moonOriginal.notes},moonOriginal);
+assert.equal(projectFromJSON(moon).notes,moon.notes);
+console.log('PASS: Astra source byte-identical, all musical fields unchanged, requested story link included');

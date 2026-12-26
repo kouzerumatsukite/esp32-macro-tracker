@@ -1,11 +1,19 @@
-import {MIN_EFFECTIVE_PITCH,MAX_EFFECTIVE_PITCH} from './engine.mjs';
+import {MIN_EFFECTIVE_PITCH,MAX_EFFECTIVE_PITCH,MAX_VOICES} from './engine.mjs';
 
-export const RAIN_PITCH_VIEWS = ['smooth','smooth-fast','snap','byte','full'];
+export const RAIN_PITCH_VIEWS = ['smooth-fast','smooth','snap','piano','full'];
+export const DEFAULT_RAIN_PITCH_VIEW=RAIN_PITCH_VIEWS[0];
 const FULL_RANGE=Object.freeze([MIN_EFFECTIVE_PITCH,MAX_EFFECTIVE_PITCH]);
-const FULL_ONE=Object.freeze([FULL_RANGE]);
-const BYTE_ONE=Object.freeze([Object.freeze([0,255])]);
-export const fixedPitchView=mode=>mode==='full'||mode==='byte';
-export const fixedPitchScales=(mode,unified)=>unified?(mode==='full'?FULL_ONE:mode==='byte'?BYTE_ONE:null):null;
+// A0 to C8: MIDI 21 through 108, in four quarter-semitone units per key.
+export const PIANO_PITCH_RANGE=Object.freeze([-12,336]);
+const fixedLanes=range=>Object.freeze(Array.from({length:MAX_VOICES+1},(_,n)=>Object.freeze(Array(n).fill(range))));
+const FULL_LANES=fixedLanes(FULL_RANGE),PIANO_LANES=fixedLanes(PIANO_PITCH_RANGE);
+export const fixedPitchView=mode=>mode==='full'||mode==='piano';
+// Each separate lane receives the same invariant domain. Cache by lane count
+// so fixed modes neither refit the camera nor allocate scale arrays per frame.
+export const fixedPitchScales=(mode,unified,voices=1)=>{
+  const lanes=unified?1:Math.max(1,Math.min(MAX_VOICES,voices|0));
+  return mode==='full'?FULL_LANES[lanes]:mode==='piano'?PIANO_LANES[lanes]:null;
+};
 export const pitchMotionEnabled=(mode,reduced=false)=>(mode==='smooth'||mode==='smooth-fast')&&!reduced;
 // Pitch is an affine coordinate. Animate only the horizontal foreground
 // strips: the row/grid canvas and the time-axis translation never scale.
@@ -85,8 +93,11 @@ export class RainPitchMotion {
   dispose(){this.cancel();}
 }
 
-// The visual note is a screen-space glyph, not a pitch interval.
-export function rainGlyphExtent(lane,trigger=false,comparison=false) {
-  return comparison?6:Math.max(4,Math.min(trigger?9:6,lane/8));
+// Every glyph is measured in pitch units, never fixed CSS pixels.
+// A semitone is four fine steps: 90% for the body, 100% for attacks.
+// The same affine projection moves both edges, so cached tiles can be
+// scaled directly without ever changing the note's musical width.
+export function rainGlyphExtent(projection,trigger=false,comparison=false) {
+  return projection.slope*(trigger&&!comparison?2:1.8);
 }
 export function rainGlyphCenter(projection,pitch){return projection.offset+projection.slope*pitch;}

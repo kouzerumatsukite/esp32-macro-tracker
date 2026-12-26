@@ -319,6 +319,14 @@ export const examples = Object.freeze([
 // Uploaded Claude compositions are preserved byte-for-byte. Lazy loading
 // avoids building these large 60 Hz arrangements merely to open Examples.
 export const uploadedExamples=Object.freeze([
+  {id:'the-fox-who-ferried-the-moon',title:'The Fox Who Ferried the Moon',kind:'Music',description:'By Astra · a crossing in four voices, for Kouzy. A late-night ferry, a moonlit duet, and one golden coin.',meta:['4 voices','120 Hz','21 patterns','Stereo'],load:async()=>{
+    const response=await fetch(new URL('./the-fox-who-ferried-the-moon.json',import.meta.url));
+    if(!response.ok)throw new Error('The Fox Who Ferried the Moon data could not be loaded.');
+    const song=await response.json();
+    // The source file remains byte-identical. Add the owner's requested link
+    // to the opened project's story, without modifying a single music field.
+    return {...song,notes:song.notes.trimEnd()+'\n\n# Creation conversation\nhttps://chatgpt.com/share/6b2f9546-d020-83ec-9c22-6161d3c1c5f7\n'};
+  }},
   {id:'paws-around-you',title:'Paws Around You',kind:'Music',description:'By Claude · one fox walks around you, the other one is only a thought. For headphones.',meta:['16 voices','1920 Hz','53 patterns','Stereo'],load:async()=>{
     const response=await fetch(new URL('./paws-around-you.json',import.meta.url));
     if(!response.ok)throw new Error('Paws Around You data could not be loaded.');

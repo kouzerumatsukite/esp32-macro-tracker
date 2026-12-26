@@ -57,19 +57,28 @@ console.log('stable reference, pending animation continuity, interrupted camera 
 
 // User setting and OS reduced motion are independent; full range guarantees
 // one invariant projection for every lane until the physical viewport changes.
-const {RAIN_PITCH_VIEWS,fixedPitchView,fixedPitchScales,pitchMotionEnabled}=await import('../dist/rainfall-pitch.mjs');
-assert.deepEqual(RAIN_PITCH_VIEWS,['smooth','smooth-fast','snap','byte','full']);
+const {RAIN_PITCH_VIEWS,DEFAULT_RAIN_PITCH_VIEW,fixedPitchView,fixedPitchScales,pitchMotionEnabled}=await import('../dist/rainfall-pitch.mjs');
+assert.deepEqual(RAIN_PITCH_VIEWS,['smooth-fast','smooth','snap','piano','full']);
+assert.equal(DEFAULT_RAIN_PITCH_VIEW,'smooth-fast');
 assert.equal(pitchMotionEnabled('smooth'),true);assert.equal(pitchMotionEnabled('smooth',true),false);
 assert.equal(pitchMotionEnabled('smooth-fast'),true);
 assert.equal(pitchMotionEnabled('smooth-fast',true),false);
-assert.equal(pitchMotionEnabled('byte'),false);
-assert.equal(fixedPitchView('byte'),true);assert.equal(fixedPitchView('full'),true);
+assert.equal(pitchMotionEnabled('piano'),false);
+assert.equal(fixedPitchView('piano'),true);assert.equal(fixedPitchView('full'),true);
 assert.equal(fixedPitchView('smooth-fast'),false);
-assert.deepEqual(fixedPitchScales('byte',true),[[0,255]]);
-assert.equal(fixedPitchScales('byte',false),null);
+assert.deepEqual(fixedPitchScales('piano',true),[[-12,336]]);
+const {pitchLabel}=await import('../dist/engine.mjs');
+assert.deepEqual(fixedPitchScales('piano',true)[0].map(pitchLabel),['A0','C8']);
+assert.equal((336-(-12))/4+1,88);
+assert.deepEqual(fixedPitchScales('piano',false,4),Array(4).fill([-12,336]));
 assert.equal(pitchMotionEnabled('snap'),false);assert.equal(pitchMotionEnabled('full'),false);
 assert.deepEqual(fixedPitchScales('full',true),[[-128,382]]);
-assert.equal(fixedPitchScales('full',false),null);
+for(const voices of [1,2,4,8,16]){
+  const scales=fixedPitchScales('full',false,voices);
+  assert.deepEqual(scales,Array(voices).fill([-128,382]));
+  assert.equal(scales,fixedPitchScales('full',false,voices));
+  assert.deepEqual(fixedPitchScales('full',true,voices),[[-128,382]]);
+}
 assert.equal(fixedPitchScales('snap',true),null);
 const snap=new RainPitchMotion({style:{},animate:strip.animate});
 snap.update([30,90],100);snap.update([40,80],100);
@@ -85,3 +94,26 @@ const base=snap.sample();
 for(let i=0;i<100;i++)snap.update(fixedPitchScales('full',true)[0],100,true);
 assert.equal(snap.sample(),base);assert.equal(animations.length,beforeSnap);
 console.log('pitch view: snap cancels in-flight motion, full locks domain, no animations for either');
+
+// All views use identical musical widths even as camera range and viewport
+// change. Affine scaling of a cached tile preserves both edges exactly.
+const {rainGlyphExtent,rainGlyphCenter}=await import('../dist/rainfall-pitch.mjs');
+for(const mode of RAIN_PITCH_VIEWS){
+  const range=fixedPitchScales(mode,true)?.[0]??[24,80];
+  for(const lane of [16,32,64,120,160,240,384,640,960]){
+    const projection=pitchProjection(range,lane),semitone=projection.slope*4;
+    near(rainGlyphExtent(projection)*2,semitone*.9);
+    near(rainGlyphExtent(projection,true)*2,semitone);
+    near(rainGlyphExtent(projection,true,true)*2,semitone*.9);
+    for(const destination of [[-128,382],[-12,336],[40,72],[48,49]]){
+      const next=pitchProjection(destination,lane),map=pitchTransform(next,projection);
+      for(const trigger of [false,true]){
+        const x=rainGlyphCenter(projection,48),extent=rainGlyphExtent(projection,trigger);
+        const nextX=rainGlyphCenter(next,48),nextExtent=rainGlyphExtent(next,trigger);
+        near((x-extent)*map.scale+map.translate,nextX-nextExtent);
+        near((x+extent)*map.scale+map.translate,nextX+nextExtent);
+      }
+    }
+  }
+}
+console.log('all pitch views: identical semitone widths and both edges under affine camera transforms');

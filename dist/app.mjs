@@ -1,5 +1,5 @@
 import {installTouchPiano} from './touch-piano.mjs';
-import {sharedComponentInfo,editorModeInfo,slotLabels} from './ui-clarity.mjs';
+import {sharedComponentInfo,editorModeInfo,slotLabels,macroNumber as formatMacroNumber,macroIndexFromText,inlineVolumeFromText,volumeNumber,showPatternLoopControls} from './ui-clarity.mjs';
 import {createQuickBar} from './quick-bar.mjs';
 import {COMPONENT_NAMES,componentUsers,linkComponent,makeComponentUnique,packProject,commitComponentValues} from './macro-components.mjs';
 import {macroPitchPreview,macroPitchRect,macroPlayheads,macroRainLanes,macroModeColor} from './macro-pitch-preview.mjs';
@@ -23,7 +23,7 @@ import {slotCell,slotLane,slotGroove,slotHasLanes,slotPattern,laneRows,laneUses,
 import {compactProject,tidyJSON} from './project-file.mjs';
 import {songWindow,songWindowRow,seekHistory,appendFrameHistory} from './song-window.mjs';
 import {RainFrameTiles,RainCanvasTiles,RAIN_TILE_ROWS,rainTileStarts,rainNoteRuns} from './rainfall-tiles.mjs';
-import {RainPitchMotion,pitchProjection,projectionRange,rainGlyphExtent,rainGlyphCenter,RAIN_PITCH_VIEWS,fixedPitchView,fixedPitchScales,pitchMotionEnabled} from './rainfall-pitch.mjs';
+import {RainPitchMotion,pitchProjection,projectionRange,rainGlyphExtent,rainGlyphCenter,RAIN_PITCH_VIEWS,DEFAULT_RAIN_PITCH_VIEW,PIANO_PITCH_RANGE,fixedPitchView,fixedPitchScales,pitchMotionEnabled} from './rainfall-pitch.mjs';
 
 import {installPanelSplitter} from './panel-split.mjs';
 import {createNotesPanel, rowForTime} from './notes-panel.mjs';
@@ -48,7 +48,8 @@ const escape = value => String(value).replace(/[&<>"']/g, char => (
   {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]
 ));
 const digits = (n, length = 3) => String(n).padStart(length, '0');
-const macroId = index => 'M' + digits(index, 2);
+const macroNumber = index => formatMacroNumber(index,decimalSteps);
+const macroId = index => 'M' + macroNumber(index);
 const patternId = index => 'P' + digits(index + 1, 2);
 const integer = text => /^-?\d+$/.test(text) ? Number(text) : NaN;
 const inRange = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
@@ -60,7 +61,7 @@ let browserStorage;try{browserStorage=localStorage;}catch{}
 const projectLibrary=createProjectLibrary({storage:browserStorage});
 let draftMeta={id:libraryId(),source:'Working draft',time:new Date().toISOString(),dirty:false},loadingProject=false,damagedDraft=null,hadDraft=false;
 const colors = VOICE_COLORS;
-let sequenceTitleNodes=[], scopeTitleNodes=[], rainTitleNodes=[], rainAxisNodes=[];
+let sequenceTitleNodes=[], scopeTitleNodes=[], scopeRegisterNodes=[], rainTitleNodes=[], rainAxisNodes=[];
 const chartGutter = 42;
 const chartAxis = 55;
 const stepHeight = ROW_HEIGHT;
@@ -78,7 +79,7 @@ const canvasSizeObserver = new ResizeObserver(entries=>{
     const size=measureCanvas(target),previous=canvasDimensions.get(target);
     if(previous&&previous.width===size.width&&previous.height===size.height)continue;
     canvasDimensions.set(target,size);
-    if(target.id==='rainfall'||target.classList.contains('meter-trail'))chartChanged=true;
+    if(target.id==='rainfall'||target.id==='rain-shared-meter'||target.classList.contains('meter-trail'))chartChanged=true;
     else scopeChanged=true;
   }
   if(chartChanged)requestPlot();
@@ -157,8 +158,8 @@ function rainVisualColor(voice,sample){
 }
 let compareIndex = null;
 let rainfallMode = 'default';
-let rainPitchView='smooth';
-let unifiedRain = false;
+let rainPitchView=DEFAULT_RAIN_PITCH_VIEW;
+let unifiedRain = false, rainLayoutChosen = false;
 let VOICES=voiceLabels(DEFAULT_VOICES);
 const mutedVoices = Array(MAX_VOICES).fill(false);
 let soloedVoice = null;
@@ -197,19 +198,19 @@ let backgroundAudio = document.hidden;
 let timelineCache = null;
 
 // Row heights: zoomed, and in time rows as high as the row is long. Both belong to this browser, not to the song.
-let timeRows=false, rowZoom=1, framesShown=false;     // timeRows = advanced tempo control
-try{timeRows=browserStorage?.getItem('tracker-time-rows')==='1';const zoom=Number(browserStorage?.getItem('tracker-row-zoom'));if(ZOOMS.includes(zoom))rowZoom=zoom;framesShown=browserStorage?.getItem('tracker-frames-column')==='1';}catch{}
+let timeRows=false, rowZoom=1, framesShown=false, compactView=false;     // timeRows = advanced tempo control
+try{timeRows=browserStorage?.getItem('tracker-time-rows')==='1';const zoom=Number(browserStorage?.getItem('tracker-row-zoom'));if(ZOOMS.includes(zoom))rowZoom=zoom;framesShown=browserStorage?.getItem('tracker-frames-column')==='1';compactView=browserStorage?.getItem('tracker-compact-view')==='1';}catch{}
 let resizing=null;                                     // rows whose edge is being dragged: {pattern, rows, frames}
 // Row and macro step numbers as two hexadecimal or three decimal digits, everywhere at once.
 let decimalSteps=false;
 try{decimalSteps=browserStorage?.getItem('tracker-step-numbers')==='dec';}catch{}
 const stepNumber=n=>formatStepNumber(n,decimalSteps);
-const stepHeading=()=>'<button type="button" class="step-base" data-step-base title="These numbers are '+(decimalSteps?'decimal. Click for hexadecimal':'hexadecimal. Click for decimal')+'">'+(tab==='macro'?'Steps':'Rows')+'<br>('+(decimalSteps?'dec':'hex')+')</button>';
+const stepHeading=()=>'<button type="button" class="step-base" data-step-base title="Row and macro numbers are '+(decimalSteps?'decimal. Click for hexadecimal':'hexadecimal. Click for decimal')+'">'+(tab==='macro'?'Steps':'Rows')+'<br>('+(decimalSteps?'dec':'hex')+')</button>';
 function toggleStepBase(){
   decimalSteps=!decimalSteps;
   try{browserStorage?.setItem('tracker-step-numbers',decimalSteps?'dec':'hex');}catch{}
   gridMode=null;
-  renderGrid();invalidateRainTiles();syncChartScroll();updateTransportReadout();requestPlot();
+  invalidateRainTiles();render();syncChartScroll();updateTransportReadout();requestPlot();
 }
 const liveFrames=(pattern,groove,row)=>resizing?.pattern===pattern&&resizing.rows.includes(row)?resizing.frames??rowFrames(null,groove,row):rowFrames(pattern,groove,row);
 const scaledRows=()=>tab==='sequence'&&(timeRows||rowZoom!==1);
@@ -281,6 +282,7 @@ function syncRowView(){
   setClass($('tracker'),'tempo-rows',tab==='sequence'&&timeRows);
   $('grid-tools').hidden=tab!=='sequence';
   setAttr($('show-frames'),'aria-pressed',framesShown);
+  setAttr($('compact-view'),'aria-pressed',compactView);
   setAttr($('tempo-rows'),'aria-pressed',timeRows);
   syncMergeButton();
   const slider=$('row-zoom');
@@ -339,12 +341,13 @@ try {
   followMode = localStorage.getItem('esp32-macro-tracker-follow') !== 'false';
   const layout = localStorage.getItem('esp32-macro-tracker-unified');
   if (layout === 'true') unifiedRain = true;
+  rainLayoutChosen=layout==='true'||layout==='false';
   if (localStorage.getItem('esp32-macro-tracker-audio') === 'oscillator') audioMode = 'oscillator';
   const savedRainfallMode = localStorage.getItem('esp32-macro-tracker-rainfall-color');
   if (['default','voice','duty','macro'].includes(savedRainfallMode)) rainfallMode = savedRainfallMode;
   const savedPitchView=localStorage.getItem('esp32-macro-tracker-pitch-view');
-  if(RAIN_PITCH_VIEWS.includes(savedPitchView))rainPitchView=savedPitchView;
-  if(fixedPitchView(rainPitchView))unifiedRain=true;
+  if(savedPitchView==='byte')rainPitchView='piano'; // migrate the old fixed byte view
+  else if(RAIN_PITCH_VIEWS.includes(savedPitchView))rainPitchView=savedPitchView;
   const saved = localStorage.getItem(snapshotsKey);
   if (saved) {
     snapshots = JSON.parse(saved).flatMap(snapshot => {
@@ -402,8 +405,10 @@ const rowCount = () => tab === 'sequence' ? currentPattern().rows.length : curre
 const chartCursor = frame => tab === 'sequence' ? frame?.row : frame?.voices[selectedVoice]?.step;
 const playbackSpeed = () => tab === 'sequence' ? slotGroove(project, viewSlot()) ?? projectGroove(project) : 1;
 const playbackTempo = () => tab === 'sequence' ? project.tempo : DEFAULT_TEMPO;
-const seqFields = ['base','macro','volume'];
-const hexVolume = v => v == null ? '' : v.toString(16).toUpperCase();
+const seqFields = ['base','macro','volume'], compactFields=['base'];
+const visibleSeqFields=()=>compactView?compactFields:seqFields;
+const seqStride=()=>visibleSeqFields().length;
+const displayVolume = v => volumeNumber(v,decimalSteps);
 function editSequenceCell(existing, field, value) {
   const next = existing ? {...existing} : {base:null,macro:null};
   if (field === 'base') {
@@ -418,8 +423,9 @@ function editSequenceCell(existing, field, value) {
   return next.base == null && next.volume == null ? null : next;
 }
 function parseInlineVolume(text) {
-  if (!/^[0-9a-f]$/i.test(text)) throw new Error('Volume must be one hex digit, 0–F.');
-  return parseInt(text,16);
+  const value=inlineVolumeFromText(text,decimalSteps);
+  if (!Number.isInteger(value)) throw new Error('Volume must be '+(decimalSteps?'0–15 decimal':'one hex digit, 0–F')+' (optional v prefix).');
+  return value;
 }
 const songMode = () => tab === 'sequence' && project.playMode === 'song';
 const transportSongMode = () => project.playMode === 'song';
@@ -574,7 +580,7 @@ function changeBank(copy) {
   const items = bankItems();
   if (items.length >= MAX_BANK) return note('This bank is full (256 entries).');
   const index = items.length;
-  const label = tab === 'sequence' ? 'Pattern ' + digits(index + 1, 2) : 'Macro ' + digits(index, 2);
+  const label = tab === 'sequence' ? 'Pattern ' + digits(index + 1, 2) : 'Macro ' + macroNumber(index);
   const source = items[itemIndex()];
   const entry = copy
     ? {...clone(source), ...(tab==='macro'?{bankHue:macroBankHue(source,itemIndex())}:{}), name: source.name.slice(0, 74) + ' copy'}
@@ -631,9 +637,11 @@ function renderControls() {
     <div class="bounds">
       ${seq ? numberBound('length','Length',current.rows.length,'Pattern length in rows') : ''}
 
-      ${numberBound('loopstart','Loop start',current.loopstart,'First step of loop, inclusive')}
-      ${numberBound('loopend','Loop end',current.loopend,'End of loop, exclusive')}
-      ${seq ? `<button id="loop" class="icon" aria-label="Loop sequence" title="Loop sequence" aria-pressed="${current.loop}">${icon('loop')}</button>` : ''}
+      <div class="pattern-loop-bounds" id="pattern-loop-bounds" ${seq&&!showPatternLoopControls(project.playMode,current)?'hidden':''}>
+        ${numberBound('loopstart','Loop start',current.loopstart,'First step of loop, inclusive')}
+        ${numberBound('loopend','Loop end',current.loopend,'End of loop, exclusive')}
+        ${seq ? `<button id="loop" class="icon" aria-label="Loop sequence" title="Loop sequence" aria-pressed="${current.loop}">${icon('loop')}</button>` : ''}
+      </div>
     </div>
     ${!seq ? advancedPanel('macro-expert','Advanced',`<label class="check-control" title="Every trigger of this macro starts its wave from the beginning. Voices with the same note on the same row then stay exactly in phase. Off: the wave runs on, which is softer for held and overlapping notes."><input type="checkbox" id="macro-reset-phase" ${current.resetPhase?'checked':''}> Reset phase on trigger</label>
       <label class="check-control" title="More columns in the macro table. Always shown for a macro that uses them."><input type="checkbox" id="macro-full-columns" ${fullMacro()?'checked':''}> Pan, phase, fine and ABS/REL columns</label>`) : ''}`;
@@ -938,7 +946,6 @@ function renderSongControls() {
   </div>
   <button id="song-order" class="button" title="Focus the pattern playback order">Order · ${project.songOrder.length}</button>
   <button id="song-loop" class="button" aria-pressed="${project.songLoop}" title="Loop from the end back to the chosen order occurrence">${project.songLoop ? 'Loop song' : 'Once'}</button>
-  <button id="follow-mode" class="button" aria-pressed="${followMode}" title="Follow audible playback and center the playing row">Follow-mode</button>
 
   <label class="tempo-control">Tempo <input id="tempo" inputmode="numeric" type="text" value="${project.tempo}" maxlength="3" title="150 = whole steps per row; other values change sequence tempo only"></label>
   <div class="arrangement-speed" aria-label="Sequence groove">
@@ -987,7 +994,6 @@ function renderSongControls() {
     resetTransport(false);
     update(() => { project.songLoop = !project.songLoop; });
   });
-  $('follow-mode').addEventListener('click', toggleFollowMode);
   $('tempo').addEventListener('change', e => {
     const value=integer(e.target.value.trim());
     if (!inRange(value,MIN_TEMPO,MAX_TEMPO)) {e.target.value=project.tempo;return note('Tempo must be 32–255.');}
@@ -1430,6 +1436,7 @@ function boundRange(key,current=bankItems()[itemIndex()]) {
 }
 function syncBoundSteppers() {
   const current=bankItems()[itemIndex()];
+  setValue($('pattern-loop-bounds'),'hidden',tab==='sequence'&&!showPatternLoopControls(project.playMode,current));
   $('editor-controls').querySelectorAll('[data-bound]').forEach(button=>{
     const key=button.dataset.bound, value=key==='length'?current.rows.length:current[key];
     const [min,max]=boundRange(key,current);
@@ -1527,6 +1534,7 @@ function updateEditorModeHint(){
 function updateNoteEditButton() {
   const button = $('note-edit');
   button.hidden = false;
+  const follow=$('follow-mode');follow.hidden=tab!=='sequence';setAttr(follow,'aria-pressed',followMode);
   const enabled=tab==='macro'?macroEdit:noteEdit;
   updateEditorModeHint();
   button.setAttribute('aria-pressed', String(enabled));
@@ -1665,6 +1673,7 @@ function macroKeysDialog() {
 }
 
 function focusSequenceCell(row, voice, field='base') {
+  if(compactView)field='base';
   if(!inRange(row,0,activeGridCount()-1))return;
   row=mergeTop(row,voice);
   selectRow(row,voice,true);
@@ -1779,7 +1788,7 @@ document.head.append(Object.assign(document.createElement('style'),{textContent:
 // Column widths are shared the same way; rewritten only when they change.
 const gridColumnRule=document.head.appendChild(document.createElement('style'));
 function sequenceCell(field,voice){
-  return '<td class="cell-input empty'+(field==='volume'?' voice-end':'')+'" role="gridcell" aria-readonly="true" tabindex="-1" data-row="0" data-field="'+field+'" data-voice="'+voice+'">'+SEQUENCE_PLACEHOLDER[field]+'</td>';
+  return '<td class="cell-input empty'+(field===(compactView?'base':'volume')?' voice-end':'')+'" role="gridcell" aria-readonly="true" tabindex="-1" data-row="0" data-field="'+field+'" data-voice="'+voice+'">'+SEQUENCE_PLACEHOLDER[field]+'</td>';
 }
 
 function inputCell(row, field, value, voice = 0) {
@@ -1801,7 +1810,7 @@ function makeGridRow() {
     +'<th scope="row"><button class="row-select" data-row="0">000</button>'+grip+'</th>';
   if(seq) {
     for(let voice=0;voice<VOICES.length;voice++){
-      body += sequenceCell('base',voice)+sequenceCell('macro',voice)+sequenceCell('volume',voice);
+      for(const field of visibleSeqFields())body+=sequenceCell(field,voice);
     }
   } else {
     const full=fullMacro(), cell=field=>'<td>'+(full?'<div class="column-cell"><button type="button" class="mode column-mode" tabindex="-1" data-row="0" data-column="'+field+'"></button>'+inputCell(0,field,0)+'</div>':inputCell(0,field,0))+'</td>';
@@ -1953,12 +1962,11 @@ function bindGridRow(node,key,force=false) {
   }
   if(seq){
     for(let voice=0;voice<VOICES.length;voice++){
-      const at=lanes?slotCell(project,slot,row,voice):null,col=voice*3;
+      const stride=seqStride(),at=lanes?slotCell(project,slot,row,voice):null,col=voice*stride;
       const trigger=!at?entry.rows[row][voice]:at.silent?null:project.patterns[at.pattern].rows[at.row][voice];
-      if(marked)for(let i=col;i<col+3;i++){setClass(inputs[i],'lane-copy',Boolean(at?.copy));setClass(inputs[i],'lane-ended',Boolean(at?.silent));}
+      if(marked)for(let i=col;i<col+stride;i++){setClass(inputs[i],'lane-copy',Boolean(at?.copy));setClass(inputs[i],'lane-ended',Boolean(at?.silent));}
       assign(inputs[col],trigger?.base!=null?trackerPitchLabel(trigger.base):'');
-      assign(inputs[col+1],trigger?.macro!=null?digits(trigger.macro,2):'');
-      assign(inputs[col+2],hexVolume(trigger?.volume));
+      if(!compactView){assign(inputs[col+1],trigger?.macro!=null?macroNumber(trigger.macro):'');assign(inputs[col+2],displayVolume(trigger?.volume));}
     }
   }else{
     const relative=entry.relative[row];
@@ -2075,7 +2083,7 @@ function markBlock(parts,row){
   parts.blockMarked=inside;
   for(let voice=0;voice<VOICES.length;voice++){
     const on=inside&&voice>=area.left&&voice<=area.right;
-    for(let i=voice*3;i<voice*3+3;i++)setClass(parts.inputs[i],'in-block',on);
+    for(let i=voice*seqStride();i<(voice+1)*seqStride();i++)setClass(parts.inputs[i],'in-block',on);
   }
   setClass(parts.step.parentNode,'in-block',Boolean(inside&&block.all));
 }
@@ -2087,7 +2095,7 @@ function bindBlocks(parts,patternIndex,row,slot,active){
     for(let voice=0;voice<VOICES.length;voice++){
       const at=lanes?slotCell(project,slot,row,voice):{pattern:patternIndex,row}, merge=at.silent?null:mergeAt(project.patterns[at.pattern],at.row,voice);
       any||=Boolean(merge);
-      for(let i=voice*3;i<voice*3+3;i++){
+      for(let i=voice*seqStride();i<(voice+1)*seqStride();i++){
         const cell=parts.inputs[i];
         setClass(cell,'merged',Boolean(merge));
         setClass(cell,'merge-under',Boolean(merge&&at.row>merge.row));
@@ -2165,7 +2173,7 @@ function blockText(area){
   const lines=[];
   for(let row=area.top;row<=area.bottom;row++){
     const line=[];
-    for(let voice=area.left;voice<=area.right;voice++){const cell=cellAt(row,voice);line.push(cell?.base!=null?trackerPitchLabel(cell.base):'',cell?.macro!=null?digits(cell.macro,2):'',hexVolume(cell?.volume));}
+    for(let voice=area.left;voice<=area.right;voice++){const cell=cellAt(row,voice);line.push(cell?.base!=null?trackerPitchLabel(cell.base):'');if(!compactView)line.push(cell?.macro!=null?macroNumber(cell.macro):'',displayVolume(cell?.volume));}
     lines.push(line.join('\t'));
   }
   return lines.join('\n');
@@ -2378,6 +2386,11 @@ $('show-frames').addEventListener('click',()=>{
   try{browserStorage?.setItem('tracker-frames-column',framesShown?'1':'0');}catch{}
   renderGrid();syncChartScroll();
 });
+$('compact-view').addEventListener('click',()=>{
+  closeFrames(true);compactView=!compactView;
+  try{browserStorage?.setItem('tracker-compact-view',compactView?'1':'0');}catch{}
+  panelSplitter.refresh();renderGrid();syncChartScroll();requestPlot();
+});
 $('tempo-rows').addEventListener('click',()=>{
   changeRowView(()=>{timeRows=!timeRows;});
   if(timeRows)note('Row height = how long the row lasts. Drag the line under a number in Rows or Steps to change it.');
@@ -2465,21 +2478,21 @@ function renderGrid(force=true) {
   const seq = tab === 'sequence';
   const entry = bankItems()[itemIndex()];
   const table = $('tracker');
-  table.className = 'tracker' + (seq ? (noteEdit ? ' note-editing' : '') : ' macro'+(fullMacro()?' full-columns':'')+(macroEdit?' macro-editing':''))+(scaledRows()?' time-rows':'')+(seq&&framesShown?' with-frames':'');
+  table.className = 'tracker' + (seq ? (noteEdit ? ' note-editing' : '') : ' macro'+(fullMacro()?' full-columns':'')+(macroEdit?' macro-editing':''))+(scaledRows()?' time-rows':'')+(seq&&framesShown?' with-frames':'')+(seq&&compactView?' compact-notes':'');
   table.setAttribute('aria-label', seq ? 'Sequence trigger spreadsheet' : 'Macro step spreadsheet');
 
-  const full=!seq&&fullMacro(), modeKey=tab+(seq?':'+VOICES.length+(framesShown?':frames':''):full?':full':'');
+  const full=!seq&&fullMacro(), modeKey=tab+(seq?':'+VOICES.length+(framesShown?':frames':'')+(compactView?':compact':''):full?':full':'');
   if(gridMode!==modeKey){
   $('rain-steps').innerHTML=stepHeading();
   const head = seq
     ? '<tr>' + (framesShown ? '<th rowspan="2" scope="col" class="frames-head" title="How many steps each row lasts. One step is one tick of the engine clock. Dim: from the groove. Bright: set for this row.">Steps</th>' : '') + '<th rowspan="2" scope="col" class="steps-head">' + stepHeading() + '</th>' + VOICES.map((_, voice) =>
-        '<th colspan="3" scope="colgroup" class="voice-head" style="' + voiceStyle(voice) + '"><button class="voice-toggle" data-header-voice="' + voice + '" aria-pressed="false">Voice ' + (voice + 1) + '</button><small class="lane-tag" hidden></small></th>').join('')
-      + '</tr><tr>' + VOICES.map(() => '<th scope="col" class="sub-head" title="Base pitch">Note</th><th scope="col" class="sub-head" title="Macro" aria-label="Macro">Mac<span>ro</span></th><th scope="col" class="sub-head voice-end" title="Inline volume 0–F">V</th>').join('') + '</tr>'
+        '<th colspan="'+seqStride()+'" scope="colgroup" class="voice-head" style="' + voiceStyle(voice) + '"><button class="voice-toggle" data-header-voice="' + voice + '" aria-pressed="false">Voice ' + (voice + 1) + '</button><small class="lane-tag" hidden></small></th>').join('')
+      + '</tr><tr>' + VOICES.map(() => '<th scope="col" class="sub-head'+(compactView?' voice-end':'')+'" title="Base pitch">Note</th>'+(compactView?'':'<th scope="col" class="sub-head macro-head" title="Macro" aria-label="Macro">Mac<span>ro</span></th><th scope="col" class="sub-head voice-end vol-head" title="Inline volume '+(decimalSteps?'0–15 (0–F keys)':'0–F')+'" aria-label="Volume">V<span>ol</span></th>')).join('') + '</tr>'
     : macroHead(full);
-  const columns = (seq&&framesShown?'<col class="frames-col">':'') + '<col class="row-col" style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(VOICES.length).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col>'.repeat(1+macroFieldList().length));
-  const spacer = seq ? '<tbody class="follow-spacer" aria-hidden="true"><tr><td colspan="'+(1+framesShown+3*VOICES.length)+'"></td></tr></tbody>' : '';
+  const columns = (seq&&framesShown?'<col class="frames-col">':'') + '<col class="row-col" style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(VOICES.length).fill('<col class="note-col">'+(compactView?'':'<col class="sfx-col"><col class="vol-col">')).join('') : '<col>'.repeat(1+macroFieldList().length));
+  const spacer = seq ? '<tbody class="follow-spacer" aria-hidden="true"><tr><td colspan="'+(1+framesShown+seqStride()*VOICES.length)+'"></td></tr></tbody>' : '';
 
-    const virtual=(id)=>'<tbody class="virtual-spacer" id="'+id+'" aria-hidden="true" hidden><tr><td colspan="'+(seq?1+framesShown+3*VOICES.length:3+macroFieldList().length-1)+'"></td></tr></tbody>';
+    const virtual=(id)=>'<tbody class="virtual-spacer" id="'+id+'" aria-hidden="true" hidden><tr><td colspan="'+(seq?1+framesShown+seqStride()*VOICES.length:3+macroFieldList().length-1)+'"></td></tr></tbody>';
     // Macro and sequence rows use different structures; only switch the header and
     // pool when switching tabs, not when changing the pattern within a tab.
     table.innerHTML='<colgroup>'+columns+'</colgroup><thead>'+head+'</thead>'+spacer+virtual('grid-before')
@@ -2603,7 +2616,7 @@ function specifyCell(row, field, voice, text) {
       return {existing, next: noteCell(existing, pitch, macroIndex, project.autoMacro)};
     }
     if (field === 'volume') return {existing,next:editSequenceCell(existing,field,parseInlineVolume(text))};
-    const value=integer(text.replace(/^m/i,''));
+    const value=macroIndexFromText(text,decimalSteps);
     if (!inRange(value,0,project.macros.length-1)) throw new Error('Choose an existing macro.');
     return {existing,next:editSequenceCell(existing,field,value)};
   }
@@ -2625,8 +2638,10 @@ function syncRow(row, voice) {
   if (tab === 'sequence') {
     const trigger = cellAt(row, voice);
     node.querySelector('[data-voice="' + voice + '"][data-field="base"]').value = trigger?.base != null ? trackerPitchLabel(trigger.base) : '';
-    node.querySelector('[data-voice="' + voice + '"][data-field="macro"]').value = trigger?.macro != null ? digits(trigger.macro, 2) : '';
-    node.querySelector('[data-voice="' + voice + '"][data-field="volume"]').value = hexVolume(trigger?.volume);
+    if(!compactView){
+      node.querySelector('[data-voice="' + voice + '"][data-field="macro"]').value = trigger?.macro != null ? macroNumber(trigger.macro) : '';
+      node.querySelector('[data-voice="' + voice + '"][data-field="volume"]').value = displayVolume(trigger?.volume);
+    }
   } else {
     const macro = currentMacro();
     const mode = node.querySelector('.mode');
@@ -2679,7 +2694,7 @@ function pasteGrid(input, text) {
   const start = Number(input.dataset.row);
   const voiceStart = Number(input.dataset.voice);
   const pastedField=input.dataset.field;
-  const offset = tab === 'sequence' ? voiceStart * 3 + seqFields.indexOf(input.dataset.field) : macroFieldList().indexOf(input.dataset.field);
+  const offset = tab === 'sequence' ? voiceStart * seqStride() + visibleSeqFields().indexOf(input.dataset.field) : macroFieldList().indexOf(input.dataset.field);
   const seq = tab === 'sequence';
   const entry = bankItems()[itemIndex()];
   const staged = seq ? new Map() : clone(entry);
@@ -2687,12 +2702,12 @@ function pasteGrid(input, text) {
   try {
     for (let y = 0; y < lines.length; y++) {
       const row = start + y;
-      if (row >= rowCount() || offset + lines[y].length > (seq ? VOICES.length*3 : macroFieldList().length)) throw new Error('The pasted cells do not fit in this sheet.');
+      if (row >= rowCount() || offset + lines[y].length > (seq ? VOICES.length*seqStride() : macroFieldList().length)) throw new Error('The pasted cells do not fit in this sheet.');
       for (let x = 0; x < lines[y].length; x++) {
         const column = offset + x;
         const value = lines[y][x].trim();
         if (seq) {
-          const voice = Math.floor(column / 3), field=seqFields[column%3];
+          const voice = Math.floor(column / seqStride()), field=visibleSeqFields()[column%seqStride()];
           const at=cellPlace(row,voice);
           if(at.silent)throw new Error('Voice '+(voice+1)+' has ended at row '+row+' of this slot.');
           const target=stage(at.pattern).rows[at.row], existing=target[voice];
@@ -2701,7 +2716,7 @@ function pasteGrid(input, text) {
           if(!empty) {
             if(field==='base') {parsed=parsePitch(value);if(parsed===null)throw new Error('Invalid pitch in pasted row '+row+'.');}
             else if(field==='volume') parsed=parseInlineVolume(value);
-            else {parsed=integer(value.replace(/^m/i,''));if(!inRange(parsed,0,project.macros.length-1))throw new Error('Unknown macro in pasted row '+row+'.');}
+            else {parsed=macroIndexFromText(value,decimalSteps);if(!inRange(parsed,0,project.macros.length-1))throw new Error('Unknown macro in pasted row '+row+'.');}
           }
           target[voice]=editSequenceCell(existing,field,parsed);
         } else {
@@ -2762,7 +2777,7 @@ function syncVoiceLayout(){
     selectedVoice=Math.min(selectedVoice,count-1);
     clock=newClock(count);compareClock=newClock(count);currentFrame=null;meterFrame=null;
     frames=[];compareFrames=[];invalidateRainTiles();prepareScopes();
-    if(count>4){unifiedRain=true;try{localStorage.setItem('esp32-macro-tracker-unified','true');}catch{}} // first expanded view
+    if(count>4&&!rainLayoutChosen)unifiedRain=true; // default for first expanded view; honor saved selection
   }
   const workspace=$('workspace-pane');
   workspace.style.setProperty('--voice-count',String(count));
@@ -2814,11 +2829,11 @@ function renderRainControls() {
   updateRainWidth();
   $('rain-options').innerHTML = `
     <button id="unify-rain" class="button" aria-pressed="${unifiedRain}" title="Overlay all voices on one pitch axis">${unifiedRain?'Unified':'Separate'}</button>
-    <select id="pitch-view" class="field-control" aria-label="Rainfall pitch view" title="Smooth: fixed note widths · Smooth-fast: scale cached tiles (widths vary) · Snap: one redraw · 0–255 or Full range: fixed shared pitch axis">
-      <option value="smooth" ${rainPitchView==='smooth'?'selected':''}>Smooth</option>
-      <option value="smooth-fast" ${rainPitchView==='smooth-fast'?'selected':''}>Smooth-fast</option>
+    <select id="pitch-view" class="field-control" aria-label="Rainfall pitch view" title="Smooth: scale cached tiles · Smooth-HQ: crisp raster at current zoom · All notes use semitone widths · Snap: one redraw · 88 keys (A0–C8) or Full range: fixed pitch range in either layout">
+      <option value="smooth-fast" ${rainPitchView==='smooth-fast'?'selected':''}>Smooth</option>
+      <option value="smooth" ${rainPitchView==='smooth'?'selected':''}>Smooth-HQ</option>
       <option value="snap" ${rainPitchView==='snap'?'selected':''}>Snap</option>
-      <option value="byte" ${rainPitchView==='byte'?'selected':''}>0–255</option>
+      <option value="piano" ${rainPitchView==='piano'?'selected':''}>88 keys</option>
       <option value="full" ${rainPitchView==='full'?'selected':''}>Full range</option>
     </select>
     <select id="compare" class="field-control" aria-label="Compare ${tab === 'sequence' ? 'pattern' : 'macro'}" title="Overlay another ${tab === 'sequence' ? 'pattern' : 'macro'}">
@@ -2833,28 +2848,20 @@ function renderRainControls() {
     </select>`;
   $('unify-rain').addEventListener('click',()=>{
     unifiedRain=!unifiedRain;
-    if(!unifiedRain&&fixedPitchView(rainPitchView)){
-      rainPitchView='snap';$('pitch-view').value='snap';
-      try{localStorage.setItem('esp32-macro-tracker-pitch-view','snap');}catch{}
-    }
+    rainLayoutChosen=true;
     $('unify-rain').setAttribute('aria-pressed',String(unifiedRain));$('unify-rain').textContent=unifiedRain?'Unified':'Separate';
     try{localStorage.setItem('esp32-macro-tracker-unified',String(unifiedRain));}catch{}
-    rainVisibleCache=null;updateRainWidth();
+    rainVisibleCache=null;updateRainWidth();syncRainAxisMode();
     requestPlot();
   });
   $('pitch-view').addEventListener('change',event=>{
     const next=event.target.value;
     if(!RAIN_PITCH_VIEWS.includes(next))return;
     rainPitchView=next;
-    if(fixedPitchView(next)){
-      unifiedRain=true;
-      $('unify-rain').setAttribute('aria-pressed','true');$('unify-rain').textContent='Unified';
-      try{localStorage.setItem('esp32-macro-tracker-unified','true');}catch{}
-    }
     try{localStorage.setItem('esp32-macro-tracker-pitch-view',rainPitchView);}catch{}
     // Only the range cache is invalidated. Existing forecast frames, canvas
     // backing memory, and vertical track positions stay intact.
-    rainVisibleCache=null;updateRainWidth();
+    rainVisibleCache=null;updateRainWidth();syncRainAxisMode();
     requestPlot();
   });
   $('compare').disabled = items.length < 2;
@@ -2901,7 +2908,7 @@ function drawMeterTrail({canvas,width,height},voice,history,liveHistory,low,high
   for(let age=1;age<=METER_TRAIL;age++){
     const item=history[history.length-1-age];
     const old=liveHistory?item?.voices[voice]:item;
-    if(muted||!old?.duty||old.volume===0)continue;
+    if(muted||!old?.duty||old.volume===0||(fixedPitchView(rainPitchView)&&(old.pitch<low||old.pitch>high)))continue;
     dots.push([Math.max(0,Math.min(1,(old.pitch-low)/(high-low||1))),rainfallColor(voice,old.duty,rainfallMode,old.macro),(1-age/(METER_TRAIL+1))*.72*rainfallOpacity(old.volume,old.duty,rainfallMode)]);
   }
   const signature=JSON.stringify([w,h,dots]);
@@ -2925,10 +2932,49 @@ function drawMeterTrail({canvas,width,height},voice,history,liveHistory,low,high
   }
   ctx.globalAlpha=1;
 }
+// Reuse one transparent compositing layer, so a voice cannot over-brighten
+// itself where its history touches its current dot. Only separate voices add.
+let sharedMeterLayer=null,sharedMeterSignature='';
+function drawSharedMeter(canvas,area,entries) {
+  const {width,height}=area;
+  if(!width||!height)return;
+  const dpr=window.devicePixelRatio||1,w=Math.round(width*dpr),h=Math.round(height*dpr);
+  const signature=JSON.stringify([w,h,dpr,entries.map(({geometry,position,color,opacity})=>[meterTrailCache.get(geometry.canvas),geometry.width,position,color,opacity])]);
+  if(sharedMeterSignature===signature&&canvas.width===w&&canvas.height===h)return;
+  sharedMeterSignature=signature;
+  if(canvas.width!==w)canvas.width=w;
+  if(canvas.height!==h)canvas.height=h;
+  sharedMeterLayer??=document.createElement('canvas');
+  if(sharedMeterLayer.width!==w)sharedMeterLayer.width=w;
+  if(sharedMeterLayer.height!==h)sharedMeterLayer.height=h;
+  const ctx=canvas.getContext('2d'),layer=sharedMeterLayer.getContext('2d');
+  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,w,h);
+  ctx.globalCompositeOperation='lighter';
+  layer.setTransform(dpr,0,0,dpr,0,0);
+  for(const {geometry,position,color,opacity} of entries){
+    if(!geometry.width||!geometry.height)continue;
+    layer.clearRect(0,0,width,height);
+    const source=geometry.canvas,offset=(width-geometry.width)/2;
+    // The source rail and its marker are centered identically, including
+    // the tighter >4-voice rail margins. Keep their horizontal pitch scale.
+    layer.drawImage(source,offset,0,geometry.width,height);
+    if(opacity>0){
+      const markerWidth=entries.length>4?8:12;
+      const x=offset+7+position*(geometry.width-14)-markerWidth/2;
+      layer.globalAlpha=opacity;
+      layer.fillStyle=color;layer.beginPath();
+      layer.roundRect(x,2,markerWidth,height-4,3);
+      layer.fill();layer.globalAlpha=1;
+    }
+    ctx.drawImage(sharedMeterLayer,0,0);
+  }
+  ctx.globalCompositeOperation='source-over';
+}
 function updateVoiceMeters(shown=meterFrame) {
   const buttons=$('rain-voices').children;
   // Batch geometry reads before any style writes to avoid forced layout per voice.
   const geometry=Array.from(buttons,button=>{const canvas=button.querySelector('.meter-trail');return {canvas,...canvasSize(canvas)};});
+  const shared=$('rain-shared-meter'),sharedArea=unifiedRain?canvasSize(shared):null,sharedEntries=unifiedRain?[]:null;
   for(let voice=0;voice<buttons.length;voice++){
     const button=buttons[voice], chord=tab==='macro'&&macroRainNotes.length>0;
     const note=chord?macroRainNotes.find(n=>n.lane===voice):null;
@@ -2942,8 +2988,11 @@ function updateVoiceMeters(shown=meterFrame) {
     const history=slot>=0?auditionTrails[slot]:!chord&&currentFrame?frames:[];
     drawMeterTrail(geometry[voice],voice,history,slot<0,low,high,muted);
     setStyle(button,'--pitch-position',(position*100)+'%');
-    setStyle(button,'--brightness',audible?rainfallOpacity(sample.volume,sample.duty,rainfallMode):0);
-    setStyle(button,'--note-color',rainVisualColor(voice,sample));
+    const inView=!fixedPitchView(rainPitchView)||(pitch>=low&&pitch<=high);
+    const opacity=audible&&inView?rainfallOpacity(sample.volume,sample.duty,rainfallMode):0,color=rainVisualColor(voice,sample);
+    setStyle(button,'--brightness',opacity);
+    setStyle(button,'--note-color',color);
+    if(sharedEntries)sharedEntries.push({geometry:geometry[voice],position,color,opacity});
     setStyle(button,'--volume-level',(audible?(sample.volume??255)/255*100:0)+'%');
     setClass(button,'meter-idle',!audible);
     const detail=audible?pitchLabel(pitch)+' · duty '+sample.duty+'/255 · volume '+(sample.volume??255)+'/255':!chord&&voiceMuted(voice)?'Muted':'Idle';
@@ -2952,8 +3001,15 @@ function updateVoiceMeters(shown=meterFrame) {
     const visible=shown?.voices[voice];
     setValue(button,'title',chord?label:(voiceMuted(voice)?'Unmute':'Mute')+' voice · '+(visible?VOICES[voice]+' · '+macroId(visible.macro)+' · macro step '+stepNumber(visible.step)+' · duty '+visible.duty+' · volume '+(visible.volume??255):VOICES[voice]));
   }
+  if(sharedEntries)drawSharedMeter(shared,sharedArea,sharedEntries);
 }
 const voiceTitle = voice => mixOf(project, voice).name || 'Voice ' + (voice + 1);
+function syncRainAxisMode(){
+  setValue($('rain-axis-voices'),'hidden',unifiedRain);
+  setValue($('rain-shared-meter'),'hidden',!unifiedRain);
+  // In separate mode the axis title is the keyboard control.
+  rainTitleNodes.forEach(button=>setValue(button,'tabIndex',unifiedRain?0:-1));
+}
 function setVoiceHeads() {
   const target = $('rain-voices'),count=rainVoiceCount(),labels=Array.from({length:count},(_,i)=>VOICES[i]??'Preview voice '+(i+1)),chord=tab==='macro'&&macroRainNotes.length>0;
   setClass(target,'unified-meters',unifiedRain);
@@ -2969,7 +3025,7 @@ function setVoiceHeads() {
   });
   rainTitleNodes=Array.from(target.children);
   const axis=$('rain-axis-voices');
-  setValue(axis,'hidden',unifiedRain);
+  syncRainAxisMode();
   if(axis.children.length!==count)axis.innerHTML=labels.map((_,v)=>
     '<button type="button" class="rain-axis-voice" data-voice="'+v+'" style="'+voiceStyle(v)+'">Voice '+(v+1)+'</button>').join('');
   rainAxisNodes=Array.from(axis.children);
@@ -2981,9 +3037,7 @@ function setVoiceHeads() {
     setValue(button,'disabled',chord);
     setValue(button,'title',chord?'Independent preview voice '+(v+1):'Click to mute/unmute · Shift-click to select Voice '+(v+1));
   });
-  // The visible axis title is the keyboard control in separate mode; the
-  // meter stays clickable. Unified mode keeps its original labelled buttons.
-  rainTitleNodes.forEach(button=>setValue(button,'tabIndex',unifiedRain?0:-1));
+
   // Names from the mixer
   if(!chord){for(const [v,button] of rainTitleNodes.entries()){setText(button.firstElementChild,voiceTitle(v));}rainAxisNodes.forEach((button,v)=>setText(button,voiceTitle(v)));}
   sequenceTitleNodes=Array.from($('tracker').querySelectorAll('[data-header-voice]'));
@@ -3290,7 +3344,7 @@ function acquireRainWindow(live,start,end,localBase,localEnd){
     for(const frame of tile.compareView)if(plotRow(frame)>=start&&plotRow(frame)<end)compareView.push(frame);
   }
   const sameTiles=cache&&tiles.length===cache.tiles.length&&tiles.every((tile,i)=>tile===cache.tiles[i])&&cache.unified===unifiedRain;
-  const scales=fixedPitchScales(rainPitchView,unifiedRain)??(continuous?(sameTiles?cache.scales:pitchScales(tiles.flatMap(t=>t.view),tiles.flatMap(t=>t.compareView),[])):pitchScales(view,compareView));
+  const scales=fixedPitchScales(rainPitchView,unifiedRain,rainVoiceCount())??(continuous?(sameTiles?cache.scales:pitchScales(tiles.flatMap(t=>t.view),tiles.flatMap(t=>t.compareView),[])):pitchScales(view,compareView));
   return rainVisibleCache={start,end,tiles,view,compareView,unified:unifiedRain,scales};
 }
 
@@ -3352,8 +3406,8 @@ function paintRainGrid(context,tile,options){
 }
 
 // Cache vertical geometry, shades, and gradients once per logical tile and
-// visual style. Camera animation only reprojects the cached pitch centers.
-// Screen-space glyph widths are never part of the horizontal transform.
+// visual style. Project both pitch center and semitone width through the
+// same affine axis, whether painting directly or using cached tiles.
 function paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection,styleKey}){
   tile.glyphCache??=new Map();
   let cached=tile.glyphCache.get(laneIndex);
@@ -3363,43 +3417,57 @@ function paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection,styleK
       for(let voice=0;voice<rainVoiceCount();voice++){
         if(laneCount!==1&&voice!==laneIndex)continue;
         const laneOpacity=rainMuted(voice)?.18:1;
-        for(const run of rainNoteRuns(source,voice,tile.start,stepHeight,tab==='sequence',rainPitchView==='byte',scaledRows()?rainRowScale:null)){
+        for(const run of rainNoteRuns(source,voice,tile.start,stepHeight,tab==='sequence',rainPitchView==='piano'?PIANO_PITCH_RANGE:null,scaledRows()?rainRowScale:null)){
           const {sample,y}=run;
           const h=Math.max(1,run.height);
           const alpha=laneOpacity*rainfallOpacity(sample.volume,sample.duty,rainfallMode);
           const color=rainVisualColor(voice,sample);
-          const extent=rainGlyphExtent(lane,sample.trigger,isComparison);
           let fade=null;
           if(!isComparison){
             fade=context.createLinearGradient(0,y,0,y+h);
             const [top,bottom]=rainfallShade(color);
             fade.addColorStop(0,top);fade.addColorStop(1,bottom);
           }
-          items.push({pitch:sample.pitch,y,h,extent,alpha,color,fade,isComparison,trigger:sample.trigger,laneOpacity});
+          items.push({pitch:sample.pitch,y,h,alpha,color,fade,isComparison,trigger:sample.trigger,laneOpacity});
         }
       }
     };
     collect(tile.view,false);collect(tile.compareView,true);
     cached={styleKey,context,items};tile.glyphCache.set(laneIndex,cached);
   }
+  const bodyExtent=rainGlyphExtent(projection),attackExtent=rainGlyphExtent(projection,true);
+  const radius={x:0,y:0};
   for(const g of cached.items){
-    const x=rainGlyphCenter(projection,g.pitch);
-    if(x+g.extent<0||x-g.extent>lane)continue;
+    const extent=g.trigger&&!g.isComparison?attackExtent:bodyExtent;
+    const x=rainGlyphCenter(projection,g.pitch),left=x-extent,right=x+extent;
+    if(right<0||left>lane)continue;
     context.globalAlpha=g.alpha;
     if(g.isComparison){
-      context.lineWidth=1;
-      context.strokeStyle=rainfallMode==='default'?'#d2dcecaa':g.color;
+      // Draw the outline inside the semitone width. Horizontal thickness
+      // is proportional to pitch and vertical dashes to time, so it scales
+      // identically under the cached camera and the direct raster path.
+      const color=rainfallMode==='default'?'#d2dcecaa':g.color;
+      const side=extent*.18,cap=Math.min(1,g.h/2),segment=extent*.8;
+      context.lineWidth=side;context.strokeStyle=color;context.fillStyle=color;
       if(rainfallMode==='default')context.globalAlpha=g.laneOpacity;
-      context.setLineDash([2,2]);context.strokeRect(x-g.extent,g.y,g.extent*2,g.h);context.setLineDash([]);
+      context.setLineDash([2,2]);context.beginPath();
+      for(const edge of [left+side/2,right-side/2]){
+        context.moveTo(edge,g.y);context.lineTo(edge,g.y+g.h);
+      }
+      context.stroke();context.setLineDash([]);
+      context.fillRect(left,g.y,segment,cap);context.fillRect(right-segment,g.y,segment,cap);
+      context.fillRect(left,g.y+g.h-cap,segment,cap);context.fillRect(right-segment,g.y+g.h-cap,segment,cap);
     }else{
       context.fillStyle=g.fade;
       context.beginPath();
-      context.roundRect(x-g.extent,g.y,g.extent*2,g.h+.5,Math.min(2,g.h/2));
+      radius.x=extent*.4;radius.y=Math.min(2,g.h/2);
+      context.roundRect(left,g.y,extent*2,g.h+.5,radius);
       context.fill();
       if(g.trigger){
         if(rainfallMode==='default')context.globalAlpha=g.laneOpacity;
         context.fillStyle=g.color;
-        context.fillRect(x-g.extent+1,g.y,g.extent*2-2,Math.min(1.5,g.h));
+        const inset=extent*.25;
+        context.fillRect(left+inset,g.y,extent*2-2*inset,Math.min(1.5,g.h));
       }
     }
   }
@@ -3427,7 +3495,7 @@ function drawRainAxis(context,width,height,dpr,lane,laneCount,scales){
     context.fillRect(Math.round(left), 0, 1, chartAxis);
     context.textAlign = 'center';
     context.fillStyle = '#d2d9e5';
-    if(unifiedRain)context.fillText('Shared pitch axis', left + lane / 2, 16);
+
     const [low, high] = scales[v];
     context.font = '12px "SFMono-Regular", Consolas, monospace';
     context.fillStyle = '#a5b0c3';
@@ -3438,6 +3506,13 @@ function drawRainAxis(context,width,height,dpr,lane,laneCount,scales){
     context.fillText(shown(lowText), left + 7, 40);
     context.textAlign = 'right';
     context.fillText(shown(highText), left + lane - 7, 40);
+    if(unifiedRain){
+      context.textAlign='center';
+      const available=lane-14-2*Math.max(context.measureText(shown(lowText)).width,context.measureText(shown(highText)).width)-8;
+      const label='Shared pitch axis';
+      if(available>=context.measureText(label).width)context.fillText(label,left+lane/2,40);
+      else if(available>=context.measureText('Shared axis').width)context.fillText('Shared axis',left+lane/2,40);
+    }
   }
   context.fillStyle = '#354050';
   context.fillRect(chartGutter, 30, width - chartGutter, 1);
@@ -3454,7 +3529,7 @@ function displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey,ca
       const clip=document.createElement('div'),strip=document.createElement('div'),track=document.createElement('div');
       clip.className='rain-pitch-clip';strip.className='rain-pitch-strip';track.className='rain-pitch-track';
       // The empty strip supplies the existing eased WAAPI timeline. The visible
-      // tile track is its sibling, so glyph widths never inherit scaleX.
+      // tile track can be its sibling for direct raster or its child for cached scaling.
       clip.append(strip,track);root.append(clip);
       return {clip,strip,track,motion:new RainPitchMotion(strip),pool:new RainCanvasTiles(track),laneWidth:null,fast:false};
     });
@@ -3465,15 +3540,15 @@ function displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey,ca
     const {clip,strip,track,motion,pool}=entry,scale=scales[laneIndex];
     if(entry.laneWidth!==lane){clip.style.left=(chartGutter+laneIndex*lane)+'px';clip.style.width=lane+'px';entry.laneWidth=lane;}
     const fast=rainPitchView==='smooth-fast';
-    // Fast mode explicitly accepts stretched glyphs. Reparent existing
-    // backing stores beneath the compositor camera, without reallocating.
+    // With pitch-relative glyph geometry, the compositor scales each
+    // note to exactly the same musical width as direct rasterization.
     if(entry.fast!==fast){
       (fast?strip:clip).append(track);entry.fast=fast;
     }
     motion.update(scale,lane,!pitchMotionEnabled(rainPitchView,reducePitchMotion.matches));
     const moving=motion.active();animating||=moving;
     const current=motion.sample()??motion.to;
-    const tileStyle=styleKey+(fast?':fast':rainPitchView==='byte'?':byte':':raster');
+    const tileStyle=styleKey+(fast?':fast':fixedPitchView(rainPitchView)?':'+rainPitchView:':raster');
     const paint=(context,tile,projection)=>paintRainNotes(context,tile,{lane,laneIndex,laneCount,projection,styleKey:tileStyle});
     const options={width:lane,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey:tileStyle,capacity,...rainPlace};
     if(fast){
@@ -3488,7 +3563,7 @@ function displayRainPitch(tiles,{width,dpr,lane,laneCount,scales,top,styleKey,ca
       // tile pixels and child transforms stay unchanged even after settle.
       pool.display(tiles,{...options,projection:{target:motion.reference,basis,settled:false}},paint);
     }else{
-      // Accurate mode paints fixed-width glyphs at the actual camera.
+      // Accurate mode rasterizes at the actual camera for crisp edges.
       pool.display(tiles,{...options,rasterProjection:current},paint);
     }
     return fixedPitchView(rainPitchView)?scale:projectionRange(current);
@@ -3544,7 +3619,7 @@ function drawChart(){
   const laneCount=unifiedRain?1:rainVoiceCount(),lane=(width-chartGutter)/laneCount;
   // A fixed lane reference isolates each tile from pitch fit changes.
   // Only the camera transform moves horizontally during playback.
-  const scales=fixedPitchScales(rainPitchView,unifiedRain)??(rainVisibleCache.unified===unifiedRain&&rainVisibleCache.scales?rainVisibleCache.scales:live&&songMode()?pitchScales(tiles.flatMap(t=>t.view),tiles.flatMap(t=>t.compareView),[]):pitchScales(view,compareView));
+  const scales=fixedPitchScales(rainPitchView,unifiedRain,rainVoiceCount())??(rainVisibleCache.unified===unifiedRain&&rainVisibleCache.scales?rainVisibleCache.scales:live&&songMode()?pitchScales(tiles.flatMap(t=>t.view),tiles.flatMap(t=>t.compareView),[]):pitchScales(view,compareView));
   rainVisibleCache.unified=unifiedRain;rainVisibleCache.scales=scales;
   const topY=scale.y(start)+offset;                    // the first visible pixel, on the scale
   chartGeometry={start,offset,lane,live,view,unified:unifiedRain,scale,topY};
@@ -3617,7 +3692,7 @@ function followSongPattern() {
     setValue($('bank'),'value',String(patternIndex));
     syncSlotLabels();
     for(const [id,value] of [['length',entry.rows.length],['loopstart',entry.loopstart],['loopend',entry.loopend]])setValue($(id),'value',String(value));
-    setAttr($('loop'),'aria-pressed',entry.loop);
+    setAttr($('loop'),'aria-pressed',entry.loop);syncBoundSteppers();
     if($('order-pattern'))setValue($('order-pattern'),'value',String(patternIndex));
     // Compare excludes the focused pattern; swap just the missing option.
     const compare=$('compare');
@@ -3852,11 +3927,12 @@ let scopeHandlersReady=false;
 function prepareScopes() {
   $('scope-registers').innerHTML = VOICES.map((_, v) =>
     '<div class="scope-register scope-control" role="button" tabindex="0" data-scope-voice="' + v + '" data-voice="' + v + '" style="' + voiceStyle(v) + '">' +
-    '<div class="register-line"><span data-register="pitch">---</span><span data-register="macro">---</span></div>' +
+    '<div class="register-line register-heading"><span data-register="pitch">---</span><span class="register-voice-label">V' + (v+1) + '</span><span data-register="macro">---</span></div>' +
     '<div class="register-line"><span data-register="step">S–</span><span data-register="duty">D–</span><span data-register="volume">V–</span></div></div>').join('');
   $('scope-traces').innerHTML = VOICES.map((_, v) =>
     '<div class="scope-trace scope-control" role="button" tabindex="0" data-scope-voice="' + v + '" style="' + voiceStyle(v) + '"><span class="scope-voice-label">V' + (v+1) + '</span><canvas id="voice-scope-' + v + '" role="img" aria-label="Voice ' + (v+1) + ' waveform" title="Actual voice audio · centered rising edge · 20 ms"></canvas></div>').join('');
   scopeTitleNodes=Array.from($('scope-traces').children);
+  scopeRegisterNodes=Array.from($('scope-registers').children);
   if(!scopeHandlersReady)for (const target of [$('scope-registers'),$('scope-traces')]) {
     target.addEventListener('click',e=>{
       const el=e.target.closest('[data-scope-voice]');if(el)scopeClicks.click(Number(el.dataset.scopeVoice),e.detail);
@@ -3877,7 +3953,7 @@ function prepareScopes() {
 }
 
 function updateScopeRegisters() {
-  [...$('scope-registers').children].forEach((card, voice) => {
+  scopeRegisterNodes.forEach((card, voice) => {
     const slot = visualAuditionSlot(voice);
     const sample = slot >= 0 ? auditionMeters[slot] : (tab==='macro'&&!playing&&macroRainNotes.length?null:meterFrame?.voices[voice]);
     const muted = (slot < SEQUENCE_AUDITIONS && voiceMuted(voice)) || audioMuted;
@@ -3983,12 +4059,13 @@ function updateVoiceTitleGlow(live) {
     const sample=slot>=0?auditionMeters[slot]:playing?currentFrame?.voices[voice]:null;
     const muted=audioMuted || (slot<SEQUENCE_AUDITIONS && voiceMuted(voice));
     const level=voiceTitleGlow(sample,live,muted)+'%';
-    const head=sequenceTitleNodes[voice],scope=scopeTitleNodes[voice],rain=rainTitleNodes[voice],axis=rainAxisNodes[voice];
+    const head=sequenceTitleNodes[voice],scope=scopeTitleNodes[voice],rain=rainTitleNodes[voice],axis=rainAxisNodes[voice],register=scopeRegisterNodes[voice];
     if(head)setStyle(head,'--voice-glow',level);
     if(tab==='sequence'&&scope&&!offscreen.has(voiceScopePanel))setStyle(scope,'--voice-glow',level);
     if(!offscreen.has(rainPanel)) {
       if(rain)setStyle(rain,'--voice-glow',level);
       if(axis)setStyle(axis,'--voice-glow',level);
+      if(register)setStyle(register,'--voice-glow',level);
     }
   }
 }
@@ -4797,7 +4874,7 @@ $('tracker').addEventListener('keydown', event => {
     if (!event.altKey && noteEdit && target.matches('[data-field=volume]') && (/^[0-9a-f]$/i.test(event.key) || ['Delete','Backspace'].includes(event.key))) {
       event.preventDefault();if(event.repeat)return;
       const row=Number(target.dataset.row),voice=Number(target.dataset.voice);
-      const value=/^[0-9a-f]$/i.test(event.key)?parseInlineVolume(event.key):null;
+      const value=/^[0-9a-f]$/i.test(event.key)?parseInt(event.key,16):null;
       const next=editSequenceCell(cellAt(row,voice),'volume',value);
       editCell(row,voice,next);
       syncRow(row,voice);for(const cell of playingRow(row).querySelectorAll('[data-voice="'+voice+'"]'))cell.defaultValue=cell.value;
@@ -4812,10 +4889,10 @@ $('tracker').addEventListener('keydown', event => {
     }
     if (target.matches('.cell-input') && ['ArrowLeft','ArrowRight'].includes(event.key)) {
       event.preventDefault();
-      const column=Number(target.dataset.voice)*3+seqFields.indexOf(target.dataset.field);
+      const column=Number(target.dataset.voice)*seqStride()+visibleSeqFields().indexOf(target.dataset.field);
       if(!column&&event.key==='ArrowLeft'&&framesShown){playingRow(Number(target.dataset.row))?.querySelector('.frames-cell')?.focus({preventScroll:true});return;}
-      const next=Math.max(0,Math.min(VOICES.length*3-1,column+(event.key==='ArrowLeft'?-1:1)));
-      focusSequenceCell(Number(target.dataset.row),Math.floor(next/3),seqFields[next%3]);return;
+      const next=Math.max(0,Math.min(VOICES.length*seqStride()-1,column+(event.key==='ArrowLeft'?-1:1)));
+      focusSequenceCell(Number(target.dataset.row),Math.floor(next/seqStride()),visibleSeqFields()[next%seqStride()]);return;
     }
   }
   if (!target.matches('[data-row]') || !['ArrowDown','ArrowUp','Enter'].includes(event.key)) return;
@@ -4969,6 +5046,7 @@ $('audio').addEventListener('click', () => {
   }
 });
 $('note-edit').addEventListener('click', toggleNoteEdit);
+$('follow-mode').addEventListener('click', toggleFollowMode);
 function toggleFollowMode() {
   followMode = !followMode;
   try { localStorage.setItem('esp32-macro-tracker-follow', String(followMode)); } catch {}
@@ -5211,8 +5289,9 @@ function alignVoiceScopes() {
   set('--scope-span', (rects.at(-1).right - rects[0].left) + 'px');
   set('--scope-columns', rects.map(r => r.width + 'px').join(' '));
   set('--scope-offset', (rects[0].left - left) + 'px');
-  const macroHead=$('tracker').tHead.rows[1].cells[1];
-  setClass($('tracker'),'short-heads',macroHead.clientWidth<parseFloat(getComputedStyle(macroHead).fontSize)*3+6);
+  const macroHead=$('tracker').querySelector('thead .macro-head'),volHead=$('tracker').querySelector('thead .vol-head');
+  setClass($('tracker'),'short-heads',Boolean(macroHead&&macroHead.clientWidth<parseFloat(getComputedStyle(macroHead).fontSize)*3+6));
+  setClass($('tracker'),'short-vols',Boolean(volHead&&volHead.clientWidth<parseFloat(getComputedStyle(volHead).fontSize)*1.8+6));
   // The corner above the row numbers (and the Steps column) scrolls along with them.
   const side=$('scope-side'), corner=$('tracker').tHead.rows[0].cells[0].getBoundingClientRect(), gutter=rects[0].left-corner.left;
   setStyle(side,'width',gutter+'px');setStyle(side,'transform','translateX('+(corner.left-left)+'px)');
@@ -5245,7 +5324,7 @@ function alignSideBySide() {
   if (panels.style.getPropertyValue('--voice-scope-height') !== voiceValue) panels.style.setProperty('--voice-scope-height',voiceValue);
 }
 touchPiano=installTouchPiano($('touch-piano'),{press:beginMacroAudition,release:endAudition});
-const panelSplitter = installPanelSplitter(document.querySelector('.panels'),$('panel-grip'),$('force-side-by-side'),()=>({voices:VOICES.length,macro:tab==='macro'}));
+const panelSplitter = installPanelSplitter(document.querySelector('.panels'),$('panel-grip'),$('force-side-by-side'),()=>({voices:VOICES.length,macro:tab==='macro',compact:tab==='sequence'&&compactView}));
 const barObserver = new ResizeObserver(alignSideBySide);
 for (const el of [$('grid-scroll'), $('editor-controls'), $('note-options'), $('rain-voices'), $('tracker'), document.querySelector('.editor-head'), document.querySelector('.rain .panel-head')]) barObserver.observe(el);
 window.addEventListener('resize', alignSideBySide);

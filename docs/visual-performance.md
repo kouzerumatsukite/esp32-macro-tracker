@@ -175,17 +175,22 @@ when a target changed or a new tile arrived. For reproduction copy
 preview; click Run continuity check. Remove it from production output.
 The live tracker was also smoke-tested muted with Separate/Unified switching.
 
-### Fixed-width Rainfall glyphs (Marble Run)
-The affine bitmap scale introduced a visual defect: during strong pitch-range changes, a glyph could become a hairline or a wide slab, and adjacent tiles with different paint bases could show different widths. The new renderer retains the same smooth 220 ms camera timeline but projects each pitch center into screen space before drawing. Width is fixed by the lane geometry and trigger status (normally 12/18 CSS px; smaller on narrow lanes), not by camera zoom or tile history. Comparison outlines stay 12 px. The tile pool retains backing stores; each tile caches drawing geometry, alpha, colors, and vertical gradients, so a camera animation updates centers without recreating gradients. Static camera frames still reuse pixels without repainting. This trades compositor-only zoom for bounded redraw during active zoom, avoiding the distorted widths. A regression covers extreme camera scale changes, constant glyph widths, no canvas scaling, reuse of backing stores, and no static repaint.
+### Semitone-width Rainfall glyphs
+All pitch modes now use the same musical geometry: a note body spans 90% of
+one semitone (3.6 fine pitch steps), an attack spans one semitone (4 steps),
+and comparison outlines fit inside the body width. Both edges are projected
+through the pitch axis. Smooth-HQ draws crisp edges at the current camera while
+Smooth (the default) transforms cached tile pixels with mathematically identical note
+positions and widths. In-flight interpolation can still differ visually from
+a fresh raster because the cached texture is resampled; the fast mode avoids
+repainting during the camera motion.
 
-### Optional pitch camera (Smooth / Snap / Full range)
-The Rainfall pitch-view selector is browser-local (default Smooth). Snap cancels
-any in-flight zoom, paints the new target once, and retains pixels until a tile,
-style, range or viewport changes. Full range selects Unified and locks the shared axis to the effective
-pitch domain −128…382 and skips automatic pitch-range fitting entirely, so
-ordinary playback only scrolls retained tiles and paints newly needed tiles.
-Returning to Separate selects Snap. Neither option changes the note width, sequence timing, audio, or vertical
-follow-mode. OS reduced-motion preferences also disable animation.
+Snap cancels in-flight motion and rasterizes the target range once. 88 keys
+locks each axis to the real piano range A0–C8 (pitch −12…336); Full range
+locks the entire effective pitch domain −128…382. Either fixed range works
+in both Separate and Unified layouts and skips automatic fitting. These
+preferences are browser-local; none changes the audio, timing or vertical
+follow mode. OS reduced-motion preferences also disable animation.
 
 ## Resting panels (2026-12-25)
 

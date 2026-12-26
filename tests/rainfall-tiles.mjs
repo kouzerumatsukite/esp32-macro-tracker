@@ -130,14 +130,14 @@ for(const interval of [[0,500],[20,50],[0,500],[40,42],[40,42]]){
   raster.display(rt,{...allOptions,width:160,top:0,rasterProjection:projection},(ctx,tile,p)=>{
     draws++;assert.equal(p,projection);
     for(const trigger of [false,true]){
-      const e=rainGlyphExtent(160,trigger),x=rainGlyphCenter(p,45);
-      assert(Math.abs((x+e)-(x-e)-(trigger?18:12))<1e-8);
+      const e=rainGlyphExtent(p,trigger),x=rainGlyphCenter(p,45);
+      assert(Math.abs((x+e)-(x-e)-p.slope*(trigger?4:3.6))<1e-8);
     }
   });
   for(const slot of raster.slots.values())assert(!slot.canvas.style.transform.includes('scaleX'));
 }
 assert.equal(draws,8);assert.equal(raster.allocations,2);assert.equal(raster.resizes,2);
-console.log('screen-space raster: note widths 12/18px through huge zoom changes; no backing-store churn or static repaint');
+console.log('screen-space raster: pitch-relative note widths through huge zoom changes; no backing-store churn or static repaint');
 
 
 // Smooth-fast keeps the same backing pixels across arbitrarily large
@@ -158,7 +158,15 @@ fastDraw(ft2,pitchProjection([-128,382],160));
 assert.equal(fastPaint,3);assert.equal(fast.allocations,2);
 assert.equal(fast.slots.get(16),retained);
 const zoom=pitchTransform(pitchProjection([40,42],160),fastRef);
-assert(zoom.scale>1); // fast deliberately scales glyph widths with pitch
+assert(zoom.scale>1);
+const targetPitch=pitchProjection([40,42],160);
+for(const slot of fast.slots.values()){
+  const child=pitchTransform(fastRef,slot.basis);
+  for(const trigger of [false,true]){
+    const fastWidth=rainGlyphExtent(slot.basis,trigger)*2*child.scale*zoom.scale;
+    assert(Math.abs(fastWidth-rainGlyphExtent(targetPitch,trigger)*2)<1e-8);
+  }
+}
 fast.display(ft2,{...allOptions,width:160,top:0,styleKey:'accurate',rasterProjection:fastRef},()=>fastPaint++);
 assert.equal(fastPaint,5);assert.equal(fast.allocations,2);
 assert([...fast.slots.values()].every(x=>!x.canvas.style.transform.includes('scaleX')));

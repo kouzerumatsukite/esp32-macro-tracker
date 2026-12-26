@@ -116,7 +116,7 @@ select.field-control {
 .tracker tbody tr.selected th { color: white; }
 .tracker tbody tr.playing th { color: var(--mint); border-left-color: var(--mint); }
 .tracker.time-rows #tracker-rows tr[data-row] th {cursor:pointer;}
-.tracker.short-heads .sub-head span {display:none;}
+.tracker.short-heads .macro-head span,.tracker.short-vols .vol-head span {display:none;}
 .row-select { min-height: 27px; width: 100%; padding: 0; background: transparent; border: none; font: inherit; color: inherit; }
 .tracker td { text-align: center; }
 .tracker td:focus-within { box-shadow: inset 0 0 0 1px var(--voice, var(--mint)); background: #1e2d3d; }
@@ -209,13 +209,13 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
   .speed-buttons .icon { min-height: 34px; width: 36px; }
 }
 
-.note-edit { min-height: 30px; padding-inline: 9px; font-size: .75rem; }
-.note-edit[hidden] { display: none; }
+.note-edit,.pattern-follow { min-height: 30px; padding-inline: 9px; font-size: .75rem; }
+.note-edit[hidden],.pattern-follow[hidden] { display: none; }
 .note-edit[aria-pressed=true] { color: #18281a; background: var(--mint); border-color: var(--mint); }
 .note-edit[aria-pressed=true]:hover { background: #cfffae; }
 .note-editing .cell-input[data-field=base] { cursor: cell; }
 .note-editing .cell-input[data-field=base]:focus-visible { background: #273b2d; box-shadow: inset 0 0 0 2px var(--mint); }
-@media (max-width: 580px) { .note-edit { padding-inline: 6px; font-size: .69rem; } .history { gap: 0; } }
+@media (max-width: 580px) { .note-edit,.pattern-follow { padding-inline: 6px; font-size: .69rem; } .history { gap: 0; } }
 
 .note-options { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; padding:7px 12px; border-top:1px solid var(--line); background:var(--surface); font-size:.75rem; }
 .note-selects { display:flex; align-items:center; gap:10px; flex:1 1 185px; min-width:0; }
@@ -247,6 +247,9 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .scope-register { min-width:0; padding:0 3px; border-left:1px solid #354050; font:.68rem/1.25 var(--mono); white-space:nowrap; }
 .scope-register .register-line { display:flex; justify-content:space-between; align-items:center; gap:2px; overflow:hidden; white-space:nowrap; }
 .scope-register .register-line:first-child { color:var(--voice); font-weight:650; }
+.scope-register .register-heading {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);}
+.scope-register .register-voice-label {text-align:center;}
+.scope-register .register-heading [data-register="macro"] {text-align:right;}
 .scope-register .register-line > span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .scope-register[data-muted=true] { opacity:.50; }
 .scope-traces { grid-row:2; min-height:0; }
@@ -705,8 +708,8 @@ html.split-resizing {overflow-anchor:none;}
 /* Noise is one byte per macro step; preserve proportional editor columns. */
 .tracker.macro .cell-input[data-field=noise]{color:var(--v3);}
 
-/* Live volume tint is restricted to voice titles: no grid or waveform geometry changes. */
-.tracker .voice-toggle, .tracker .voice-toggle:hover, .scope-voice-label, .rain-axis-voice, .rain-voice > span, .unified-meters .rain-voice[data-selected=true] > span {
+/* Live volume tint covers voice titles and the matching register panels; no grid or waveform geometry changes. */
+.tracker .voice-toggle, .tracker .voice-toggle:hover, .scope-voice-label, .scope-register, .rain-axis-voice, .rain-voice > span, .unified-meters .rain-voice[data-selected=true] > span {
   background-image: linear-gradient(color-mix(in srgb, var(--voice) var(--voice-glow, 0%), transparent), color-mix(in srgb, var(--voice) var(--voice-glow, 0%), transparent));
 }
 
@@ -717,6 +720,11 @@ html.split-resizing {overflow-anchor:none;}
 .rain-voices:not(.unified-meters) .rain-voice[data-selected=true] {box-shadow:none;background:transparent;}
 .rain-axis-voices {position:absolute;z-index:2;left:42px;right:0;top:0;height:30px;display:grid;grid-template-columns:repeat(var(--voice-count,4),minmax(0,1fr));}
 .rain-axis-voices[hidden] {display:none;}
+/* A neutral shared rail: the canvas contains only light, so its background
+   never participates in the additive blend. */
+.rain-shared-meter {position:absolute;z-index:2;left:44px;right:2px;top:6px;width:calc(100% - 46px);height:18px;pointer-events:none;border-radius:3px;background:repeating-linear-gradient(90deg,#ffffff14 0 1px,transparent 1px 25%),#303030;}
+.rain-shared-meter[hidden] {display:none;}
+
 .rain-axis-voice {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background-color:transparent;color:var(--voice);border:0;border-left:1px solid #354050;font:600 .75rem var(--mono);padding:0;cursor:pointer;}
 .rain-axis-voice[data-selected=true] {box-shadow:inset 0 2px var(--voice);}
 .rain-axis-voice.voice-muted {opacity:.47;text-decoration:line-through;}
@@ -1099,12 +1107,14 @@ html.split-resizing {overflow-anchor:none;}
 #block-size {order:-1;margin-right:2px;font-size:.75rem;color:var(--muted);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 
 /* Merged cells: one block with its text at the top. Rows stay separate elements, only the lines between them go. */
-.tracker #tracker-rows td.cell-input.merged {background:color-mix(in srgb,var(--mint) 7%,#1a212c);}
-.tracker #tracker-rows tr.playing td.cell-input.merged {background:#2f4236;}
+.tracker #tracker-rows td.cell-input.merged:not(.in-block):not(:focus) {background:var(--inset);}
+.tracker #tracker-rows tr:is(.playing,.selected) td.cell-input.merged:not(.in-block):not(:focus) {background:transparent;}
 .tracker #tracker-rows td.cell-input.merge-open {border-bottom-color:transparent;}
 .tracker #tracker-rows td.cell-input.merged.merge-under[data-field] {color:transparent;}
-.tracker #tracker-rows td.cell-input.merged:not(.merge-open) {border-bottom-color:#53655f;}
-.tracker #tracker-rows td.cell-input.merged:not(.voice-end) {border-right-color:color-mix(in srgb,var(--mint) 9%,#1f2733);}
+/* Neutral but distinct outer edges, with no seams within a merged block. */
+.tracker #tracker-rows td.cell-input.merged:not(.merge-under):not(:focus) {box-shadow:inset 0 1px #465365;}
+.tracker #tracker-rows td.cell-input.merged:not(.merge-open) {border-bottom-color:#465365;}
+.tracker #tracker-rows td.cell-input.merged:not(.voice-end) {border-right-color:var(--grid);}
 .tracker #tracker-rows td.cell-input.in-block,.tracker #tracker-rows th.in-block {background:color-mix(in srgb,var(--mint) 20%,#1b2530);}
 .tracker:not(.macro) #tracker-rows {user-select:none;-webkit-user-select:none;}
 .tracker #tracker-rows td.cell-input {-webkit-touch-callout:none;}
@@ -1139,6 +1149,7 @@ html.split-resizing {overflow-anchor:none;}
 .song-notes-part {min-width:0;max-width:72ch;}
 .song-notes-part h3 {margin:0 0 6px;font-size:.8rem;color:var(--mint);}
 .song-notes-part p,.song-notes-empty,.song-notes-help {margin:0 0 8px;font-size:.86rem;line-height:1.55;color:var(--text);overflow-wrap:anywhere;}
+.song-notes-link {color:var(--mint);text-decoration:underline;text-underline-offset:2px;}
 .song-notes-empty,.song-notes-help {color:var(--muted);}
 .song-notes-help {margin:6px 0 0;font-size:.76rem;}
 .song-notes-moment {display:grid;grid-template-columns:3.4em 1fr;gap:6px;width:100%;padding:4px 6px;margin-left:-6px;border:0;border-radius:6px;background:none;color:var(--text);font:.84rem/1.45 var(--sans);text-align:left;cursor:pointer;}
@@ -1179,3 +1190,15 @@ html.split-resizing {overflow-anchor:none;}
 .voice-toggle,.rain-voice > span,.rain-axis-voice {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;}
 @media(max-width:580px){.workspace-group .mixer {padding:10px;}.mixer-head {align-items:flex-start;}.mixer-strips {grid-template-columns:repeat(var(--strips),84px);}}
 @media(pointer:coarse){.mixer-buttons .button {min-height:36px;width:36px;}.mixer-fader {width:34px;}}
+
+/* Compact pattern view removes entire columns, not just their ink. */
+.tracker:not(.macro).compact-notes,.wide-voices[data-tab=sequence] .tracker:not(.macro).compact-notes {min-width:calc(38px + var(--frames-col,0px) + var(--voice-count,4)*52px);}
+.tracker:not(.macro).compact-notes .note-col {width:auto;}
+.tracker:not(.macro):not(.short-heads) .cell-input[data-field=macro]:not(.empty):not(.merge-under)::before {content:'M';}
+.tracker:not(.macro):not(.short-vols) .cell-input[data-field=volume]:not(.empty):not(.merge-under)::before {content:'v';}
+.editor-head .pattern-mode-controls,.grid-tools {flex-wrap:wrap;min-width:0;}
+.editor-head .pattern-mode-controls {flex:0 1 auto;justify-content:flex-end;}
+@media(max-width:580px){.tracker:not(.macro).compact-notes,.wide-voices[data-tab=sequence] .tracker:not(.macro).compact-notes {min-width:calc(28px + var(--frames-col,0px) + var(--voice-count,4)*42px);}}
+
+.pattern-loop-bounds {display:contents;}
+.pattern-loop-bounds[hidden] {display:none;}

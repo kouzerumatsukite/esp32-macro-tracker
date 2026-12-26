@@ -5,7 +5,7 @@ const gen=(div,n=64)=>Array.from({length:n},(_,tick)=>({
   tick,sequenceIndex:Math.floor(tick/32),frameInRow:tick%32,rowFrames:32,
   voices:[{pitch:100,duty:128,volume:200,macro:4,step:Math.floor(tick/div)%2,macroHold:tick%div,trigger:tick===0}]
 }));
-const runs=(frames,byteOnly=false)=>[...rainNoteRuns(frames,0,0,32,true,byteOnly)];
+const runs=(frames,pitchRange=null)=>[...rainNoteRuns(frames,0,0,32,true,pitchRange)];
 for(const divisor of [1,2,4,8,16,32]){
   const f=gen(divisor);
   const out=runs(f);
@@ -22,9 +22,10 @@ let f=gen(16,32);
 f[3].voices[0].volume=0;
 assert.equal(runs(f).reduce((a,b)=>a+b.height,0),31);
 assert.equal(runs(f).length,3);
-f=gen(16,32);f[5].voices[0].pitch=300;
-assert.equal(runs(f,true).reduce((a,b)=>a+b.height,0),31);
-assert.equal(runs(f,true).length,3);
+f=gen(16,32);f[5].voices[0].pitch=337;f[7].voices[0].pitch=-13;
+assert.equal(runs(f,[-12,336]).reduce((a,b)=>a+b.height,0),30);
+f[5].voices[0].pitch=336;f[7].voices[0].pitch=-12;
+assert.equal(runs(f,[-12,336]).reduce((a,b)=>a+b.height,0),32);
 f=gen(16,32);f[5].voices[0].trigger=true;
 assert.equal(runs(f).length,3);
 assert.equal(runs(f).filter(x=>x.sample.trigger).length,2);
