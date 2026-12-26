@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {projectFromJSON} from '../dist/engine.mjs';
+import {projectFromJSON,transportTimeline,engineHz} from '../dist/engine.mjs';
+import {readNotes,rowForTime} from '../dist/notes-panel.mjs';
 import {examples,uploadedExamples,initialProject} from '../dist/examples.mjs';
 
 // Only audit the uploaded modules as source data here. The site loads a
@@ -125,8 +126,14 @@ const geminiBytes=readFileSync(new URL('../dist/glass-lanterns-at-2am.json',impo
 assert.equal(createHash('sha256').update(geminiBytes).digest('hex'),'615608f9bbd2ef37de32d76507c0e337dc382147c205ea0dbadc02a59d742ec1');
 const originalGemini=JSON.parse(geminiBytes.toString('utf8'));
 const gemini=await uploadedExamples.find(e=>e.id==='glass-lanterns-at-2am').load();
-assert.deepEqual(gemini,originalGemini);
+assert.deepEqual({...gemini,notes:originalGemini.notes},originalGemini);
 const g=projectFromJSON(gemini);
 assert.equal(g.name,'Glass Lanterns at 2 A.M.');assert.equal(g.artist,'Gemini');
 assert.equal(g.voiceCount,12);assert.equal(g.timingHz,240);assert.equal(g.patterns.length,20);assert.equal(g.macros.length,20);
-console.log('PASS: Gemini original byte-identical, all fields preserved, creator credit retained');
+const sections=readNotes(g.notes);
+assert.deepEqual(sections.map(x=>x.title),['The story','Listen along','How it is made']);
+const moments=sections[1].lines;
+assert.deepEqual(moments.map(x=>x.seconds),[0,8,16,32,40,56,64,80]);
+const gTimeline=transportTimeline(g);
+assert.deepEqual(moments.map(x=>gTimeline.rows[rowForTime(gTimeline.rows,x.seconds,engineHz(g))].orderIndex+1),[1,3,5,9,11,15,17,21]);
+console.log('PASS: Gemini original byte-identical, musical fields preserved, all eight movement timestamps seek correctly');

@@ -322,7 +322,23 @@ export const uploadedExamples=Object.freeze([
   {id:'glass-lanterns-at-2am',title:'Glass Lanterns at 2 A.M.',kind:'Music',description:'By Gemini · eight movements in D Dorian and F Lydian, a late-night walk for Kouzy.',meta:['12 voices','240 Hz','20 patterns','Stereo'],load:async()=>{
     const response=await fetch(new URL('./glass-lanterns-at-2am.json',import.meta.url));
     if(!response.ok)throw new Error('Glass Lanterns at 2 A.M. data could not be loaded.');
-    return await response.json();
+    const song=await response.json();
+    // Preserve Gemini's original file; format the commentary for the tracker.
+    return {...song,notes:`# The story
+Glass Lanterns at 2 A.M. is a late-night walk in eight movements, composed by Gemini for Kouzy.
+
+# Listen along
+0:00 I. Quiet Street (01–02). Rain air-swells, stereo breathing PWM pads, and glass music-box plucks in D Dorian.
+0:08 II. First Footsteps (03–04). Warm sub bass and wooden rimshots carry the Lantern motif with a dotted-eighth stereo echo.
+0:16 III. Neon Crosswalk (05–08). Subtle [32, 28] swing groove, octave-bouncing Pulse Bass, Sky Arps, and a singing legato lead.
+0:32 IV. Overpass Lift (09–10). Rising chord climb with stereo noise swell lifting out of D Dorian into F Lydian.
+0:40 V. Glass Lanterns (11–14). Full 12-voice F Lydian chorus with soaring vibrato lead, counter-bells, and shimmering arps.
+0:56 VI. Bridge Over Water (15–16). Half-time Bb Lydian interlude with bell solo and a gentle rubato breath before the climax.
+1:04 VII. Last Train Home (17–20). Elevated final chorus with harmonic 3rd/6th Counter Bell line.
+1:20 VIII. Front Porch Light (21–22). Tender deconstruction and ritardando coda resolving onto a warm Dadd9 chord.
+
+# How it is made
+12 voices, 240 Hz engine clock, stereo mixer, 32 kHz LFSR noise, fine-pitch detune & vibrato, per-slot swing, and rubato row timing.`};
   }},
   {id:'the-fox-who-ferried-the-moon',title:'The Fox Who Ferried the Moon',kind:'Music',description:'By Astra · a crossing in four voices, for Kouzy. A late-night ferry, a moonlit duet, and one golden coin.',meta:['4 voices','120 Hz','21 patterns','Stereo'],load:async()=>{
     const response=await fetch(new URL('./the-fox-who-ferried-the-moon.json',import.meta.url));
