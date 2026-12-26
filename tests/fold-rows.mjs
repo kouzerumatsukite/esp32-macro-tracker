@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import {foldRows,foldPattern} from '../dist/fold-rows.mjs';
 import {uploadedExamples} from '../dist/examples.mjs';
 import {projectFromJSON,newClock,advanceSong,advance,starterProject,resizeProjectVoices,blankPattern,transportTimeline} from '../dist/engine.mjs';
+import {mergeAt} from '../dist/cell-merges.mjs';
 import {marbleRun} from '../dist/marble-run.mjs';
 import {smallFoxOverture} from '../dist/small-fox-overture.mjs';
 import {smallFoxOvertureLight} from '../dist/small-fox-overture-60.mjs';
 
 const load=p=>projectFromJSON(JSON.parse(JSON.stringify(p))), rows=p=>p.patterns.reduce((n,q)=>n+q.rows.length,0);
-for(const [id,make,most] of [['marble-run',marbleRun,.4],['small-fox-overture',smallFoxOverture,.3],['small-fox-overture-60',smallFoxOvertureLight,.3]]){
+for(const [id,make,most] of [['marble-run',marbleRun,.4],['small-fox-overture',smallFoxOverture,.35],['small-fox-overture-60',smallFoxOvertureLight,.35]]){
   const before={...load(make()),songLoop:false}, after={...load(await uploadedExamples.find(e=>e.id===id).load()),songLoop:false};
   const a=newClock(before.voiceCount??4), b=newClock(after.voiceCount??4);let ticks=0;
   for(;;ticks++){
@@ -18,6 +19,8 @@ for(const [id,make,most] of [['marble-run',marbleRun,.4],['small-fox-overture',s
     assert.equal(x.orderIndex,y.orderIndex);assert.deepEqual(y.voices,x.voices,id+' tick '+ticks);
   }
   assert.equal(ticks,transportTimeline(after).ticks);assert(rows(after)<rows(before)*most,id);
+  // One cell per note: no empty cell is left on its own below another cell of its voice.
+  for(const q of after.patterns)q.rows.forEach((row,r)=>row.forEach((cell,v)=>assert(!r||cell||mergeAt(q,r,v)?.row<r,id+' has a loose cell')));
 }
 // Loop bounds, rows with their own length, a groove, uneven tempo and very long rests.
 const p=resizeProjectVoices(starterProject(false),1), q={...blankPattern('Loop',40,1),loop:true,loopstart:6,loopend:21};

@@ -13,13 +13,13 @@ const expected=[
  ['no-bar-twice','No Bar Twice','noBarTwice','bb774cfbb88b7e47c47c4647c031cae7f2a48c8769910a1ee93643882532bdc6'],
  ['neon-tail','Neon Tail','neonTail','bc89f69ff5f849220e7352a4b99acf2ad56d8960f1b4a16e726a48c8d484f03e'],
  ['rain-cafe-v2','Rainy Café v2','rainyCafe','b482821afa6d36b00933bd35829bf810b5eaa7aea548815144bb8daac65bb982'],
- ['small-fox-overture','Overture for a Small Fox','smallFoxOverture','6ea31b9155e6f0062523d446f5e80f59864ab42d520bb31d7c13d1ff91745a76'],
- ['small-fox-overture-60','Overture for a Small Fox (60 Hz)','smallFoxOvertureLight','8b77faa54123e4bacb6019d4f456478223a564dd00aad8205d98247d71e719d3'],
+ ['small-fox-overture','Overture for a Small Fox','smallFoxOverture','c3a9f3cc892a12b63d3c5c5d9960f48d22dc231680ca105c8c2d127adedbd8d9'],
+ ['small-fox-overture-60','Overture for a Small Fox (60 Hz)','smallFoxOvertureLight','cf9c7548f84a99fee5fd5939f5c716fa4ec87ef666b136af5c1020ddb0219c8c'],
  ['afterglow','Afterglow','afterglow','923a7b7f90a1b88eaba226dfe86496ace6ccee4b70df96c8f3f26c4ed317181d'],
  ['small-warm-room','Small Warm Room','smallWarmRoom','8fb4e59f6654d817beb7d00a929ac2cb37516a3059296086d6e9e4267a64ebbb'],
  ['sea-glass','Sea Glass','seaGlass','7762ab024bbcef15e7517eb3b722b40c34e76a1ab23a640f7c05e7cae82ccd06']
 ];
-assert.equal(uploadedExamples.length,expected.length+7);
+assert.equal(uploadedExamples.length,expected.length+8);
 assert.equal(new Set([...examples,...uploadedExamples].map(e=>e.id)).size,examples.length+uploadedExamples.length);
 for(const [id,title,fn,digest] of expected){
  const item=uploadedExamples.find(e=>e.id===id);
@@ -87,10 +87,17 @@ assert.match(cafe.toString('utf8'),/timingHz:960,framesPerRow:31,tempo:151/);
 const overture=readFileSync(new URL('../dist/small-fox-overture.mjs',import.meta.url),'utf8');
 assert.match(overture,/CLOCK=1920, TICKS=40, LINK=6, VOICES=16/);
 assert.match(overture,/voiceCount:VOICES,timingHz:CLOCK,framesPerRow:TICKS/);
-assert.deepEqual(uploadedExamples.find(e=>e.id==='small-fox-overture').meta,['16 voices','1920 Hz','Row lengths']);
+assert.deepEqual(uploadedExamples.find(e=>e.id==='small-fox-overture').meta,['16 voices','1920 Hz','Stereo','Row lengths']);
 const light=readFileSync(new URL('../dist/small-fox-overture-60.mjs',import.meta.url),'utf8');
 assert.match(light,/CLOCK=60, TICKS=1, ROLL_ROWS=8, VOICES=16/);
 assert.match(light,/voiceCount:VOICES,timingHz:CLOCK,framesPerRow:TICKS/);
-assert.deepEqual(uploadedExamples.find(e=>e.id==='small-fox-overture-60').meta,['16 voices','60 Hz','Row lengths']);
+assert.deepEqual(uploadedExamples.find(e=>e.id==='small-fox-overture-60').meta,['16 voices','60 Hz','Stereo','Row lengths']);
 assert.equal(initialProject().name,'The Long Way Home');
 console.log('PASS: 12 byte-identical uploaded example sources, unique credited lazy catalog entries, unchanged default project');
+
+const panBytes=readFileSync(new URL('../dist/pan-lab.json',import.meta.url));
+assert.equal(createHash('sha256').update(panBytes).digest('hex'),'293ee2033e6169a41302e96e373db2209d059c30c1c458adb5a33b81f01e279d');
+const pan=projectFromJSON(JSON.parse(panBytes.toString('utf8')));
+assert.equal(pan.name,'Pan Lab');assert.equal(pan.artist,'Claude & Kouzy');assert.equal(pan.voiceCount,2);
+assert.equal(pan.patterns.length,5);assert.equal(pan.macros.length,13);assert.equal(pan.timingHz,240);
+assert.equal(uploadedExamples.find(e=>e.id==='pan-lab').kind,'Experiment');

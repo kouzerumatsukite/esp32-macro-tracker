@@ -3,7 +3,7 @@ import {usesNoise, widenNoise, noiseSwitch, columnValue, stepSound, soundBefore,
 import {expandProject} from './project-file.mjs';
 import {tidyMerges, mergesValid} from './cell-merges.mjs';
 import {slotGroove, slotRow, songSlotsFromJSON, flattenLanes} from './song-slots.mjs';
-export const formatStepNumber = n => n.toString(16).toUpperCase().padStart(3, '0');
+export const formatStepNumber = (n, decimal = false) => decimal ? String(n).padStart(3, '0') : n.toString(16).toUpperCase().padStart(2, '0');
 export const HZ = 60; // legacy/default rate
 export const MIN_ENGINE_HZ = 12;
 export const MAX_ENGINE_HZ = 1920;

@@ -2,6 +2,7 @@
 // For songs written on a very fine grid because their tempo moves. Nothing you hear changes.
 import {projectGroove, rowFrames, MAX_FRAMES_PER_ROW} from './engine.mjs';
 import {slotGroove, slotHasLanes} from './song-slots.mjs';
+import {mergeCells} from './cell-merges.mjs';
 
 export function foldPattern(pattern, groove) {
   const keep = [], rows = [], frames = [], place = new Map();
@@ -14,7 +15,10 @@ export function foldPattern(pattern, groove) {
     } else frames[frames.length - 1] += own;
   });
   const {merges, ...rest} = pattern;
-  return {...rest, loopstart: place.get(pattern.loopstart) ?? 0, loopend: place.get(pattern.loopend) ?? rows.length, rows, frames};
+  const folded = {...rest, loopstart: place.get(pattern.loopstart) ?? 0, loopend: place.get(pattern.loopend) ?? rows.length, rows, frames};
+  // What is still empty is there for another voice. Each note becomes one cell with the empty rows after it.
+  if (rows.length > 1) rows[0].forEach((_, voice) => mergeCells(folded, voice, 0, rows.length, true));
+  return folded;
 }
 // groove: what new rows start from, and the row that Advanced tempo draws at normal height.
 export function foldRows(project, {groove = projectGroove(project), ...changes} = {}) {

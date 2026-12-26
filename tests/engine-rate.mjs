@@ -101,4 +101,5 @@ assert.throws(()=>projectFromJSON({...old,framesPerRow:0}));assert.throws(()=>pr
 console.log('PASS 1920 Hz, 25 PCM samples/tick, ÷32, 256 speed and 1200-tick slow-tempo row');
 
 import {formatStepNumber} from '../dist/engine.mjs';
-assert.deepEqual([0,9,10,15,16,255,256,4096].map(formatStepNumber),['000','009','00A','00F','010','0FF','100','1000']);
+assert.deepEqual([0,9,10,15,16,255,256,4096].map(n=>formatStepNumber(n)),['00','09','0A','0F','10','FF','100','1000']);
+assert.deepEqual([0,9,10,99,255,4096].map(n=>formatStepNumber(n,true)),['000','009','010','099','255','4096']);

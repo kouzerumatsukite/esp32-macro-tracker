@@ -1,11 +1,16 @@
 // First catalog commit timestamps; actual composition dates may be earlier.
 export const EXAMPLE_CATALOG = Object.freeze({
+  "pan-lab": {
+    "creator": "Claude & Kouzy",
+    "added": "2026-12-26T13:32:00+08:00",
+    "meta": ["240 Hz", "2 voices", "5 patterns", "13 macros", "Stereo"]
+  },
   "plainland": {
     "creator": "Kouzerumatsukite",
     "added": "2026-12-23T23:14:25+08:00",
     "meta": [
       "5 patterns",
-      "6 frames/row",
+      "6 steps/row",
       "21 macros"
     ]
   },
@@ -14,7 +19,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "added": "2026-12-24T03:12:15+08:00",
     "meta": [
       "4 patterns",
-      "6 frames/row",
+      "6 steps/row",
       "10 macros"
     ]
   },
@@ -23,7 +28,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "added": "2026-12-24T01:54:52+07:00",
     "meta": [
       "4 patterns",
-      "7 frames/row",
+      "7 steps/row",
       "10 macros"
     ]
   },
@@ -32,7 +37,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "added": "2026-12-24T01:54:52+07:00",
     "meta": [
       "4 patterns",
-      "10 frames/row",
+      "10 steps/row",
       "10 macros"
     ]
   },
@@ -41,7 +46,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "added": "2026-12-24T03:17:49+07:00",
     "meta": [
       "82 patterns",
-      "6 frames/row",
+      "6 steps/row",
       "99 macros"
     ]
   },
@@ -50,7 +55,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "added": "2026-12-24T03:47:28+07:00",
     "meta": [
       "11 patterns",
-      "6 frames/row",
+      "6 steps/row",
       "15 macros"
     ]
   },
@@ -59,7 +64,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "added": "2026-12-23T19:03:16Z",
     "meta": [
       "4 patterns",
-      "7 frames/row",
+      "7 steps/row",
       "10 macros"
     ]
   },
@@ -68,7 +73,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "added": "2026-12-23T22:28:58+08:00",
     "meta": [
       "2 patterns",
-      "6 frames/row",
+      "6 steps/row",
       "5 macros"
     ]
   },
@@ -77,7 +82,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "added": "2026-12-23T22:28:58+08:00",
     "meta": [
       "2 patterns",
-      "8 frames/row",
+      "8 steps/row",
       "10 macros"
     ]
   },
@@ -86,7 +91,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "added": "2026-12-23T22:28:58+08:00",
     "meta": [
       "2 patterns",
-      "6 frames/row",
+      "6 steps/row",
       "10 macros"
     ]
   },
@@ -95,7 +100,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "added": "2026-12-23T22:28:58+08:00",
     "meta": [
       "2 patterns",
-      "5 frames/row",
+      "5 steps/row",
       "10 macros"
     ]
   },
@@ -104,7 +109,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "added": "2026-12-23T22:28:58+08:00",
     "meta": [
       "2 patterns",
-      "6 frames/row",
+      "6 steps/row",
       "6 macros"
     ]
   },
@@ -113,7 +118,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "added": "2026-12-23T22:28:58+08:00",
     "meta": [
       "2 patterns",
-      "6 frames/row",
+      "6 steps/row",
       "6 macros"
     ]
   },
@@ -140,7 +145,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "added": "2026-12-24T14:09:39+07:00",
     "meta": [
       "7 patterns",
-      "5 frames/row",
+      "5 steps/row",
       "Editable project"
     ]
   },
@@ -149,7 +154,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "added": "2026-12-24T14:09:39+07:00",
     "meta": [
       "12 patterns",
-      "7 frames/row",
+      "7 steps/row",
       "Editable project"
     ]
   },
@@ -168,6 +173,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "meta": [
       "16 voices",
       "1920 Hz",
+      "Stereo",
       "Row lengths"
     ]
   },
@@ -177,6 +183,7 @@ export const EXAMPLE_CATALOG = Object.freeze({
     "meta": [
       "16 voices",
       "60 Hz",
+      "Stereo",
       "Row lengths"
     ]
   },

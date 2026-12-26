@@ -44,6 +44,10 @@ The center is full volume on both sides and panning lowers the other side: left 
 
 The tracker plays stereo. So does the chip player with `STEREO=1` or `IDAC=1` on the ESP32, with `QUAD=1` on the ESP8266, or with an I2S DAC module on either chip. The other builds have one output and play the average of both sides.
 
+## Around you instead of in front of you
+
+Two voices with the same note, one far left and one far right, are heard as one sound without a place when their waves start at different points. Give both macros an ABS phase in step 0, 0 on the left and 64 (a quarter wave) on the right, and leave the other steps at REL +0. A slow fine pitch swing of a few units, opposite on both sides and back at the start when the macro loops, keeps it alive. A quarter wave also survives on one speaker: the sum of both is 3 dB quieter than two equal waves, where half a wave (128) would lose the note itself. *Overture for a Small Fox* does this wherever a player rests; macros ending in “left ear” and “right ear”. The idea is Kouzy's.
+
 ## Data
 
 Optional fields of a macro, each with 256 entries: `dutyRelative`, `volumeRelative`, `noise`, `noiseOn`, `noiseRelative`, `pan`, `panRelative`, `phase`, `phaseRelative` (missing = all REL), `fine`, `fineRelative`. Pan and fine are two's complement bytes, like REL pitches. With shared components, an ABS/REL list belongs to its column: a pool entry is then `{"values": […], "relative": […], "on": […]}` with only the lists it needs (`on` is the noise switch), and `pan`, `phase` and `fine` have pools of their own.

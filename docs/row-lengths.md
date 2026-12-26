@@ -1,11 +1,11 @@
-# Row lengths: the Frames column and advanced tempo
+# Row lengths: the Steps column and advanced tempo
 
 Two buttons beside **Edit mode**, each off by default and remembered by the browser:
 
-- **Frames** shows a column next to the step number with how many engine frames each row lasts.
+- **Steps** shows a column before the row numbers with how many steps each row lasts. A step is one tick (frame) of the engine clock, and a macro at rate ×1 plays one of its steps in each.
 - **Advanced tempo** gives every row the height of its length and lets you drag it.
 
-## The Frames column
+## The Steps column
 
 - **Dim** numbers come from the groove (the slot's own groove if it has one, otherwise the song's).
 - **Bright** numbers were set for that row. They win over any groove.
@@ -19,7 +19,7 @@ What it is for:
 
 ## Advanced tempo, and zoom
 
-With **Advanced tempo** on, drag the lower edge of a step number to make its row longer or shorter, like resizing rows in a spreadsheet. Select several rows by their step numbers first to give all of them the same length. Escape cancels a drag, and a double-click on the edge gives the rows back to the groove. One drag is one undo step. With the button off, rows have equal heights and cannot be dragged; their lengths still apply.
+With **Advanced tempo** on, drag the line under a number in Rows or Steps to make its row longer or shorter, like resizing rows in a spreadsheet. Select several rows by their row numbers first to give all of them the same length. Escape cancels a drag, and a double-click on the edge gives the rows back to the groove. One drag is one undo step. With the button off, rows have equal heights and cannot be dragged; their lengths still apply.
 
 The Rainfall uses the same heights, so both stay lined up. An average row of the song's groove keeps the normal height, so slots with another groove look faster or slower too. Only rows below 4 or above 2000 pixels are not to scale.
 
@@ -33,7 +33,7 @@ For developers: `dist/row-scale.mjs` maps rows to pixels and back, through song 
 
 ## Data
 
-A pattern has an optional list `frames`, one entry per row, `null` = the groove. Nulls at the end are left out, and a pattern without own lengths has no such field, so other projects are saved exactly as before.
+A pattern has an optional list `frames` (the steps of its rows), one entry per row, `null` = the groove. Nulls at the end are left out, and a pattern without own lengths has no such field, so other projects are saved exactly as before.
 
 ```json
 {"name": "Intro", "loop": true, "loopstart": 0, "loopend": 4, "frames": [null, 64, null, 32], "rows": [...]}
@@ -53,4 +53,4 @@ Tests: `tests/row-frames.mjs`, and the row length fixture in `esp8266/tests/play
 
 ## Folded songs
 
-`dist/fold-rows.mjs` turns empty rows into the length of the row before them, without changing what plays. Marble Run and both editions of the Overture for a Small Fox are written on a very fine grid because their tempo moves all the time. Their source files stay as they are, and are folded when loaded: 24,978 rows become 5,883. `tests/fold-rows.mjs` compares every tick with the original. Songs with voice sequences or slot grooves are refused.
+`dist/fold-rows.mjs` turns empty rows into the length of the row before them, without changing what plays. Marble Run and both editions of the Overture for a Small Fox are written on a very fine grid because their tempo moves all the time. Their source files stay as they are, and are folded when loaded: 24,978 rows become 7,009. What is still empty after that is there for another voice, so each note is [merged](cell-merges.md) with the empty rows after it. `tests/fold-rows.mjs` compares every tick with the original. Songs with voice sequences or slot grooves are refused.

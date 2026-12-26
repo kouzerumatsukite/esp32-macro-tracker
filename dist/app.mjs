@@ -16,7 +16,7 @@ import {examples, uploadedExamples, initialProject} from './examples.mjs';
 import {AudioCushion, BufferedStream} from './audio-buffer.mjs';
 import {occurrenceForPattern, editOrder, orderHue, transportJump, remapLoopStart, ORDER_PALETTE, orderColors, editOrderColors, nextEmptyPattern, orderColorValid, orderColorHex} from './song-order-controls.mjs';
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
-import {mergeAt, mergeCells, unmergeCells, eventsBelow, tidyMerges, growBlock} from './cell-merges.mjs';
+import {mergeAt, mergeCells, unmergeCells, eventsBelow, tidyMerges, growBlock,cellEdge} from './cell-merges.mjs';
 import {rowScale, rowHeights, shiftScale, windowScaledRows, PLAIN_ROWS, ROW_HEIGHT, ZOOMS} from './row-scale.mjs';
 import {withOldNoise,usesNoise,noiseSwitch,writeNoiseSwitch,MACRO_COLUMNS,hasSign,columnRelative,columnValue,showColumn,parseColumn,writeColumn,writeColumnMode,usesFullColumns} from './macro-columns.mjs';
 import {slotCell,slotLane,slotGroove,slotHasLanes,slotPattern,laneRows,laneUses,songSlots,storeSongSlots,editSongSlots,setSlotLane,setSlotGroove,setLaneRows,makeLaneUnique} from './song-slots.mjs';
@@ -196,6 +196,17 @@ let timelineCache = null;
 let timeRows=false, rowZoom=1, framesShown=false;     // timeRows = advanced tempo control
 try{timeRows=browserStorage?.getItem('tracker-time-rows')==='1';const zoom=Number(browserStorage?.getItem('tracker-row-zoom'));if(ZOOMS.includes(zoom))rowZoom=zoom;framesShown=browserStorage?.getItem('tracker-frames-column')==='1';}catch{}
 let resizing=null;                                     // rows whose edge is being dragged: {pattern, rows, frames}
+// Row and macro step numbers as two hexadecimal or three decimal digits, everywhere at once.
+let decimalSteps=false;
+try{decimalSteps=browserStorage?.getItem('tracker-step-numbers')==='dec';}catch{}
+const stepNumber=n=>formatStepNumber(n,decimalSteps);
+const stepHeading=()=>'<button type="button" class="step-base" data-step-base title="These numbers are '+(decimalSteps?'decimal. Click for hexadecimal':'hexadecimal. Click for decimal')+'">'+(tab==='macro'?'Steps':'Rows')+'<br>('+(decimalSteps?'dec':'hex')+')</button>';
+function toggleStepBase(){
+  decimalSteps=!decimalSteps;
+  try{browserStorage?.setItem('tracker-step-numbers',decimalSteps?'dec':'hex');}catch{}
+  gridMode=null;
+  renderGrid();invalidateRainTiles();syncChartScroll();updateTransportReadout();requestPlot();
+}
 const liveFrames=(pattern,groove,row)=>resizing?.pattern===pattern&&resizing.rows.includes(row)?resizing.frames??rowFrames(null,groove,row):rowFrames(pattern,groove,row);
 const scaledRows=()=>tab==='sequence'&&(timeRows||rowZoom!==1);
 const rowScales=new Map();                             // emptied whenever rows or grooves may have changed
@@ -269,7 +280,7 @@ function syncRowView(){
   setAttr($('tempo-rows'),'aria-pressed',timeRows);
   syncMergeButton();
   const slider=$('row-zoom');
-  if(slider){setValue(slider,'value',String(ZOOMS.indexOf(rowZoom)));setText($('row-zoom-value'),Math.round(rowZoom*100)+'%');setAttr(slider,'aria-valuetext',Math.round(rowZoom*100)+' percent');}
+  if(slider){setValue(slider,'value',String(ZOOMS.indexOf(rowZoom)));setText($('row-zoom-value'),(rowZoom===1?'':'↺ ')+Math.round(rowZoom*100)+'%');setClass($('row-zoom-value'),'changed',rowZoom!==1);setAttr(slider,'aria-valuetext',Math.round(rowZoom*100)+' percent');}
 }
 const setRowZoom=(level,anchorY=null)=>{
   const next=ZOOMS[Math.max(0,Math.min(ZOOMS.length-1,level))];
@@ -294,9 +305,10 @@ let voiceBuses = [];
 let voiceAnalysers = [];
 let mixAnalyser;
 let scopeRequest = 0;
-const SCOPE_SECONDS = .02;
+const SCOPE_WINDOWS = [2.5, 5, 10, 20, 40, 80, 160], SCOPE_DEFAULT = 20;     // milliseconds
 const SCOPE_FFT = 4096;
-const scopeBuffer = new Float32Array(SCOPE_FFT);
+let scopeBuffer = new Float32Array(SCOPE_FFT), scopeWindow = SCOPE_DEFAULT;
+try{const saved=Number(browserStorage?.getItem('tracker-scope-window'));if(SCOPE_WINDOWS.includes(saved))scopeWindow=saved;}catch{}
 let sequenceDestination;
 let audioVoices = [];
 let auditionVoices = [];
@@ -916,13 +928,13 @@ function renderSongControls() {
   <button id="song-loop" class="button" aria-pressed="${project.songLoop}" title="Loop from the end back to the chosen order occurrence">${project.songLoop ? 'Loop song' : 'Once'}</button>
   <button id="follow-mode" class="button" aria-pressed="${followMode}" title="Follow audible playback and center the playing row">Follow-mode</button>
 
-  <label class="tempo-control">Tempo <input id="tempo" inputmode="numeric" type="text" value="${project.tempo}" maxlength="3" title="150 = integer frames per row; other values change sequence tempo only"></label>
+  <label class="tempo-control">Tempo <input id="tempo" inputmode="numeric" type="text" value="${project.tempo}" maxlength="3" title="150 = whole steps per row; other values change sequence tempo only"></label>
   <div class="arrangement-speed" aria-label="Sequence groove">
-    <span class="speed-label">Groove <small>frames/row</small></span>
+    <span class="speed-label">Groove <small>steps/row</small></span>
     <div class="speed-buttons">
-      <button id="speed-minus" class="icon" type="button" aria-label="Decrease frames per row" title="Fewer frames per row (faster)">−</button>
-      <input id="speed-value" type="text" maxlength="1279" value="${projectGroove(project).join(' ')}" aria-label="Groove frames per row" title="One duration or repeating durations, separated by spaces">
-      <button id="speed-plus" class="icon" type="button" aria-label="Increase frames per row" title="More frames per row (slower)">+</button>
+      <button id="speed-minus" class="icon" type="button" aria-label="Decrease steps per row" title="Fewer steps per row (faster)">−</button>
+      <input id="speed-value" type="text" maxlength="1279" value="${projectGroove(project).join(' ')}" aria-label="Groove steps per row" title="One duration or repeating durations, separated by spaces">
+      <button id="speed-plus" class="icon" type="button" aria-label="Increase steps per row" title="More steps per row (slower)">+</button>
     </div>
   </div>
   ${advancedPanel('song-advanced','Advanced · '+VOICES.length+' voices',`<label class="song-loop-control">Loop to <select id="song-loop-start" class="field-control" aria-label="Song loop start occurrence" title="After the final occurrence, jump back here; the intro plays once.">${project.songOrder.map((pattern,i)=>'<option value="'+i+'" '+(i===(project.songLoopStart??0)?'selected':'')+'>'+digits(i+1,2)+' · '+patternId(pattern)+'</option>').join('')}</select></label><label class="voice-count-control">Voices <select id="voice-count" class="field-control" aria-label="Voice count">${Array.from({length:MAX_VOICES},(_,i)=>'<option value="'+(i+1)+'" '+(i+1===VOICES.length?'selected':'')+'>'+(i+1)+'</option>').join('')}</select></label>`)}
@@ -1070,7 +1082,7 @@ function slotVoicesMarkup() {
       <span class="lane-used" id="lane-used"></span>
       <button type="button" id="lane-unique" class="button" title="Copy this voice's notes, so that editing them here changes nothing else">Make unique</button>
     </div>
-    <label class="lane-groove">Slot groove <input type="text" id="slot-groove" class="field-control" list="slot-grooves" autocomplete="off" title="Frames per row while this slot plays, such as 7 5. Empty: the song's groove"></label>
+    <label class="lane-groove">Slot groove <input type="text" id="slot-groove" class="field-control" list="slot-grooves" autocomplete="off" title="Steps per row while this slot plays, such as 7 5. Empty: the song's groove"></label>
     <datalist id="slot-grooves"></datalist>`;
 }
 function laneGridMarkup() {
@@ -1760,7 +1772,7 @@ function sequenceCell(field,voice){
 
 function inputCell(row, field, value, voice = 0) {
   const seq = tab === 'sequence';
-  const label = (seq ? 'Voice ' + (voice + 1) + ', ' : '') + field + ', step ' + row;
+  const label = (seq ? 'Voice ' + (voice + 1) + ', ' : '') + field + (seq ? ', row ' : ', step ') + row;
   const pitch = field === 'base' || field === 'pitch';
   const help = '';
   const placeholder = field === 'base' ? '···' : seq && field === 'volume' ? '·' : '··';
@@ -1772,9 +1784,10 @@ function makeGridRow() {
   const seq = tab === 'sequence';
   const node = document.createElement('tr');
   node.dataset.poolSlot=String(++gridPoolSerial);
-  let body = '<th scope="row"><button class="row-select" data-row="0">000</button>'+(seq?'<i class="row-grip" title="Drag to change how long this row lasts. Double-click: follow the groove"></i>':'')+'</th>';
+  const grip=seq?'<i class="row-grip" title="Drag to change how long this row lasts. Double-click: follow the groove"></i>':'';
+  let body = (seq&&framesShown?'<td class="frames-cell" role="gridcell" tabindex="-1" data-row="0"><span></span>'+grip+'</td>':'')
+    +'<th scope="row"><button class="row-select" data-row="0">000</button>'+grip+'</th>';
   if(seq) {
-    if(framesShown)body += '<td class="frames-cell" role="gridcell" tabindex="-1" data-row="0"><span></span></td>';
     for(let voice=0;voice<VOICES.length;voice++){
       body += sequenceCell('base',voice)+sequenceCell('macro',voice)+sequenceCell('volume',voice);
     }
@@ -1894,8 +1907,8 @@ function bindGridRow(node,key,force=false) {
   setAttr(node,'data-context-row',rowKey);
   if(orderIndex!=null)setAttr(node,'data-order-index',orderIndex);else node.removeAttribute('data-order-index');
   const boundary=gridSongWindow&&row===0;
-  const label=boundary?patternId(patternIndex):formatStepNumber(row);
-  setText(step,label);setAttr(step,'aria-label',(active?'Inspect step ':'Neighbor '+patternId(patternIndex)+' step ')+row);
+  const label=boundary?patternId(patternIndex):stepNumber(row);
+  setText(step,label);setAttr(step,'aria-label',(active?(seq?'Move the player to row ':'Inspect step '):'Neighbor '+patternId(patternIndex)+' row ')+row);
   setValue(step,'disabled',!active);setValue(step,'tabIndex',active?0:-1);
   if(active)setAttr(step,'data-row',rowKey);else step.removeAttribute('data-row');
   for(const input of inputs){
@@ -1903,7 +1916,7 @@ function bindGridRow(node,key,force=false) {
     setValue(input,'disabled',!active);setValue(input,'tabIndex',active?0:-1);
     if(!seq)setValue(input,'readOnly',!macroEdit);
     const {field,voice}=input.dataset;
-    setAttr(input,'aria-label',(active?'':'Neighbor '+patternId(patternIndex)+' · ')+(seq?'Voice '+(Number(voice)+1)+', ':'')+field+', step '+row);
+    setAttr(input,'aria-label',(active?'':'Neighbor '+patternId(patternIndex)+' · ')+(seq?'Voice '+(Number(voice)+1)+', ':'')+field+(seq?', row ':', step ')+row);
   }
   for(const button of parts.modes)setAttr(button,'data-row',rowKey);
   if(parts.noiseSwitch)setAttr(parts.noiseSwitch,'data-row',rowKey);
@@ -1953,7 +1966,7 @@ function bindFrames(cell,entry,row,slot,active){
   setClass(cell,'own',own!==null);
   if(active)setAttr(cell,'data-row',String(row));else cell.removeAttribute('data-row');
   setValue(cell,'tabIndex',active?0:-1);
-  setAttr(cell,'aria-label','Row '+row+' lasts '+frames+' frame'+(frames===1?'':'s')+(own!==null?', set for this row':', from the groove'));
+  setAttr(cell,'aria-label','Row '+row+' lasts '+frames+' step'+(frames===1?'':'s')+(own!==null?', set for this row':', from the groove'));
   setAttr(cell,'title',(own!==null?'Set for this row':'From the groove')+' · '+(frames*150/project.tempo/engineHz(project)).toFixed(3)+' s');
 }
 // One input serves the whole column, so scrolling never has to move forty of them.
@@ -1967,7 +1980,7 @@ function editFrames(row,typed=null){
   framesRow=row;
   framesInput.value=framesInput.defaultValue=String(currentPattern().frames?.[row]??'');
   framesInput.placeholder=cell.firstChild.data??cell.firstChild.textContent;
-  framesInput.setAttribute('aria-label','Frames of row '+row+', empty for the groove');
+  framesInput.setAttribute('aria-label','Steps of row '+row+', empty for the groove');
   cell.append(framesInput);
   framesInput.focus({preventScroll:true});
   if(typed!==null){framesInput.value=typed;framesInput.setSelectionRange(typed.length,typed.length);}else framesInput.select();
@@ -1977,7 +1990,7 @@ function writeFrames(row,text){
   // Lines from a spreadsheet keep their place: an empty one means the groove.
   const list=/\n/.test(text.trim())?text.replace(/\r?\n$/,'').split(/\r?\n/).map(line=>line.trim()):text.trim().split(/[\s,]+/);
   const values=list.map(item=>/^(?:|-+|[·.]+)$/.test(item)?null:parseRowFrames(item)??NaN);
-  if(values.some(Number.isNaN))return note('A row lasts 1–'+MAX_FRAMES_PER_ROW+' frames. Empty = the groove.');
+  if(values.some(Number.isNaN))return note('A row lasts 1–'+MAX_FRAMES_PER_ROW+' steps. Empty = the groove.');
   const pattern=currentPattern();
   if(row+values.length>pattern.rows.length)return note('The pasted rows do not fit in this pattern.');
   if(values.every((value,i)=>value===(pattern.frames?.[row+i]??null)))return;
@@ -2010,7 +2023,7 @@ framesInput.addEventListener('keydown',event=>{
 });
 
 // ---- Selecting a block of cells, and merging it ----
-// A block is whole voices by rows, like the merges themselves. all = picked by the step numbers.
+// A block is whole voices by rows, like the merges themselves. all = picked by the row numbers.
 let block=null;                                        // {anchor:[row,voice], end:[row,voice], all}
 let picking=null;                                      // the pointer that is selecting
 const blockArea=()=>{
@@ -2210,6 +2223,7 @@ const rowTip=Object.assign(document.createElement('output'),{className:'row-tip'
 $('tracker').addEventListener('pointerdown',event=>{
   if(!event.target.matches('.row-grip')||event.button!==0)return;
   const node=event.target.closest('tr');if(node.dataset.row===undefined)return;
+  closeFrames(true);
   event.preventDefault();event.stopImmediatePropagation();
   const row=Number(node.dataset.row),pattern=currentPattern(),rows=rowsWith(row);
   const groove=slotGroove(project,viewSlot())??projectGroove(project), main=projectGroove(project);
@@ -2218,7 +2232,7 @@ $('tracker').addEventListener('pointerdown',event=>{
   let drawing=0;
   const show=(x,y)=>{
     const frames=resizing.frames;
-    rowTip.hidden=false;rowTip.textContent=frames+' frame'+(frames===1?'':'s')+' · '+(frames*150/project.tempo/engineHz(project)).toFixed(3)+' s'+(rows.length>1?' × '+rows.length:'');
+    rowTip.hidden=false;rowTip.textContent=frames+' step'+(frames===1?'':'s')+' · '+(frames*150/project.tempo/engineHz(project)).toFixed(3)+' s'+(rows.length>1?' × '+rows.length:'');
     rowTip.style.transform='translate('+Math.round(x+14)+'px,'+Math.round(y+10)+'px)';
   };
   const redraw=()=>{drawing=0;rowScales.clear();markerGeometry=null;updateGridWindow(true);invalidateRainTiles();requestPlot();};
@@ -2239,6 +2253,112 @@ $('tracker').addEventListener('pointerdown',event=>{
   const up=()=>end(true), cancel=()=>end(false), escape=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();end(false);}};
   handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',up);handle.addEventListener('pointercancel',cancel);document.addEventListener('keydown',escape,true);
 },true);
+
+// ---- Edit mode: dragging the line between two cells of a voice, from row to row ----
+// The note below the line starts at another row, or with Shift everything below it moves along.
+const edgeLine=Object.assign(document.createElement('div'),{className:'edge-line',hidden:true});document.body.append(edgeLine);
+let sliding=null;
+function placeEdge(row,voice,along=false){
+  const last=row>=rowCount(), cells=playingRow(last?row-1:row)?.querySelectorAll('[data-voice="'+voice+'"]');
+  if(cells?.length!==3)return hideEdge();
+  const a=cells[0].getBoundingClientRect(),b=cells[2].getBoundingClientRect(),box=$('grid-scroll').getBoundingClientRect(),y=last?a.bottom:a.top;
+  const left=Math.max(a.left,box.left),right=Math.min(b.right,box.right);
+  edgeLine.hidden=y<$('tracker').tHead.getBoundingClientRect().bottom-2||y>box.bottom||right<=left;
+  setClass(edgeLine,'along',along);
+  edgeLine.style.cssText='width:'+(right-left)+'px;transform:translate('+left+'px,'+(y-1.5)+'px);--voice:'+colors[voice];
+}
+function hideEdge(){edgeLine.hidden=true;$('tracker').style.cursor='';}
+// The line under the pointer: {row, voice, pattern, at: its row in that pattern}
+function edgeUnder(event){
+  if(tab!=='sequence'||!noteEdit||event.pointerType==='touch')return null;
+  const cell=event.target.closest?.('#tracker-rows td.cell-input[data-row]');if(!cell)return null;
+  const box=cell.getBoundingClientRect(),zone=Math.min(5,box.height*.3),y=event.clientY-box.top;
+  const row=Number(cell.dataset.row)+(y<=zone?0:y>=box.height-zone?1:NaN),voice=Number(cell.dataset.voice);
+  if(!(row<rowCount()))return null;
+  const at=cellPlace(row,voice);
+  return !at.silent&&cellEdge(project.patterns[at.pattern],voice,at.row)?{row,voice,pattern:at.pattern,at:at.row}:null;
+}
+// Puts the voice back as it was before the drag.
+const voiceColumn=(pattern,voice)=>({events:pattern.rows.map(row=>row[voice]),merges:pattern.merges});
+function restoreColumn(pattern,voice,{events,merges}){
+  events.forEach((event,i)=>{pattern.rows[i][voice]=event;});
+  if(merges)pattern.merges=merges;else delete pattern.merges;
+}
+function moveEdge(edge,to,along){
+  update(()=>cellEdge(project.patterns[edge.pattern],edge.voice,edge.at,along).move(to),false);
+  const row=Math.min(rowCount()-1,edge.row+to-edge.at);
+  renderGridKeepingFocus([[row,edge.voice],[row,edge.voice],false]);updateTransport();syncChartScroll();
+}
+$('tracker').addEventListener('pointerdown',event=>{
+  const edge=event.button===0?edgeUnder(event):null;
+  if(!edge)return;
+  event.stopImmediatePropagation();                    // a click still puts the cursor in the cell
+  const pattern=project.patterns[edge.pattern];
+  sliding={...edge,id:event.pointerId,source:pattern,before:voiceColumn(pattern,edge.voice),x:event.clientX,y:event.clientY,to:edge.at,along:false,
+    here:[Number(event.target.closest('td').dataset.row),edge.voice],shift:event.shiftKey};
+},true);
+function slide(){
+  const s=sliding;if(!s?.active)return;
+  s.frame=requestAnimationFrame(slide);
+  if(project.patterns[s.pattern]!==s.source)return endSlide(false);
+  const box=$('grid-scroll'),rect=box.getBoundingClientRect(),head=$('tracker').tHead.getBoundingClientRect().bottom;
+  const speed=s.y<head?s.y-head:s.y>rect.bottom?s.y-rect.bottom:0;
+  if(speed&&!(playing&&followMode)){box.scrollTop+=Math.max(-24,Math.min(24,speed/2));updateGridWindow();}
+  const cells=[...$('tracker-rows').querySelectorAll('td.cell-input[data-row][data-voice="'+s.voice+'"][data-field=base]')], x=cells[0]?.getBoundingClientRect().left+2;
+  const under=document.elementFromPoint(Math.max(rect.left+2,Math.min(rect.right-3,x)),Math.max(head+2,Math.min(rect.bottom-3,s.y)))?.closest?.('#tracker-rows tr[data-row]');
+  if(under){
+    const area=under.getBoundingClientRect(),row=Number(under.dataset.row)+(s.y>area.top+area.height/2?1:0);
+    if(row!==s.over||s.shift!==s.along){                // always from how it was before the drag
+      restoreIfMoved(s);
+      const edge=cellEdge(s.source,s.voice,s.at,s.shift),to=Math.max(edge.min,Math.min(edge.max,s.at+row-s.row));
+      const changed=to!==s.to||s.shift!==s.along;
+      s.over=row;s.to=to;s.along=s.shift;s.event=edge.event;
+      if(to!==s.at)edge.move(to);
+      if(changed){updateGridWindow(true);refreshPlot();}
+    }
+  }
+  const by=s.to-s.at,row=s.row+by;
+  placeEdge(row,s.voice,s.along);
+  rowTip.hidden=false;
+  rowTip.textContent=(s.event?.base!=null?trackerPitchLabel(s.event.base)+' · ':'')+(by?stepNumber(s.row)+' → '+stepNumber(row)+' · '+Math.abs(by)+' row'+(Math.abs(by)===1?'':'s')+(by<0?' up':' down'):'row '+stepNumber(row))+(s.along?' · with all after it':'');
+  rowTip.style.transform='translate('+Math.round(s.x+14)+'px,'+Math.round(s.y-38)+'px)';   // clear of the note
+}
+const restoreIfMoved=s=>{if(s.to!==s.at)restoreColumn(s.source,s.voice,s.before);};
+function endSlide(keep){
+  const s=sliding;if(!s)return;
+  sliding=null;cancelAnimationFrame(s.frame);hideEdge();
+  if(!s.active){if(keep&&s.shift)setBlock(block?.all===false?block.anchor:[selected,selectedVoice],s.here);return;}
+  rowTip.hidden=true;document.body.classList.remove('sliding-edge');
+  restoreIfMoved(s);
+  if(keep&&s.to!==s.at)return moveEdge(s,s.to,s.along);
+  if(playing)trimSequenceBuffer();
+  updateGridWindow(true);refreshPlot();
+}
+document.addEventListener('pointermove',event=>{
+  if(!sliding){
+    const edge=event.buttons?null:edgeUnder(event);
+    if(!edge){if(!edgeLine.hidden||$('tracker').style.cursor)hideEdge();return;}
+    $('tracker').style.cursor='row-resize';
+    if(playing&&followMode)edgeLine.hidden=true;else placeEdge(edge.row,edge.voice);
+    return;
+  }
+  if(event.pointerId!==sliding.id)return;
+  if(!sliding.active){
+    if(Math.abs(event.clientY-sliding.y)<4)return;
+    sliding.active=true;closeFrames(true);document.body.classList.add('sliding-edge');sliding.frame=requestAnimationFrame(slide);
+  }
+  sliding.x=event.clientX;sliding.y=event.clientY;sliding.shift=event.shiftKey;
+});
+document.addEventListener('pointerup',event=>{if(event.pointerId===sliding?.id)endSlide(true);});
+document.addEventListener('pointercancel',event=>{if(event.pointerId===sliding?.id)endSlide(false);});
+document.addEventListener('keydown',event=>{
+  if(!sliding?.active)return;
+  if(event.key==='Shift')sliding.shift=true;
+  else if(event.key==='Escape')endSlide(false);
+  event.preventDefault();event.stopImmediatePropagation();
+},true);
+document.addEventListener('keyup',event=>{if(sliding?.active&&event.key==='Shift')sliding.shift=false;},true);
+$('grid-scroll').addEventListener('scroll',()=>{if(!sliding&&!edgeLine.hidden)hideEdge();});
 $('merge-cells').addEventListener('pointerdown',event=>event.preventDefault());       // keep the focus in the table
 $('merge-cells').addEventListener('click',toggleMerge);
 $('show-frames').addEventListener('click',()=>{
@@ -2248,7 +2368,7 @@ $('show-frames').addEventListener('click',()=>{
 });
 $('tempo-rows').addEventListener('click',()=>{
   changeRowView(()=>{timeRows=!timeRows;});
-  if(timeRows)note('Row height = how long the row lasts. Drag the lower edge of a step number to change it.');
+  if(timeRows)note('Row height = how long the row lasts. Drag the line under a number in Rows or Steps to change it.');
 });
 
 function refreshGridGeometry() {
@@ -2324,9 +2444,9 @@ function macroHead(full) {
   const columns=[['Duty','0–255','duty'],['Volume','0–255','volume'],['Noise','0–255','noise','LFSR clock from 0, the lowest, with a switch per step'],
     ...(full?[['Pan','L − · 0 · + R','pan','−127 left, 0 center, +127 right'],['Phase','256 = 1 wave','phase','Applied when a step starts'],['Fine','1/256 step','fine','Fine pitch, −128 to +127: 256 make one pitch step']]:[])];
   const whole=field=>'<button type="button" class="whole-column" data-whole-column="'+field+'" title="Switch every step of this column between ABS and REL">ABS / REL</button>';
-  return '<tr><th scope="col" class="voice-head" title="Step index (hexadecimal)">Step</th><th scope="col">Mode</th><th scope="col">Pitch byte</th>'
+  return '<tr><th rowspan="2" scope="col" class="steps-head">'+stepHeading()+'</th><th scope="col">Mode</th><th scope="col">Pitch byte</th>'
       +columns.map(([name,,,title])=>'<th scope="col"'+(title?' title="'+title+'"':'')+'>'+name+'</th>').join('')
-      +'</tr><tr><th scope="col" class="sub-head">Index</th><th scope="col" class="sub-head">ABS / REL</th><th scope="col" class="sub-head">¼ semitone</th>'
+      +'</tr><tr><th scope="col" class="sub-head">ABS / REL</th><th scope="col" class="sub-head">¼ semitone</th>'
       +columns.map(([,range,field])=>'<th scope="col" class="sub-head">'+(full?whole(field):field==='noise'?'':range)+(field==='noise'?'<button type="button" class="whole-column" data-whole-column="noise-switch" title="Switch noise on or off in every step">ON / OFF</button>':'')+'</th>').join('')+'</tr>';
 }
 function renderGrid(force=true) {
@@ -2338,12 +2458,13 @@ function renderGrid(force=true) {
 
   const full=!seq&&fullMacro(), modeKey=tab+(seq?':'+VOICES.length+(framesShown?':frames':''):full?':full':'');
   if(gridMode!==modeKey){
+  $('rain-steps').innerHTML=stepHeading();
   const head = seq
-    ? '<tr><th rowspan="2" scope="col" title="Step index (hexadecimal)">Step</th>' + (framesShown ? '<th rowspan="2" scope="col" class="frames-head" title="How long each row lasts, in engine frames. Dim: from the groove. Bright: set for this row.">Frames</th>' : '') + VOICES.map((_, voice) =>
+    ? '<tr>' + (framesShown ? '<th rowspan="2" scope="col" class="frames-head" title="How many steps each row lasts. One step is one tick of the engine clock. Dim: from the groove. Bright: set for this row.">Steps</th>' : '') + '<th rowspan="2" scope="col" class="steps-head">' + stepHeading() + '</th>' + VOICES.map((_, voice) =>
         '<th colspan="3" scope="colgroup" class="voice-head" style="' + voiceStyle(voice) + '"><button class="voice-toggle" data-header-voice="' + voice + '" aria-pressed="false">Voice ' + (voice + 1) + '</button><small class="lane-tag" hidden></small></th>').join('')
-      + '</tr><tr>' + VOICES.map(() => '<th scope="col" class="sub-head" title="Base pitch">Note</th><th scope="col" class="sub-head" title="Macro / sound effect">SFX</th><th scope="col" class="sub-head voice-end" title="Inline volume 0–F">V</th>').join('') + '</tr>'
+      + '</tr><tr>' + VOICES.map(() => '<th scope="col" class="sub-head" title="Base pitch">Note</th><th scope="col" class="sub-head" title="Macro" aria-label="Macro">Mac<span>ro</span></th><th scope="col" class="sub-head voice-end" title="Inline volume 0–F">V</th>').join('') + '</tr>'
     : macroHead(full);
-  const columns = '<col style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? (framesShown?'<col class="frames-col">':'')+Array(VOICES.length).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col>'.repeat(1+macroFieldList().length));
+  const columns = (seq&&framesShown?'<col class="frames-col">':'') + '<col class="row-col" style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(VOICES.length).fill('<col class="note-col"><col class="sfx-col"><col class="vol-col">').join('') : '<col>'.repeat(1+macroFieldList().length));
   const spacer = seq ? '<tbody class="follow-spacer" aria-hidden="true"><tr><td colspan="'+(1+framesShown+3*VOICES.length)+'"></td></tr></tbody>' : '';
 
     const virtual=(id)=>'<tbody class="virtual-spacer" id="'+id+'" aria-hidden="true" hidden><tr><td colspan="'+(seq?1+framesShown+3*VOICES.length:3+macroFieldList().length-1)+'"></td></tr></tbody>';
@@ -2814,7 +2935,7 @@ function updateVoiceMeters(shown=meterFrame) {
     const label=chord?'Preview voice '+(voice+1)+(note?' · '+pitchLabel(note.base):' · Idle')+' · '+detail:(voiceMuted(voice)?'Unmute':'Mute')+' Voice '+(voice+1)+' · '+detail+' · Shift-click to select';
     setAttr(button,'aria-label',label);
     const visible=shown?.voices[voice];
-    setValue(button,'title',chord?label:(voiceMuted(voice)?'Unmute':'Mute')+' voice · '+(visible?VOICES[voice]+' · '+macroId(visible.macro)+' · macro step '+formatStepNumber(visible.step)+' · duty '+visible.duty+' · volume '+(visible.volume??255):VOICES[voice]));
+    setValue(button,'title',chord?label:(voiceMuted(voice)?'Unmute':'Mute')+' voice · '+(visible?VOICES[voice]+' · '+macroId(visible.macro)+' · macro step '+stepNumber(visible.step)+' · duty '+visible.duty+' · volume '+(visible.volume??255):VOICES[voice]));
   }
 }
 function setVoiceHeads() {
@@ -3029,6 +3150,42 @@ function requestPlot() {
 // scrollbar still advances only once per row; no CSS timer can drift from
 // the music clock. A fractional visual offset is never used as an edit index.
 function updateGridVisualOffset() {
+  shiftGridRows();
+  updatePlayLine();
+}
+// The white line: where inside the playing row the current engine frame is. While the table follows, it stays
+// in place and the rows pass under it.
+function updatePlayLine() {
+  const line=$('grid-play-line'), frame=currentFrame;
+  const row=tab!=='sequence'||frame?.row==null||songMode()&&frame.patternIndex!==patternIndex||gridResting()?null:frame.row;
+  let y=-1;
+  if(row!==null&&row<rowCount()){
+    const {top,head}=playingPlace(row), fraction=frame.rowFrames>0?frame.frameInRow/frame.rowFrames:0;
+    y=followingRow()?top:top+tableScale().height(gridSpanStart()+activeGridIndex(row))*fraction;
+    y=y<0||y>=gridViewportHeight?-1:y+head;
+  }
+  updateFrameInfo(row);
+  setValue(line,'hidden',y<0);
+  if(y>=0)setValue(line.style,'transform','translate3d(0px, '+y+'px, 0px)');
+}
+// Beside the voice scopes: the same in numbers, or how long the selected row lasts.
+function updateFrameInfo(row) {
+  if(tab!=='sequence'||offscreen.has(voiceScopePanel))return;
+  const [,count,time]=$('frame-info').children, plays=row!==null&&currentFrame.rowFrames>0;
+  const slot=viewSlot(), at=plays?row:selected;
+  const frames=plays?currentFrame.rowFrames:liveFrames(project.patterns[patternIndex],(slot>=0?slotGroove(project,slot):null)??projectGroove(project),at)*150/project.tempo;
+  const seconds=frames/engineHz(project), total=Number(frames.toFixed(1));
+  setText(count,(plays?currentFrame.frameInRow+1:'–')+'/\u200b'+total);
+  setText(time,seconds<10?Math.round(seconds*1000)+' ms':seconds.toFixed(1)+' s');
+  setAttr($('frame-info'),'title','Row '+stepNumber(at)+' lasts '+total+' steps, '+(seconds*1000).toFixed(1)+' ms. Four such rows per beat: '+(15/seconds).toFixed(1)+' BPM');
+}
+function playingPlace(row) {
+  // Between row changes the marker is stationary. Geometry is invalidated
+  // by scroll/resize, rebuilding the grid, and the follow-mode centering code.
+  if(!markerGeometry||markerGeometry.row!==row)markerGeometry={row,top:gridMarkerTop(row),head:$('tracker').tHead?.offsetHeight??0};
+  return markerGeometry;
+}
+function shiftGridRows() {
   gridVisualOffset = followingRow() && currentFrame?.rowFrames > 0
     ? chartScale(true).height(plotRow(currentFrame)) * currentFrame.frameInRow / currentFrame.rowFrames : 0;
   const body=$('tracker-rows');
@@ -3051,12 +3208,7 @@ function liveWindow() {
   const scaled = scaledRows(), scale = chartScale(true), viewHeight = canvasSize($('rainfall')).height - chartAxis;
   if (scaled && !centered) start = Math.max(0, Math.floor(scale.at(scale.y(plotRow(currentFrame)) - viewHeight / 3)));
   if (centered) {
-    // Between row changes the marker is stationary. Geometry is invalidated
-    // by scroll/resize, rebuilding the grid, and the follow-mode centering code.
-    if(!markerGeometry||markerGeometry.row!==currentFrame.row){
-      markerGeometry={row:currentFrame.row,top:gridMarkerTop(currentFrame.row)};
-    }
-    const markerTop=markerGeometry.top-gridVisualOffset;
+    const markerTop=playingPlace(currentFrame.row).top-gridVisualOffset;
     const preceding = Math.ceil(markerTop / stepHeight);
     start = plotRow(currentFrame) - preceding;
     offset = preceding * stepHeight - markerTop;
@@ -3173,7 +3325,7 @@ function paintRainGrid(context,tile,options){
     }
     if (strong) {
       context.fillStyle = patternBoundary ? '#8cc5ad' : '#a5b0c3';
-      context.fillText(patternBoundary ? patternId(songFrame.patternIndex) : formatStepNumber(localRow), chartGutter - 8, y + Math.min(stepHeight, 4 * scale.height(tick)) / 2);
+      context.fillText(patternBoundary ? patternId(songFrame.patternIndex) : stepNumber(localRow), chartGutter - 8, y + Math.min(stepHeight, 4 * scale.height(tick)) / 2);
     }
   }
 
@@ -3249,7 +3401,6 @@ function drawRainAxis(context,width,height,dpr,lane,laneCount,scales){
   context.font = '600 12px "SFMono-Regular", Consolas, monospace';
   context.fillStyle = '#d2d9e5';
   context.textAlign = 'center';
-  context.fillText('Step', chartGutter / 2, chartAxis / 2);
   for (let v = 0; v < laneCount; v++) {
     const left = chartGutter + lane * v;
     context.fillStyle = '#354050';
@@ -3379,7 +3530,7 @@ function drawChart(){
   chartGeometry={start,offset,lane,live,view,unified:unifiedRain,scale,topY};
   const top=start+offset/stepHeight;
   const capacity=scaled?tiles.length+2:Math.ceil((height-chartAxis)/stepHeight/RAIN_TILE_ROWS)+2;
-  const styleKey=JSON.stringify([width,dpr,laneCount,live,songMode(),localBase,localEnd,scaled&&[timeRows,rowZoom]]);
+  const styleKey=JSON.stringify([width,dpr,laneCount,live,songMode(),localBase,localEnd,scaled&&[timeRows,rowZoom],decimalSteps]);
   rainPlace=scaled?{scale,scaleTop:topY}:{};
   rainCanvasTiles??=new RainCanvasTiles($('rain-tile-track'));
   rainCanvasTiles.display(tiles,{width,dpr,tileHeight:RAIN_TILE_ROWS*stepHeight,stepHeight,top,styleKey,capacity,...rainPlace},(context,tile)=>paintRainGrid(context,tile,{width,lane,laneCount,live,localBase,localEnd,scale}));
@@ -3402,8 +3553,11 @@ function drawChart(){
   if(!markerEl.hidden){
     setValue(markerEl.style,'transform','translate3d(0px, '+(scale.y(marker)-topY)+'px, 0px)');
     setStyle(markerEl,'height',scaled?scale.height(marker)+'px':'');
-    setText(markerEl.firstElementChild,live&&songMode()&&currentFrame.row!=null?formatStepNumber(currentFrame.row):formatStepNumber(marker));
+    setText(markerEl.firstElementChild,live&&songMode()&&currentFrame.row!=null?stepNumber(currentFrame.row):stepNumber(marker));
   }
+  const line=$('rain-play-line'), lineAt=live&&tab==='sequence'&&currentFrame.rowFrames>0?scale.y(marker)+scale.height(marker)*currentFrame.frameInRow/currentFrame.rowFrames-topY:-1;
+  setValue(line,'hidden',lineAt<0||lineAt>=height-chartAxis);
+  if(!line.hidden)setValue(line.style,'transform','translate3d(0px, '+lineAt+'px, 0px)');
   drawMacroRainHeads(macroHeads,start,offset,visualScales,lane,height);
   const active=source=>source.some(frame=>frame.voices.some(sample=>sample?.duty&&sample.volume!==0));
   if(rainVisibleCache.hasActive===undefined)rainVisibleCache.hasActive=active(view)||active(compareView);
@@ -3416,9 +3570,9 @@ function drawChart(){
   setValue($('legend-key'),'className','duty-key '+(macroRainIdle()?'macro-mode-key':rainfallMode==='default'?(compareIndex!==null?'compare':''):rainfallMode==='voice'?'sat-key':rainfallMode==='macro'?'macro-key':'hue-key'));
   const mapping = macroRainIdle()?'ABS green · REL purple':rainfallMode === 'default' ? 'Brightness = duty' : (rainfallMode === 'voice' ? 'Voice = color · Duty = saturation' : rainfallMode==='macro'?'Macro index = hue':'Duty = hue') + ' · Volume = opacity';
   setText($('legend-text'),mapping+(compareIndex!==null?' · Outline = comparison':''));
-  setText($('rain-position'),primary!==undefined?'Keyboard audition · '+macroHeads.length+' voice'+(macroHeads.length===1?'':'s')+' · step '+formatStepNumber(primary):live
-    ? tab === 'macro' ? 'Macro step ' + formatStepNumber(chartCursor(shown) ?? 0) : (songMode() && shown.patternIndex != null ? patternId(shown.patternIndex) + ' · ' : '') + 'Tick ' + digits(shown.tick, 4)
-    : (tab === 'macro' ? 'Macro' : 'Sequence') + ' preview · ' + formatStepNumber(start) + '–' + formatStepNumber(start + Math.max(0, (view.length ? plotRow(view.at(-1)) - start : 0))));
+  setText($('rain-position'),primary!==undefined?'Keyboard audition · '+macroHeads.length+' voice'+(macroHeads.length===1?'':'s')+' · step '+stepNumber(primary):live
+    ? tab === 'macro' ? 'Macro step ' + stepNumber(chartCursor(shown) ?? 0) : (songMode() && shown.patternIndex != null ? patternId(shown.patternIndex) + ' · ' : '') + 'Tick ' + digits(shown.tick, 4)
+    : (tab === 'macro' ? 'Macro' : 'Sequence') + ' preview · ' + stepNumber(start) + '–' + stepNumber(start + Math.max(0, (view.length ? plotRow(view.at(-1)) - start : 0))));
 }
 function followSongPattern() {
   if(!songMode()||currentFrame?.patternIndex==null)return;
@@ -3502,7 +3656,7 @@ function updateTransport() {
   if ($('speed-value')) {
   if(document.activeElement!==$('speed-value'))setValue($('speed-value'),'value',projectGroove(project).join(' '));
   const groove=projectGroove(project), average=groove.reduce((sum,frames)=>sum+Math.max(1,frames*150/project.tempo),0)/groove.length;
-  $('speed-value').title=average.toFixed(2)+' frames/row · '+(engineHz(project)/average).toFixed(2)+' rows/s at '+engineHz(project)+' Hz';
+  $('speed-value').title=average.toFixed(2)+' steps/row · '+(engineHz(project)/average).toFixed(2)+' rows/s at '+engineHz(project)+' Hz';
   $('speed-minus').disabled = groove.some(v=>v<=1);
   $('speed-plus').disabled = groove.some(v=>v>=MAX_FRAMES_PER_ROW);
   }
@@ -3521,7 +3675,7 @@ function updateTransportReadout() {
   updateQuickBar();
   if (playing && offscreen.has(transportPanel)) { updateSongPosition(); return; }
   const row = currentFrame?.row;
-  setText($('seq-step'),row == null ? '---' : formatStepNumber(row));
+  setText($('seq-step'),row == null ? stepNumber(0).replace(/0/g, '-') : stepNumber(row));
   setText($('tick'),digits(currentFrame?.tick ?? 0, 4));
   updateSongPosition();
   updateSeekReadout();
@@ -3712,7 +3866,7 @@ function updateScopeRegisters() {
     };
     value('pitch', sample?.pitch == null ? '---' : pitchLabel(sample.pitch));
     value('macro', sample?.macro == null ? '---' : macroId(sample.macro));
-    value('step', sample?.step == null ? 'S–' : 'S' + formatStepNumber(sample.step));
+    value('step', sample?.step == null ? 'S–' : 'S' + stepNumber(sample.step));
     value('duty', sample?.duty == null ? 'D–' : (sample.noiseFreq ? 'N'+(sample.noiseFreq-1)+' ' : '')+'D' + sample.duty);
     value('volume', sample?.volume == null ? 'V–' : 'V' + sample.volume);
     setAttr(card,'data-muted',muted);
@@ -3726,13 +3880,19 @@ function updateScopeRegisters() {
 // midpoint for each single-voice scope, so the signal is phase-centered.
 function plotScope(canvas, analyser, color, mixed, live, label) {
   const rate = audioContext?.sampleRate || 48000;
-  const count = Math.min(SCOPE_FFT, Math.max(2, Math.round(rate * SCOPE_SECONDS)));
-  let start = SCOPE_FFT - count;
+  // The window, and what the search for a zero-crossing looks back over. 4096 samples hold the default.
+  const search = Math.round(rate * .032);
+  let size = SCOPE_FFT;
+  while (size < 32768 && size < rate * scopeWindow / 1000 + search + 2) size *= 2;
+  const count = Math.min(size, Math.max(2, Math.round(rate * scopeWindow / 1000)));
+  let start = size - count;
+  if (scopeBuffer.length !== size) scopeBuffer = new Float32Array(size);
   if (live && analyser) {
+    if (analyser.fftSize !== size) analyser.fftSize = size;
     analyser.getFloatTimeDomainData(scopeBuffer);
     if (!mixed) {
       const half = Math.floor(count / 2), center = start + half;
-      const first = Math.max(half + 1, center - Math.round(rate * .032));
+      const first = Math.max(half + 1, center - search);
       for (let i = center; i >= first; i--) {
         if (scopeBuffer[i - 1] <= 0 && scopeBuffer[i] > 0) { start = i - half; break; }
       }
@@ -3741,12 +3901,12 @@ function plotScope(canvas, analyser, color, mixed, live, label) {
   let peak = 0;
   for (let i = start; i < start + count; i++) peak = Math.max(peak, Math.abs(scopeBuffer[i]));
   const state = audioMuted ? 'muted' : peak > .0001 ? 'active' : 'idle';
-  const aria = label + ' · 20 ms · ' + state;
+  const aria = label + ' · ' + scopeWindow + ' ms · ' + state;
   if (canvas.getAttribute('aria-label') !== aria) canvas.setAttribute('aria-label', aria);
-  const size=canvasSize(canvas);
-  if (size.width <= 0 || size.height <= 0) return;
+  const area=canvasSize(canvas);
+  if (area.width <= 0 || area.height <= 0) return;
   const dpr = window.devicePixelRatio || 1;
-  const w = Math.round(size.width * dpr), h = Math.round(size.height * dpr);
+  const w = Math.round(area.width * dpr), h = Math.round(area.height * dpr);
   if (canvas.width !== w || canvas.height !== h) {canvas.width = w; canvas.height = h;}
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, w, h);
@@ -3760,13 +3920,40 @@ function plotScope(canvas, analyser, color, mixed, live, label) {
   ctx.strokeStyle = color;
   ctx.lineWidth = 1.3 * dpr;
   ctx.beginPath();
-  for (let i = 0; i < count; i++) {
-    const x = 1 + (w - 2) * i / (count - 1);
-    const y = h/2 - Math.max(1, h/2 - 2*dpr) * scopeBuffer[start+i] / amplitude;
+  const level = value => h/2 - Math.max(1, h/2 - 2*dpr) * value / amplitude;
+  if (count <= 2 * w) for (let i = 0; i < count; i++) {
+    const x = 1 + (w - 2) * i / (count - 1), y = level(scopeBuffer[start+i]);
     if (i === 0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  } else for (let x = 0, i = 0; x < w - 2; x++) {        // many samples per pixel: their lowest and highest
+    let low = Infinity, high = -Infinity;
+    for (const end = Math.max(i + 1, Math.round(count * (x + 1) / (w - 2))); i < end && i < count; i++) {
+      const value = scopeBuffer[start+i]; if (value < low) low = value; if (value > high) high = value;
+    }
+    if (low > high) break;
+    if (x) ctx.lineTo(x + 1, level(low)); else ctx.moveTo(1, level(low));
+    ctx.lineTo(x + 1, level(high));
   }
   ctx.stroke();
 }
+
+// The same buttons stand beside the mix and beside the voices.
+function syncScopeZoom() {
+  const at = SCOPE_WINDOWS.indexOf(scopeWindow);
+  document.querySelectorAll('[data-scope-zoom]').forEach(button => {
+    const step = Number(button.dataset.scopeZoom);
+    if (step) {button.disabled = !SCOPE_WINDOWS[at + step]; return;}
+    setText(button, scopeWindow === SCOPE_DEFAULT ? scopeWindow + ' ms' : '↺' + scopeWindow + 'ms');
+    setClass(button, 'changed', scopeWindow !== SCOPE_DEFAULT);
+  });
+}
+document.querySelectorAll('[data-scope-zoom]').forEach(button => button.addEventListener('click', () => {
+  const step = Number(button.dataset.scopeZoom);
+  scopeWindow = step ? SCOPE_WINDOWS[SCOPE_WINDOWS.indexOf(scopeWindow) + step] ?? scopeWindow : SCOPE_DEFAULT;
+  try { browserStorage?.setItem('tracker-scope-window', String(scopeWindow)); } catch {}
+  syncScopeZoom(); requestScope();
+}));
+syncScopeZoom();
+$('rain-steps').addEventListener('click', toggleStepBase);
 
 function updateVoiceTitleGlow(live) {
   // No layout reads, no node creation; cached title nodes and unchanged style values are reused.
@@ -4063,7 +4250,7 @@ function updateSeekReadout() {
   const dest = timeline.rows[Number(slider.value)];
   const duration=timeline.ticks/engineHz(project), precision=duration<1?3:duration<10?1:0;
   setText(output,formatSongTime((dest?.tick ?? 0) + (!seekDragging ? currentFrame?.frameInRow ?? 0 : 0),precision) + ' / ' + formatSongTime(timeline.ticks,precision));
-  setAttr(slider,'aria-valuetext',output.textContent + (dest ? ' · ' + patternId(dest.patternIndex) + ' row ' + formatStepNumber(dest.row) : ''));
+  setAttr(slider,'aria-valuetext',output.textContent + (dest ? ' · ' + patternId(dest.patternIndex) + ' row ' + stepNumber(dest.row) : ''));
 }
 
 function resumeTransport() {
@@ -4075,7 +4262,13 @@ function resumeTransport() {
   updateTransport();
 }
 
-function seekToOrderRow(orderIndex, row, resume = playing) {
+// "into" is how far inside the row to land, from 0 (its first frame) to 1.
+function skipInto(clock,step,into) {
+  if(!(into>0))return;
+  const {rowFrames}=step(copyClock(clock));
+  for(let i=Math.min(rowFrames-1,Math.floor(into*rowFrames));i>0;i--)step(clock);
+}
+function seekToOrderRow(orderIndex, row, resume = playing, into = 0) {
   if (!inRange(orderIndex,0,project.songOrder.length-1)) return;
   const targetIndex = project.songOrder[orderIndex];
   row = Math.max(0, Math.min(row, songPatternEnd(project.patterns[targetIndex]) - 1));
@@ -4086,6 +4279,7 @@ function seekToOrderRow(orderIndex, row, resume = playing) {
   transportCompareIndex = null;
   if (tab === 'sequence') selected = row;
   clock = clockAtSongRow(project, projectGroove(project), orderIndex, row);
+  skipInto(clock,advancePlayback,into);
   if(tab==='sequence'&&followMode)frames=seekHistory(project,orderIndex,row,clock);
   currentFrame = advancePlayback(copyClock(clock));
   if (tab === 'sequence') {
@@ -4095,13 +4289,15 @@ function seekToOrderRow(orderIndex, row, resume = playing) {
   } else updateTransport();
   if (resume) resumeTransport();
 }
-function seekToPatternRow(row, resume = playing) {
+function seekToPatternRow(row, resume = playing, into = 0) {
   resetTransport(false);
   transportPatternIndex = patternIndex;
   transportCompareIndex = tab === 'sequence' ? compareIndex : null;
   if (tab === 'sequence') selected = row;
   clock = clockAtRow(project.patterns[transportPatternIndex],project.macros,projectGroove(project),row,project.tempo);
   if(transportCompareIndex!==null)compareClock=clockAtRow(project.patterns[transportCompareIndex],project.macros,projectGroove(project),row,project.tempo);
+  skipInto(clock,advancePlayback,into);
+  if(transportCompareIndex!==null)skipInto(compareClock,advanceComparison,into);
   currentFrame = advancePlayback(copyClock(clock));
   if (tab === 'sequence') { chartStart = row; chartOffset=0; render(); keepRowVisible(row); }
   else updateTransport();
@@ -4363,19 +4559,20 @@ function exportDialog() {
 
 function showGuide() {
   openDialog('Tracker guide', `
-    <p><strong>Sequence.</strong> Each row lasts Speed frames (1–256, 6 by default). A frame is one tick of the adjustable 12–1920 Hz engine clock (60 Hz default). A note with a macro index triggers that voice; a pitch-only note changes the base without restarting the running macro. An empty cell continues the current macro. Retriggers start at macro step 0, including when they select the same macro.</p>
-    <p><strong>Song order.</strong> Song plays the full arrangement (P01, P02, … by default), continuously carrying active macros into the next pattern. Edit Order to rearrange or repeat patterns; Loop song wraps the order. Each entry plays once, from row 0 to loop end when the pattern loop is enabled, otherwise its full length. Pattern mode auditions only the selected pattern and respects its individual loop start/end. Comparing patterns switches to Pattern mode. Shift+Space starts at the selected order occurrence in Song mode. Drag the transport seek bar to jump to another position. First/Last jump to row 000 of the first or last sequence occurrence; Previous/Next jump to row 000 of adjacent occurrences. In Pattern mode these buttons use the pattern bank. Speed and Tempo live together in Song order.</p>
-    <p><strong>Volume.</strong> The inline sequence V column accepts hexadecimal 0–F in Edit mode. Blank leaves the volume unchanged, and volume-only edits never retrigger a macro. Macro Volume is 0–255 per frame. Output amplitude = macro volume × inline volume / 15; PWM duty remains independent. Hardware needs separate amplitude control to reproduce this.</p>
-    <p><strong>Tempo.</strong> At tempo 150, Speed is frames/row. Other tempos distribute Speed × 150 / tempo across whole engine frames; macro timing is unchanged.</p>
+    <p><strong>Sequence.</strong> Each row lasts as many steps as the Groove says (6 by default). A step is one tick of the adjustable 12–1920 Hz engine clock (60 Hz default), and a macro at rate ×1 plays one of its steps in each. A note with a macro index triggers that voice; a pitch-only note changes the base without restarting the running macro. An empty cell continues the current macro. Retriggers start at macro step 0, including when they select the same macro.</p>
+    <p><strong>Song order.</strong> Song plays the full arrangement (P01, P02, … by default), continuously carrying active macros into the next pattern. Edit Order to rearrange or repeat patterns; Loop song wraps the order. Each entry plays once, from row 0 to loop end when the pattern loop is enabled, otherwise its full length. Pattern mode auditions only the selected pattern and respects its individual loop start/end. Comparing patterns switches to Pattern mode. Shift+Space starts at the selected order occurrence in Song mode. Drag the transport seek bar to jump to another position. First/Last jump to row 000 of the first or last sequence occurrence; Previous/Next jump to row 000 of adjacent occurrences. In Pattern mode these buttons use the pattern bank. Groove and Tempo live together in Song order.</p>
+    <p><strong>Volume.</strong> The inline sequence V column accepts hexadecimal 0–F in Edit mode. Blank leaves the volume unchanged, and volume-only edits never retrigger a macro. Macro Volume is 0–255 per step. Output amplitude = macro volume × inline volume / 15; PWM duty remains independent. Hardware needs separate amplitude control to reproduce this.</p>
+    <p><strong>Tempo.</strong> At tempo 150, the Groove is steps/row. Other tempos distribute Groove × 150 / tempo across whole steps; macro timing is unchanged.</p>
     <p><strong>Macros.</strong> Edit <code>pitches[256]</code> and <code>duties[256]</code> with ABS or REL on each step. A byte spans 64 semitones in four fine steps each. ABS is an unsigned byte (0–255). REL is a signed byte (−128 to +127) added to the unsigned base, yielding effective pitch −128 to 382 without wrapping. Existing files keep their two’s-complement byte encoding. Sequence pitch also accepts notes such as C4+1.</p>
-    <p><strong>Timing.</strong> Set the engine clock in the transport to 12–1920 Hz. A macro uses its own Rate (×1, 1/2, 1/4, 1/8, 1/16, 1/32), holding every step for 1, 2, 4, 8, 16 or 32 engine ticks. Fractional Hz is supported to 0.001 Hz. The sequence advances once per Speed frames (6 = 10 rows/second at 60 Hz, tempo 150). Buffered PCM is required above 60 Hz for exact audio timing. Changing Speed during playback takes effect at the next row. Loop end is exclusive. In a macro it also sets the active length. Duty 0 mutes that step while its macro clock advances. When a finite sequence ends, the macros keep looping. Stop resets all voices to muted.</p>
+    <p><strong>Timing.</strong> Set the engine clock in the transport to 12–1920 Hz. A macro uses its own Rate (×1, 1/2, 1/4, 1/8, 1/16, 1/32), holding every step for 1, 2, 4, 8, 16 or 32 engine ticks. Fractional Hz is supported to 0.001 Hz. The sequence advances one row per Groove steps (6 = 10 rows/second at 60 Hz, tempo 150). Buffered PCM is required above 60 Hz for exact audio timing. Changing the Groove during playback takes effect at the next row. Loop end is exclusive. In a macro it also sets the active length. Duty 0 mutes that step while its macro clock advances. When a finite sequence ends, the macros keep looping. Stop resets all voices to muted.</p>
+    <p><strong>Views.</strong> The green row is the one that plays; the white line shows which of its steps does. Click a row number to move the player there, or the space below the number in a tall row to move it to that step. Click Rows to number them in hexadecimal or decimal. + and − beside the oscilloscopes set how much sound they show; the numbers next to them are the step inside the row and how many it has. Zoomed rows and oscilloscopes show ↺: click it to go back.</p>
     <p><strong>Panel splitter.</strong> Drag the divider to resize the editor and Rainfall (width side by side, height when stacked). Use arrow keys or double-click / Enter to reset. Sizes are remembered locally. Wide arrangements stack automatically; choose Side by side to override.</p>
     <p><strong>Follow-mode.</strong> In Sequence, keep the audible row and the selection centered, with Rainfall aligned beside it. Turn Follow-mode off to browse and edit without moving the cursor automatically.</p>
-    <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual macro frames. Choose 1–16 voices in Song order; older projects default to four. More than four independent hardware PWM pitches may require a software mixer / I²S. Voice color mode uses voice hue, duty saturation (white at extremes) and volume opacity; Duty hue mode maps duty directly to hue, with volume opacity. Macro hue colors by the active macro index consistently across voices, with volume opacity and the same shaded notes. Individual voice scopes appear above the editor; the summed mix and live registers are always visible above Rainfall. Click a voice scope or its register to mute/unmute it; double-click to solo/unsolo it, restoring prior mutes. Unified overlays the four voices on one pitch axis. Pitch view lets you choose Smooth (animated pan/zoom), Snap (one redraw per changed range), or Full range (Unified fixed −128…382, no horizontal zoom). Switching back to Separate selects Snap. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
+    <p><strong>Rainfall.</strong> Time runs down, and pitch runs left to right within each voice. Each sequence row shows its individual steps. Choose 1–16 voices in Song order; older projects default to four. More than four independent hardware PWM pitches may require a software mixer / I²S. Voice color mode uses voice hue, duty saturation (white at extremes) and volume opacity; Duty hue mode maps duty directly to hue, with volume opacity. Macro hue colors by the active macro index consistently across voices, with volume opacity and the same shaded notes. Individual voice scopes appear above the editor; the summed mix and live registers are always visible above Rainfall. Click a voice scope or its register to mute/unmute it; double-click to solo/unsolo it, restoring prior mutes. Unified overlays the four voices on one pitch axis. Pitch view lets you choose Smooth (animated pan/zoom), Snap (one redraw per changed range), or Full range (Unified fixed −128…382, no horizontal zoom). Switching back to Separate selects Snap. Click a voice's header in either panel to mute or unmute it; Shift-click rainfall headers selects the preview voice. Compare overlays another entry as outlines. On the Macros tab, select a rainfall lane and set Preview base to audition the selected macro.</p>
     <p><strong>Piano entry.</strong> In Macros, press piano keys or hold the on-screen piano above Rainfall to audition the selected macro. Multiple fingers are independent; the −/+ buttons change octave. Use Piano keys to focus audition after editing a field. In Sequence, turn Edit mode on and focus a pitch cell. Z S X D C V G B H N J M play C-3 through B-3; Q 2 W 3 E R 5 T 6 Y 7 U play C-4 through B-4. Extra keys , L . ; / play C-4 through E-4; I 9 O 0 P [ = ] play C-5 through G-5. Hold Shift to lower the entire bottom keyboard row one octave (including , L . ; /), or raise the entire top row one octave (including I 9 O 0 P [ = ]). Extended notes above base byte 255 can be auditioned only; they are never wrapped into a sequence. Hold a key to audition the selected Macro at its configured rate, then release to play its paired Release macro once (no looping). Stop silences playback and audition. Auto Macro on fills empty macro cells; off leaves pitch-only events. Existing macro assignments are preserved. Each note enters immediately and advances one row. Delete/Backspace clears the trigger. Edit mode off auditions without writing. Pitch and Macro cells are cursor-only. Use 1–0 in a Macro cell to choose the mapped macro, or Alt+1–0 in Pitch; change assignments under Keys. Arrow keys navigate, Space starts at row 0 or pauses; Shift+Space starts at the selected row. The Play button starts from the cursor when stopped, and the seek bar jumps to a row even while playing.</p>
     <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead (750 ms on touch devices, more after a dropout, 3 seconds while hidden). Playback continues in a background tab or the Macros editor; the browser may still suspend audio when the device sleeps. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison (noise projects require Buffer). Macro Noise 0 disables the gate; 1–255 clocks a separate 15-bit LFSR logarithmically from 16 Hz to 16 kHz whose bit is ANDed with PWM. Stop cancels all scheduled audio, including live audition and release.</p>
     <p><strong>Examples.</strong> Open an original song or a macro experiment from Examples. Each has editable patterns and macros for comparison, playback, and export.</p>
-    <p><strong>Editing.</strong> Use Up, Down, or Enter to move through cells. Drag over cells, or hold Shift and use the arrows, to select a block: Merge makes one cell of its rows, per voice. The Frames button shows how long each row lasts; type a number to change one row, or clear it to follow the groove. With Advanced tempo on, row height is time: drag the lower edge of a step number to change it. Paste tab-separated sequence pitch, macro and volume columns or macro pitch, duty and volume columns. Save stores a version in this browser. Export JSON for a portable copy.</p>`);
+    <p><strong>Editing.</strong> Use Up, Down, or Enter to move through cells. Drag over cells, or hold Shift and use the arrows, to select a block: Merge makes one cell of its rows, per voice. The Steps button shows how many steps each row lasts; type a number to change one row, or clear it to follow the groove. With Advanced tempo on, row height is time: drag the line under a number in Rows or Steps to change it. In Edit mode, drag the line above a note to start it at another row: the cells above and below fit themselves around it. Hold Shift to move everything after it in that voice too. Alt + Up / Down does the same for the selected cell. Paste tab-separated sequence pitch, macro and volume columns or macro pitch, duty and volume columns. Save stores a version in this browser. Export JSON for a portable copy.</p>`);
 }
 
 let extending=false;                                    // Shift + arrows move the focus without starting over
@@ -4393,6 +4590,7 @@ $('tracker').addEventListener('focusin', event => {
 
 $('tracker').addEventListener('click', event => {
   if(event.target.closest('.neighbor-row'))return;
+  if (event.target.closest('[data-step-base]')) return toggleStepBase();
   const voiceHeader = event.target.closest('[data-header-voice]');
   if (voiceHeader) {toggleVoiceMute(Number(voiceHeader.dataset.headerVoice)); return;}
   const whole = event.target.closest('[data-whole-column]');
@@ -4415,7 +4613,7 @@ $('tracker').addEventListener('click', event => {
 
 $('tracker').addEventListener('click', event => {
   const cell=event.target.closest('.frames-cell[data-row]');
-  if(cell&&event.target!==framesInput)editFrames(Number(cell.dataset.row));
+  if(cell&&event.target!==framesInput&&!event.target.matches('.row-grip'))editFrames(Number(cell.dataset.row));
 });
 
 $('tracker').addEventListener('dblclick', event => {
@@ -4424,14 +4622,33 @@ $('tracker').addEventListener('dblclick', event => {
     writeFrames(rows[0],Array(rows.length).fill('-').join('\n'));
     return;
   }
-  const target = event.target.closest('button.row-select');
-  if (tab !== 'sequence' || !target) return;
-  const row = Number(target.dataset.row);
+});
+// A click on a row number moves the player there. In a tall row, a click below the number moves it to the step drawn there.
+// The rows may move under a held pointer, so the place is the one that was pressed. Dragging still selects rows.
+function movePlayer(row,into=0) {
   if (transportSongMode()) {
     const orderIndex=selectedSongOrderIndex();
-    if (orderIndex >= 0) seekToOrderRow(orderIndex,row,playing);
-  } else seekToPatternRow(row,playing);
+    if (orderIndex < 0) return note('This pattern is not in the song order. Use Pattern mode to play it.');
+    seekToOrderRow(orderIndex,row,playing,into);
+  } else seekToPatternRow(row,playing,into);
+  // The space below a number is no button. The arrow keys go on from the row either way.
+  if(!$('tracker').contains(document.activeElement))playingRow(row)?.querySelector('.row-select').focus({preventScroll:true});
+}
+let stepPress=null;
+$('tracker').addEventListener('pointerdown', event => {
+  stepPress=null;
+  const cell=event.target.closest('#tracker-rows tr[data-row] th');
+  if(tab!=='sequence'||!cell||event.button!==0||event.shiftKey||event.target.matches('.row-grip'))return;
+  const box=cell.getBoundingClientRect();
+  // Holding a finger still selects rows instead.
+  stepPress={id:event.pointerId,until:event.pointerType==='touch'?event.timeStamp+400:Infinity,x:event.clientX,y:event.clientY,row:Number(cell.parentNode.dataset.row),
+    into:event.target.matches('.row-select')?0:Math.max(0,(event.clientY-box.top)/box.height)};
 });
+document.addEventListener('pointerup', event => {
+  const press=stepPress;stepPress=null;
+  if(press&&event.pointerId===press.id&&event.timeStamp<press.until&&Math.hypot(event.clientX-press.x,event.clientY-press.y)<5)movePlayer(press.row,press.into);
+});
+document.addEventListener('pointercancel',()=>{stepPress=null;});
 
 $('tracker').addEventListener('change', event => {
   if (event.target.matches('.cell-input')) commitCell(event.target);
@@ -4448,6 +4665,14 @@ document.addEventListener('paste', event => {
 $('tracker').addEventListener('keydown', event => {
   const target = event.target;
   const seq = tab === 'sequence';
+  if(seq&&event.altKey&&!event.ctrlKey&&!event.metaKey&&['ArrowUp','ArrowDown'].includes(event.key)&&target.matches('td.cell-input[data-row]')){
+    event.preventDefault();
+    if(!noteEdit)return note('Turn on Edit mode to move notes.');
+    const voice=Number(target.dataset.voice),row=mergeTop(Number(target.dataset.row),voice),at=cellPlace(row,voice);
+    const edge=at.silent?null:cellEdge(project.patterns[at.pattern],voice,at.row,event.shiftKey),to=at.row+(event.key==='ArrowUp'?-1:1);
+    if(edge&&to>=edge.min&&to<=edge.max)moveEdge({row,voice,pattern:at.pattern,at:at.row},to,event.shiftKey);
+    return;
+  }
   if(seq&&target.matches('.cell-input,.row-select')&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.isComposing){
     const area=blockArea(),wide=blockIsWide(area);
     if(event.shiftKey&&event.key.startsWith('Arrow')&&block){
@@ -4889,6 +5114,12 @@ function alignVoiceScopes() {
   set('--scope-span', (rects.at(-1).right - rects[0].left) + 'px');
   set('--scope-columns', rects.map(r => r.width + 'px').join(' '));
   set('--scope-offset', (rects[0].left - left) + 'px');
+  const macroHead=$('tracker').tHead.rows[1].cells[1];
+  setClass($('tracker'),'short-heads',macroHead.clientWidth<parseFloat(getComputedStyle(macroHead).fontSize)*3+6);
+  // The corner above the row numbers (and the Steps column) scrolls along with them.
+  const side=$('scope-side'), corner=$('tracker').tHead.rows[0].cells[0].getBoundingClientRect(), gutter=rects[0].left-corner.left;
+  setStyle(side,'width',gutter+'px');setStyle(side,'transform','translateX('+(corner.left-left)+'px)');
+  setClass(side,'wide',gutter>=70);setClass(side,'tiny',gutter<34);
 }
 function alignSideBySide() {
   markerGeometry=null;

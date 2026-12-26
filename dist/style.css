@@ -115,6 +115,8 @@ select.field-control {
 .tracker tbody tr.loop-last th { border-bottom-color: #64a37b; }
 .tracker tbody tr.selected th { color: white; }
 .tracker tbody tr.playing th { color: var(--mint); border-left-color: var(--mint); }
+.tracker.time-rows #tracker-rows tr[data-row] th {cursor:pointer;}
+.tracker.short-heads .sub-head span {display:none;}
 .row-select { min-height: 27px; width: 100%; padding: 0; background: transparent; border: none; font: inherit; color: inherit; }
 .tracker td { text-align: center; }
 .tracker td:focus-within { box-shadow: inset 0 0 0 1px var(--voice, var(--mint)); background: #1e2d3d; }
@@ -230,7 +232,7 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
 .audition-bar,.voice-scope-panel { display:grid; grid-template-columns:42px minmax(0,1fr); gap:2px 0; align-items:stretch; padding:3px 0; border-bottom:1px solid var(--line); color:var(--muted); font-size:.75rem; min-width:0; }
 .audition-bar {grid-template-rows:minmax(0,1fr) auto;height:106px;min-height:106px;}
 .voice-scope-panel {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:80px;min-height:80px;}
-.voice-scope-viewport {grid-column:1;grid-row:1;min-width:0;min-height:0;overflow:hidden;}
+.voice-scope-viewport {position:relative;grid-column:1;grid-row:1;min-width:0;min-height:0;overflow:hidden;}
 .voice-scope-panel .scope-traces {height:100%;width:var(--scope-span,100%);grid-template-columns:var(--scope-columns,repeat(4,minmax(0,1fr)));transform:translateX(var(--scope-offset,0px));}
 .voice-scope-panel .scope-trace {border-left:0;padding-inline:2px;border-right:3px solid #536279;border-radius:0;}
 .voice-scope-panel .scope-trace:last-child {border-right:0;}
@@ -359,14 +361,14 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
    labels would no longer fit. Keep a small fallback scroll area on narrow phones. */
 .tracker:not(.macro) { min-width: 424px; font-size: .78125rem; }
 /* Fluid column proportions: each voice reserves about half for Note,
-   30% for SFX and 20% for V rather than a fixed skinny volume strip. */
+   30% for Macro and 20% for V rather than a fixed skinny volume strip. */
 .tracker:not(.macro) .sfx-col { width: 7.4%; }
 .tracker:not(.macro) .vol-col { width: 5.2%; }
 .tracker:not(.macro) .cell-input { padding-inline: 1px; }
 .tracker:not(.macro) .voice-toggle { padding: 0 2px; white-space: nowrap; }
 .tracker:not(.macro) .voice-head:not(:last-child),
 .tracker:not(.macro) .voice-end:not(:last-child) { border-right: 3px solid #536279; }
-.tracker:not(.macro) thead tr:first-child > th:first-child,
+.tracker:not(.macro) thead .steps-head,
 .tracker:not(.macro) tbody th { border-right: 2px solid #536279; }
 .tracker:not(.macro) .cell-input[data-field=volume]{color:color-mix(in srgb,var(--voice) 65%,#a7afbd);font-weight:600;}
 .tracker.macro{min-width:430px;}
@@ -480,7 +482,7 @@ kbd { border: 1px solid var(--line); background: var(--surface); border-radius: 
   .note-options .note-selects { flex: 1 1 100%; }
   .note-options .note-actions { flex: 1 1 100%; justify-content: flex-end; }
   .tracker:not(.macro) { min-width: 0; font-size: clamp(.61rem, 2.9vw, .78125rem); }
-  .tracker:not(.macro) col:first-child { width: 28px !important; }
+  .tracker:not(.macro) .row-col { width: 28px !important; }
   .tracker:not(.macro) .sfx-col { width: 7%; }
   .tracker:not(.macro) .vol-col { width: 4.7%; }
   .tracker:not(.macro) .voice-head { font-size: clamp(.65rem, 2.9vw, .8125rem); }
@@ -1027,6 +1029,10 @@ html.split-resizing {overflow-anchor:none;}
 /* How long each row lasts. Quiet while it follows the groove. */
 .tracker.with-frames {--frames-col:44px;}
 .tracker .frames-col {width:44px;}
+/* The steps stand before the row numbers, as one section. The bar of the playing row is at the outer edge. */
+.tracker.with-frames #tracker-rows th {border-left:0;}
+.tracker #tracker-rows .frames-cell {border-left:2px solid transparent;}
+.tracker #tracker-rows tr.playing .frames-cell {border-left-color:var(--mint);}
 .tracker thead .frames-head {font-size:.66rem;font-weight:500;color:#a5afc1;}
 .tracker #tracker-rows .frames-cell {position:relative;line-height:28px;overflow:hidden;color:#6d7a90;cursor:text;}
 .tracker #tracker-rows .frames-cell.own {color:#f2c879;font-weight:600;background:#f2c8790f;}
@@ -1045,9 +1051,46 @@ html.split-resizing {overflow-anchor:none;}
 .row-zoom {display:flex;align-items:center;gap:4px;margin-left:auto;}
 .row-zoom input {width:clamp(70px,12vw,120px);accent-color:var(--mint);}
 .row-zoom .icon {min-height:27px;width:27px;font-size:1rem;}
-.row-zoom #row-zoom-value {min-width:46px;padding:0;border:0;background:none;color:inherit;font:.75rem var(--mono);cursor:pointer;}
+.row-zoom #row-zoom-value {min-width:52px;min-height:27px;padding:0 4px;border:1px solid transparent;border-radius:6px;background:none;color:inherit;font:.75rem var(--mono);white-space:nowrap;cursor:pointer;}
+.row-zoom #row-zoom-value.changed,.value-reset.changed {color:var(--mint);border-color:#3d523a;background:#273529;}
 
-/* Table tools: merging, the Frames column, advanced tempo. */
+/* Oscilloscope zoom, above and below the label of the mix. */
+.scope-zoom {flex:none;width:34px;height:19px;min-height:0;padding:0;border:1px solid #354050;border-radius:5px;background:#1d2530;color:#a5b0c3;font:600 .8rem/1 var(--mono);cursor:pointer;}
+.scope-zoom:hover:not(:disabled) {color:var(--text);background:#2a3442;}
+.scope-zoom:disabled {opacity:.35;cursor:default;}
+.value-reset {max-width:100%;min-height:0;padding:1px;border:1px solid transparent;border-radius:4px;background:none;color:inherit;font:.62rem/1.1 var(--mono);letter-spacing:-.03em;white-space:nowrap;cursor:pointer;}
+@media(pointer:coarse){.scope-meta .scope-zoom {width:40px;height:24px;}}
+.scope-side {position:absolute;z-index:1;inset:0 auto 0 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;overflow:hidden;}
+.scope-side-zoom {display:flex;flex-direction:column;align-items:center;gap:1px;max-width:100%;}
+.scope-side .scope-zoom {width:30px;height:16px;}
+.scope-side.wide {flex-direction:row-reverse;gap:5px;}
+.scope-side.tiny .scope-side-zoom {display:none;}
+.frame-info {min-width:0;max-width:100%;text-align:center;font:.6rem/1.2 var(--mono);letter-spacing:-.03em;color:var(--muted);}
+.frame-info small,.frame-info span {display:none;font-size:.56rem;}
+.frame-info strong {display:block;color:var(--text);font-weight:600;overflow-wrap:anywhere;}
+.scope-side.wide .frame-info {width:40px;}
+.scope-side.wide .frame-info small,.scope-side.wide .frame-info span {display:block;}
+.scope-side.wide .frame-info strong {font-size:.72rem;}
+
+/* Row numbers: the heading switches between hexadecimal and decimal. */
+.step-base {display:block;width:100%;height:100%;min-height:0;padding:0;border:0;background:none;color:inherit;font:600 .69rem/1.25 var(--mono);letter-spacing:-.03em;text-align:center;cursor:pointer;}
+.step-base:hover {color:var(--mint);}
+@media(max-width:580px){.tracker:not(.macro) .step-base {font-size:.53rem;letter-spacing:-.05em;}}
+.tracker thead .steps-head {height:1px;}
+.rain-steps {position:absolute;z-index:2;left:0;top:0;width:42px;height:55px;color:#d2d9e5;}
+
+/* Where in the row the current engine frame is. */
+.play-line-holder {position:sticky;z-index:1;top:0;left:0;width:100%;height:0;}
+.play-line {position:absolute;inset:0 0 auto;height:1px;background:#ffffff8c;pointer-events:none;will-change:transform;}
+.play-line::before {content:'';position:absolute;left:0;top:-3px;border:3.5px solid transparent;border-left:5px solid #fffc;border-right:0;}
+
+/* The line between two cells that is dragged to another row. */
+.edge-line {position:fixed;left:0;top:0;z-index:40;height:3px;border-radius:2px;background:var(--voice);pointer-events:none;}
+.edge-line[hidden] {display:none;}
+.edge-line.along::after {content:'';position:absolute;inset:3px 0 auto;height:26px;background:linear-gradient(color-mix(in srgb,var(--voice) 38%,transparent),transparent);}
+.sliding-edge,.sliding-edge * {cursor:row-resize !important;user-select:none;}
+
+/* Table tools: merging, the Steps column, advanced tempo. */
 .grid-tools {display:flex;align-items:center;gap:4px;}
 .grid-tools[hidden] {display:none;}
 .grid-tools .button {min-height:30px;padding:0 9px;font-size:.75rem;}
@@ -1065,9 +1108,11 @@ html.split-resizing {overflow-anchor:none;}
 .tracker:not(.macro) #tracker-rows {user-select:none;-webkit-user-select:none;}
 .tracker #tracker-rows td.cell-input {-webkit-touch-callout:none;}
 
-/* The lower edge of a step number can be dragged while rows show their length. */
+/* The lower edge of a row number can be dragged while rows show their length. */
 .row-grip {display:none;}
 .tracker.tempo-rows .row-grip {display:block;position:absolute;left:0;right:0;bottom:0;height:min(8px,60%);cursor:row-resize;touch-action:none;z-index:1;}
+/* Half of a low row stays free for clicking its number. */
+.tracker.tempo-rows .frames-cell .row-grip {height:min(8px,50%);}
 .tracker.tempo-rows .row-grip:hover,.tracker.tempo-rows .row-grip:active {background:linear-gradient(transparent 50%,var(--mint) 50%);}
 .tracker.tempo-rows #tracker-rows .neighbor-row .row-grip {display:none;}
 @media(pointer:coarse){.tracker.tempo-rows .row-grip {height:min(13px,70%);}}

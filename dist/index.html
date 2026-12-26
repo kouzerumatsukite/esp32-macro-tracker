@@ -62,7 +62,7 @@
       <button id="seek-next" class="icon" type="button" aria-label="Next sequence" title="Next sequence"><svg><use href="#i-next"/></svg></button>
       <button id="seek-last" class="icon" type="button" aria-label="Seek to last sequence" title="Seek to last sequence, row 000"><svg><use href="#i-last"/></svg></button>
     </div>
-    <div class="readout"><span class="readout-label">SEQ STEP</span><strong id="seq-step">---</strong></div>
+    <div class="readout"><span class="readout-label">SEQ ROW</span><strong id="seq-step">---</strong></div>
     <div class="readout"><span class="readout-label">TICK</span><div class="tick-controls"><strong id="tick">0000</strong><button id="step" class="icon" type="button" aria-label="Advance one tick" title="Advance one tick"><svg><use href="#i-step"/></svg></button></div></div>
     <div class="readout clock-rate"><label class="readout-label" for="engine-hz">CLOCK</label><div class="clock-input"><input id="engine-hz" type="text" inputmode="decimal" maxlength="8" value="60" aria-label="Engine rate (Hz)" title="Engine ticks per second (12–1920 Hz; fractional allowed)"><small>Hz</small></div></div>
     <div class="readout audio-engine-readout">
@@ -101,8 +101,8 @@
           <div class="grid-tools" id="grid-tools" role="toolbar" aria-label="Table tools">
             <button id="merge-cells" class="button" type="button" title="Merge the selected rows of each voice into one cell. Select by dragging, Shift + click or Shift + arrows">Merge</button>
             <span id="block-size" aria-live="polite" title="Selected rows × voices"></span>
-            <button id="show-frames" class="button" type="button" aria-pressed="false" title="Show or hide the column with the frames of each row">Frames</button>
-            <button id="tempo-rows" class="button" type="button" aria-pressed="false" title="Row height shows how long each row lasts; drag the lower edge of a step number to change it">Advanced tempo</button>
+            <button id="show-frames" class="button" type="button" aria-pressed="false" title="Show or hide the column with the steps of each row">Steps</button>
+            <button id="tempo-rows" class="button" type="button" aria-pressed="false" title="Row height shows how long each row lasts; drag the line under a number in Rows or Steps to change it">Advanced tempo</button>
           </div>
           <button id="note-edit" class="button note-edit" aria-pressed="false" title="Toggle tracker-style piano keyboard entry">Edit mode: Off</button>
         </div>
@@ -111,13 +111,13 @@
         <div class="editor-controls" id="editor-controls"></div>
         <div class="note-options" id="note-options" aria-label="Macro audition settings"></div>
         <div class="voice-scope-panel" id="voice-scope-panel" aria-label="Individual voice oscilloscopes">
-          <div class="voice-scope-viewport" id="voice-scope-viewport"><div class="scope-traces" id="scope-traces"></div></div>
+          <div class="voice-scope-viewport" id="voice-scope-viewport"><div class="scope-side" id="scope-side"><div class="scope-side-zoom"><button class="scope-zoom" data-scope-zoom="-1" type="button" aria-label="Zoom in oscilloscopes" title="Zoom in: a shorter piece of sound">+</button><button class="value-reset" data-scope-zoom="0" type="button" title="How much sound the oscilloscopes show. Click for 20 ms">20 ms</button><button class="scope-zoom" data-scope-zoom="1" type="button" aria-label="Zoom out oscilloscopes" title="Zoom out: a longer piece of sound">−</button></div><div class="frame-info" id="frame-info"><small>step</small><strong></strong><span></span></div></div><div class="scope-traces" id="scope-traces"></div></div>
           <div id="macro-pitch-overview" class="macro-pitch-overview" hidden>
             <div class="macro-preview-legend"><strong>Macro pitch</strong><span class="preview-abs">ABS</span><span class="preview-rel">REL</span><span class="preview-zero">0</span><span id="macro-preview-active"></span><span id="macro-preview-range"></span><div class="macro-preview-zoom" aria-label="Macro preview zoom"><button type="button" id="macro-preview-minus" class="button" aria-label="Zoom out macro pitch">−</button><span id="macro-preview-zoom">10 px</span><button type="button" id="macro-preview-plus" class="button" aria-label="Zoom in macro pitch">+</button></div></div>
             <div class="macro-preview-stage" id="macro-preview-scroll"><div class="macro-preview-inner" id="macro-preview-inner"><canvas id="macro-preview-canvas" role="img" aria-label="Macro pitch byte overview" title="Pitch bytes by macro step. Green = absolute, purple = signed relative; orange = zero. Click to inspect a step."></canvas><canvas id="macro-preview-heads" aria-hidden="true"></canvas></div></div>
           </div>
         </div>
-        <div class="grid-scroll" id="grid-scroll"><table class="tracker" id="tracker"></table></div>
+        <div class="grid-scroll" id="grid-scroll"><div class="play-line-holder" aria-hidden="true"><div id="grid-play-line" class="play-line" hidden></div></div><table class="tracker" id="tracker"></table></div>
         <div class="editor-footer" id="editor-footer"></div>
       </div>
     </section>
@@ -132,8 +132,8 @@
         <div class="rain-options" id="rain-options"></div>
       </div>
       <div class="audition-bar" id="scope-panel">
-        <div class="scope-meta"><strong>Mix</strong><span>20 ms</span><span id="audition-state" class="audition-state" role="status" title="Live audition status">Ready</span></div>
-        <div class="scope-mix" id="scope-mix"><canvas id="audio-scope" role="img" aria-label="Summed audio waveform" title="Actual summed audio signal · automatic vertical scale · 20 ms"></canvas></div>
+        <div class="scope-meta"><button class="scope-zoom" data-scope-zoom="-1" type="button" aria-label="Zoom in oscilloscopes" title="Zoom in: a shorter piece of sound">+</button><strong>Mix</strong><button class="value-reset" data-scope-zoom="0" type="button" title="How much sound the oscilloscopes show. Click for 20 ms">20 ms</button><span id="audition-state" class="audition-state" role="status" title="Live audition status">Ready</span><button class="scope-zoom" data-scope-zoom="1" type="button" aria-label="Zoom out oscilloscopes" title="Zoom out: a longer piece of sound">−</button></div>
+        <div class="scope-mix" id="scope-mix"><canvas id="audio-scope" role="img" aria-label="Summed audio waveform" title="Actual summed audio signal · automatic vertical scale"></canvas></div>
         <div class="scope-registers" id="scope-registers" aria-label="Voice registers"></div>
         <div class="touch-piano" id="touch-piano" aria-label="Touch piano for macro audition" hidden>
           <div class="touch-piano-controls"><strong>Macro piano</strong><span>Hold to audition</span><button type="button" class="button" data-octave="-1" aria-label="Previous octave">−</button><span class="touch-piano-octave" aria-live="polite">C4–B4</span><button type="button" class="button" data-octave="1" aria-label="Next octave">+</button></div>
@@ -143,9 +143,10 @@
       <div id="rain-scroll" class="rain-scroll"><div id="rain-content" class="rain-content">
       <div class="rain-voices" id="rain-voices"></div>
       <div class="chart-shell" id="chart-shell">
-        <div id="rain-tile-viewport" aria-hidden="true"><div id="rain-tile-track"></div><div id="rain-pitch-lanes"></div><div id="rain-dim-before" class="rain-context-dim" hidden></div><div id="rain-dim-after" class="rain-context-dim" hidden></div><div id="rain-marker" hidden><span></span></div><div id="macro-rain-heads" hidden></div></div>
+        <div id="rain-tile-viewport" aria-hidden="true"><div id="rain-tile-track"></div><div id="rain-pitch-lanes"></div><div id="rain-dim-before" class="rain-context-dim" hidden></div><div id="rain-dim-after" class="rain-context-dim" hidden></div><div id="rain-marker" hidden><span></span></div><div id="rain-play-line" class="play-line" hidden></div><div id="macro-rain-heads" hidden></div></div>
         <div id="rain-axis-voices" class="rain-axis-voices" aria-label="Rainfall voice controls"></div>
-        <canvas id="rainfall" tabindex="0" aria-label="Rainfall pitch and duty by voice. Use the up and down arrow keys to inspect steps."></canvas>
+        <div id="rain-steps" class="rain-steps"></div>
+        <canvas id="rainfall" tabindex="0" aria-label="Rainfall pitch and duty by voice. Use the up and down arrow keys to inspect rows."></canvas>
         <div id="chart-empty" hidden>No active steps in this view</div>
       </div>
       </div></div>

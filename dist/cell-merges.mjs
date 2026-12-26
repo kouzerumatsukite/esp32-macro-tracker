@@ -76,3 +76,55 @@ export function growBlock(at, block) {
   }
   return {...block, top, bottom};
 }
+
+// ---- Moving the line between two cells of a voice ----
+// The cells of a voice from top to bottom. Empty rows that belong to no merge are left out.
+export function voiceCells(pattern, voice) {
+  const list = [];
+  for (let row = 0, rows; row < pattern.rows.length; row += rows) {
+    const merge = mergeAt(pattern, row, voice), event = pattern.rows[row][voice];
+    rows = merge?.row === row ? merge.rows : 1;
+    if (event || rows > 1) list.push({row, rows, event});
+  }
+  return list;
+}
+function writeCells(pattern, voice, cells) {
+  for (const row of pattern.rows) row[voice] = null;
+  const list = (pattern.merges ?? []).filter(m => m[1] !== voice);
+  for (const {row, rows, event} of cells) {
+    pattern.rows[row][voice] = event;
+    if (rows > 1) list.push([row, voice, rows]);
+  }
+  store(pattern, list);
+}
+// The line above a row, if a cell starts or ends there: {min, max, event, move(to)}, else null. min and max are the rows it can go to.
+// The note below it starts at the new row and still ends where it did; the cell above grows or shrinks along.
+// along = true: everything below keeps its length and moves too.
+export function cellEdge(pattern, voice, row, along = false) {
+  const end = pattern.rows.length, cells = voiceCells(pattern, voice), until = cell => cell.row + cell.rows;
+  const below = cells.find(c => c.row === row), above = cells.findLast(c => c.row < row), rest = cells.filter(c => c.row >= row);
+  const touching = above && until(above) === row;
+  if (row >= end || !below && !touching) return null;
+  // Two plain notes in a row are just two notes. With a merged cell on either side, the line belongs to both.
+  const joined = touching && (!below || above.rows > 1 || below.rows > 1);
+  const next = rest.find(c => c.row > row)?.row ?? end;
+  const fixed = below && (below.rows > 1 || joined && next === row + 1), stop = fixed ? until(below) : next;
+  const min = !above ? 0 : !touching ? until(above) : above.event ? above.row + 1 : above.row;
+  const last = rest.findLast(c => c.event);
+  const max = along ? row + end - 1 - (last?.row ?? row) : !below || fixed && !below.event ? stop : stop - 1;
+  return {min, max, event: below?.event ?? null, move(to) {
+    to = Math.max(min, Math.min(max, to));
+    const by = to - row, list = cells.filter(c => c.row < row && !(joined && c === above));
+    if (joined && to > above.row) list.push({...above, rows: to - above.row});
+    if (!above && !row && to && below.rows > 1) list.push({row: 0, rows: to, event: null});
+    if (along) for (const cell of rest) {
+      const start = cell.row + by, reach = until(cell) === end && (cell.rows > 1 || joined) ? end : Math.min(end, start + cell.rows);
+      if (start < end) list.push({...cell, row: start, rows: reach - start});
+    } else {
+      if (below && to < stop) list.push({...below, row: to, rows: fixed ? stop - to : 1});
+      list.push(...rest.filter(c => c !== below));
+    }
+    writeCells(pattern, voice, list);
+    return to;
+  }};
+}

@@ -9,6 +9,9 @@
 //    (about 21 ms), so the orchestra can slow down, breathe and rush.
 //  - Hairpins: held notes are re-levelled with volume-only rows as the music swells.
 //  - Inner strings and horns are led from chord to chord by the smallest move.
+//  - The hall: everybody has a chair (pan), the violins sit on both sides, and the harp runs from
+//    ear to ear. Players who rest play the echoes, quietly, from the side across the room.
+//    Cymbals get another place on every step, so they are everywhere. Vibrato bends in fine pitch.
 //  - Notes above D#6 use macros that sound one octave higher than they are written.
 // The falling third A-F# is Kouzy being called, as in "Peek!". It is in every scene.
 // Lines: note + octave + length in sixteenths (or in the bar's own unit), '-' rests.
@@ -17,34 +20,52 @@ import {blankMacro, parsePitch, wrap} from './engine.mjs';
 export function smallFoxOverture(){
   const CLOCK=1920, TICKS=40, LINK=6, VOICES=16, TAU=Math.PI*2, linkTime=LINK*TICKS/CLOCK*1000;
   const FLUTE=0, CLARINET=1, VIOLIN=2, VIOLIN_B=3, SECOND=4, VIOLA=5, CELLO=6, BASS=7, HORN=8, HORN_B=9, TRUMPET=10, TRUMPET_B=11, HARP=12, HARP_B=13, TIMPANI=14, CYMBAL=15;
-  const make=(n,f)=>Array.from({length:n},(_,i)=>f(i)), macros=[], bank={}, events=[], marks=[];
+  const make=(n,f)=>Array.from({length:n},(_,i)=>f(i)), macros=[], bank={}, events=[], echoes=[], marks=[];
   let state=1225;
   const grain=()=>{state=(state+0x6D2B79F5)|0;let t=Math.imul(state^state>>>15,1|state);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;};
+  // Where things are in the hall has dice of its own, so the notes do not depend on it.
+  let dust=7;const place=()=>{dust=(dust*1103515245+12345)&0x7fffffff;return dust/0x40000000-1;};
   const pick=list=>list[Math.floor(grain()*list.length)];
 
   // ---- The players ----
   // f(step) -> [pitch, duty, volume, absolute?]; hold is the loop start of a sustained sound.
   const specs={}, player=(name,spec)=>{specs[name]=spec;return name;};
-  const build=(name,up)=>{
-    const key=name+(up?' 8va':'');
+  const side=x=>x?' '+(x<0?'L':'R')+Math.abs(x):'';
+  // seat: -1 left ... 1 right. tune: in quarter semitones, for desks that are not quite one player.
+  // ear: Kouzy's trick. Two players share one note, one in each ear, with the wave a quarter turn apart
+  // and slowly swinging around that. The sound is then not at a place any more, but around you.
+  const build=(name,up,seat=0,tune=0,ear=0)=>{
+    if(ear){seat=ear*.9;tune=0;}
+    const at=Math.round(Math.max(-.95,Math.min(.95,seat))*20)*5, follows=/release|hall/.test(name), key=name+(up?' 8va':'')+(follows?'':ear?ear<0?' left ear':' right ear':side(at)+(tune?' '+(tune>0?'+':'−'):''));   // endings stay where the note was
     if(bank[key]!=null)return bank[key];
     const {length,rate=1/16,hold,f}=specs[name], m=blankMacro(key,length+(hold==null&&length<256?1:0));
     Object.assign(m,{loopstart:hold??m.loopend-1,releaseMacro:null,rate});
+    const fine=make(256,()=>0), pan=make(256,()=>0), from=hold??0;
     make(length,i=>{
-      const [p,d,v,absolute]=f(i);
+      const [p,d,v,absolute,move=0]=f(i), x=Math.max(-1,Math.min(1,at/100+(ear?0:move)));
+      if(!follows)pan[i]=Math.round(x*127);
       m.pitches[i]=absolute?Math.round(p):wrap(Math.round(p)+(up?48:0));m.relative[i]=!absolute;
-      m.duties[i]=Math.max(0,Math.min(255,Math.round(d)));m.volumes[i]=Math.max(0,Math.min(255,Math.round(v)));
+      fine[i]=absolute?0:Math.round((p+tune-Math.round(p))*256+(i<from?0:ear*7*Math.sin(TAU*(i-from)/(m.loopend-from))));
+      m.duties[i]=Math.max(0,Math.min(255,Math.round(d)));m.volumes[i]=Math.max(0,Math.min(255,Math.round(v*(follows?1:(ear?.72:1)*.86/Math.sqrt((1+(1-Math.abs(x))**2)/2)))));   // as loud on every chair
     });
-    if(hold==null)m.volumes[m.loopend-1]=0;
+    if(hold==null){m.volumes[m.loopend-1]=0;pan[m.loopend-1]=pan[Math.max(0,m.loopend-2)];}
+    const all=value=>make(256,()=>value), bytes=list=>list.map(x=>wrap(Math.max(-128,Math.min(127,x))));
+    if(ear&&!follows)Object.assign(m,{phase:make(256,i=>!i&&ear>0?64:0),phaseRelative:make(256,i=>i>0)});
+    if(name==='Echo release')m.volumeRelative=all(true);
+    if(follows)Object.assign(m,{pan:bytes(pan),panRelative:all(true),fine:bytes(fine),fineRelative:all(true)});
+    else{
+      if(pan.some(Boolean))Object.assign(m,{pan:bytes(pan.map((x,i)=>i<m.loopend?x:0)),panRelative:all(false)});
+      if(fine.some(Boolean))Object.assign(m,{fine:bytes(fine),fineRelative:all(false)});
+    }
     return bank[key]=macros.push(m)-1;
   };
   const tri=x=>Math.asin(Math.sin(TAU*x))/(Math.PI/2);
-  const vibrato=(i,from,speed,depth)=>i<from?0:Math.round(depth*Math.sin(TAU*speed*(i-from)/256));
+  const vibrato=(i,from,speed,depth)=>i<from?0:depth*Math.sin(TAU*speed*(i-from)/256);
   // String sections: duty sways at two speeds, a different pair for every desk.
   const bowed=(attack,level,a,b,vib)=>({length:256,hold:Math.max(attack,32),f:i=>[vibrato(i,44,12,vib),108+46*tri((i-32)*a/224)+22*tri((i-32)*b/224),level*(i<attack?.25+.75*Math.sin(i/attack*Math.PI/2):1)]});
   player('Violins I',bowed(9,232,11,2,1.2));player('Violins I, desk 2',bowed(12,205,13,3,1));player('Violins II',bowed(12,190,10,3,1));
   player('Violas',bowed(14,185,9,2,.8));player('Cellos',bowed(13,215,8,3,1));player('Basses',bowed(11,235,6,1,0));
-  const tremolo=(level,a)=>({length:240,hold:0,f:i=>[0,110+52*tri(i*a/240),level*(.5+.5*Math.abs(Math.sin(TAU*i/20)))]});
+  const tremolo=(level,a)=>({length:240,hold:0,f:i=>[0,110+52*tri(i*a/240),level*(.5+.5*Math.abs(Math.sin(TAU*i/20))),false,.24*Math.sin(TAU*i/240)]});
   player('Tremolo high',tremolo(190,7));player('Tremolo low',tremolo(195,5));
   const short=(level,k,low)=>({length:46,f:i=>[0,Math.max(low,128-i*3),level*Math.min(1,(i+2)/4)*Math.exp(-i/k)]});
   player('Spiccato high',short(240,13,58));player('Spiccato low',short(250,17,70));
@@ -58,49 +79,69 @@ export function smallFoxOverture(){
   player('Triangle',{length:200,rate:1/8,f:i=>[[372,381][i%2]-255+0,60,190*Math.exp(-i/60)]});
   player('Timpani',{length:170,f:i=>[34*Math.exp(-i/2.6)+Math.exp(-i/30)*2,128-Math.min(26,i*.3),255*Math.exp(-i/(i<12?40:52))]});
   player('Bow release',{length:26,f:i=>[0,112,150*Math.exp(-i/8)]});
+  player('Bow in the hall',{length:216,f:i=>[0,112,112*Math.exp(-i/8)+44*Math.exp(-i/52)*Math.min(1,(216-i)/40)]});
+  player('Breath in the hall',{length:200,f:i=>[0,122,104*Math.exp(-i/4.5)+42*Math.exp(-i/46)*Math.min(1,(200-i)/40)]});
+  // What comes back from the other side of the room: no attack, no vibrato, fading at once.
+  [['Flute',124,64],['Clarinet',128,64],['Horn',112,60],['Trumpet',84,46],['Violins I',116,50],['Celesta',44,40],['Triangle',60,44]].forEach(([name,duty,k])=>[['Echo',.4],['Far echo',.19]].forEach(([word,gain])=>
+    player(word+', '+name,{...(name==='Triangle'?specs[name]:{}),length:Math.min(name==='Triangle'?200:230,k*4),f:i=>[name==='Celesta'?(i<3?48:0):name==='Triangle'?specs[name].f(i)[0]:0,duty,255*gain*Math.min(1,(i+1)/(k===40||k===44?1:9))*Math.exp(-i/k),name==='Triangle'&&specs[name].f(i)[3]]})));
+  player('Echo release',{length:12,f:i=>[0,120,255*Math.exp(-i/4)]});
   player('Breath release',{length:14,f:i=>[0,122,140*Math.exp(-i/4.5)]});
   const loud=d=>Math.min(1,.48/Math.sqrt(d/255*(1-d/255))), wide=[64,90,128];
   const hop=()=>{let last=-999;return (a,b)=>{let p;do p=a+grain()*(b-a);while(Math.abs(p-last)<Math.min(7,(b-a)/4));return last=p;};};
-  const noise=(name,ms,low,high,duties,volume,rate=1)=>{
+  const noise=(name,ms,low,high,duties,volume,rate=1,spread=()=>.5)=>{
     const next=hop(), at=(x,t)=>typeof x==='function'?x(t):x, link=linkTime/rate, count=Math.max(1,Math.ceil((ms-8)/link));
     return {rows:LINK/rate,names:make(count,n=>{
       const from=n*link, data=make(Math.min(256,Math.ceil((ms-from)*CLOCK*rate/1000)),i=>{
         const t=from+i*1000/CLOCK/rate, p=next(at(low,t),at(high,t)), d=pick(duties), v=255*volume(t)*loud(d);
-        return p<=255?[Math.max(0,p),d,v,true]:[p-255,d,v];
+        const x=spread(t)*place();return p<=255?[Math.max(0,p),d,v,true,x]:[Math.round(p-255),d,v,false,x];
       });
       return player(name+(count>1?' · '+(n+1):''),{length:data.length,rate,f:i=>data[i]});
     })};
   };
-  const CRASH=make(2,n=>noise('Cymbals '+(n+1),1500,t=>286-t*.02,383,wide,t=>Math.exp(-t/(430+n*60))*Math.min(1,(1500-t)/500),1/2));
-  const ROLL=make(8,n=>noise('Cymbal roll '+(n+1),125,()=>262+n*5,383,wide,()=>.62+.38*grain()));
-  const SNARE=make(3,n=>noise('Field snare '+(n+1),n===2?90:170,t=>t<9?96:214,t=>t<9?128:368,[40,...wide],t=>Math.exp(-t/(n===2?20:44))));
-  const BRUSH=noise('Soft cymbal',300,300,383,[24,40,64],t=>.8*Math.exp(-t/80)*Math.min(1,(300-t)/60));
+  const CRASH=make(2,n=>noise('Cymbals '+(n+1),1500,t=>286-t*.02,383,wide,t=>Math.exp(-t/(430+n*60))*Math.min(1,(1500-t)/500),1/2,t=>Math.min(.95,.3+t/60)));
+  const ROLL=make(8,n=>noise('Cymbal roll '+(n+1),125,()=>262+n*5,383,wide,()=>.62+.38*grain(),1,()=>.3+n*.09));
+  const SNARE=make(3,n=>noise('Field snare '+(n+1),n===2?90:170,t=>t<9?96:214,t=>t<9?128:368,[40,...wide],t=>Math.exp(-t/(n===2?20:44)),1,t=>t<9?.1:.5));
+  const BRUSH=noise('Soft cymbal',300,300,383,[24,40,64],t=>.8*Math.exp(-t/80)*Math.min(1,(300-t)/60),1,()=>.7);
+
+  // ---- The chairs ----
+  // [place, tuning] seen from the audience, wider or narrower from scene to scene.
+  const CHAIR=[];CHAIR[FLUTE]=[-.3,0];CHAIR[CLARINET]=[.35,0];CHAIR[VIOLIN]=[-.62,0];CHAIR[VIOLIN_B]=[.7,-.16];CHAIR[SECOND]=[-.42,.12];CHAIR[VIOLA]=[.45,-.1];CHAIR[CELLO]=[.6,0];CHAIR[BASS]=[.15,0];
+  CHAIR[HORN]=[-.7,0];CHAIR[HORN_B]=[-.45,.1];CHAIR[TRUMPET]=[.4,0];CHAIR[TRUMPET_B]=[.75,-.1];CHAIR[HARP]=CHAIR[HARP_B]=[0,0];CHAIR[TIMPANI]=[-.1,0];CHAIR[CYMBAL]=[.1,0];
+  let width=1, hall={};
+  // Low strings on the left, high ones on the right, as the player sees them.
+  const across=pitch=>Math.round(Math.max(-1,Math.min(1,(pitch/4-44)/18))*5)*.17;
+  const chair=(voice,pitch,name)=>/Harp|Celesta/.test(name)?across(pitch):CHAIR[voice][0]*width;
 
   // ---- The conductor ----
   let clockRow=8, beatAt=null, level=null;
   const curve=points=>x=>{const i=points.findIndex(p=>p[0]>=x);if(i<0)return points.at(-1)[1];if(!i)return points[0][1];const [a,u]=points[i-1],[b,v]=points[i];return u+(v-u)*(x-a)/(b-a||1);};
-  const scene=(name,beats,tempo,dynamics,play)=>{
+  const scene=(name,beats,tempo,dynamics,play,room={})=>{
+    width=room.width??1;hall=room.hall??{};
     const bpm=curve(tempo), N=48, table=[clockRow];
     for(let i=0;i<beats*N;i++)table.push(table[i]+60/bpm((i+.5)/N)/N*CLOCK/TICKS);
     beatAt=b=>{const x=Math.max(0,Math.min(beats*N,b*N)),i=Math.floor(x);return table[i]+((table[i+1]??table[i])-table[i])*(x-i);};
     level=curve(dynamics);marks.push([name,Math.round(clockRow)]);play();clockRow=beatAt(beats);
   };
+  const HALL=86;                                          // rows
   const held=/^(Violin|Viola|Cello|Bass|Tremolo|Flute|Clarinet|Horn|Trumpet)/;
   // One note. gain is the player's own balance; the hairpin comes from the scene.
-  const note=(voice,from,to,name,pitch,gain=1,{early=0,cut=.94,flat=false}={})=>{
+  const note=(voice,from,to,name,pitch,gain=1,{early=0,cut=.94,flat=false,pan,twin=false}={})=>{
     const a=beatAt(from), b=beatAt(to), start=Math.round(a+early), end=Math.max(start+1,Math.round(a+(b-a)*cut)), steps=[];
     const loudness=x=>Math.max(1,Math.min(15,Math.round(15*gain*(flat?1:level(x)))));
     let last=loudness(from);const first=last;
     if(held.test(name))for(let x=from+.5;x<to;x+=.5){const v=loudness(x);if(v!==last){const r=Math.round(beatAt(x));if(r>start&&r<end)steps.push([r,v]);last=v;}}
-    events.push({voice,start,end,name,pitch,volume:first,last,steps});
+    const seat=pan??chair(voice,pitch,name), beat=(b-a)/(to-from), [delay=0,times=0]=hall[name]??[];
+    events.push({voice,start,end,name,pitch,volume:first,last,steps,seat,tune:held.test(name)?CHAIR[voice][1]:0,twin});
+    for(let k=1;k<=times;k++){const at=start+Math.round(k*delay*beat);echoes.push({start:at,end:at+Math.max(6,Math.round(Math.min(end-start,1.6*beat))),name:(k===1?'Echo, ':'Far echo, ')+name,pitch,volume:first,last:first,steps:[],
+      seat:(k%2?-1:1)*(seat<0?-1:1)*(k===1?.85:.95),tune:0,order:k});}
   };
-  const strike=(sound,beat,gain,beats=99)=>{
+  const strike=(sound,beat,gain,beats=99,seat=CHAIR[CYMBAL][0])=>{
     const a=Math.round(beatAt(beat)), v=Math.max(1,Math.min(15,Math.round(15*gain*level(beat)))), stop=beats===99?Infinity:Math.round(beatAt(beat+beats));
-    sound.names.forEach((name,n)=>{const r=a+n*sound.rows;if(r<stop)events.push({voice:CYMBAL,start:r,end:Math.min(stop,r+sound.rows),name,pitch:255,volume:v,last:v,steps:[],hit:a});});
+    sound.names.forEach((name,n)=>{const r=a+n*sound.rows;if(r<stop)events.push({voice:CYMBAL,start:r,end:Math.min(stop,r+sound.rows),name,pitch:255,volume:v,last:v,steps:[],seat,hit:a});});
   };
-  const swell=(from,to,a,b)=>{const start=Math.round(beatAt(from)), end=Math.round(beatAt(to)), n=Math.ceil((end-start)/LINK);for(let i=0;i<n;i++){const v=Math.max(1,Math.round(15*(a+(b-a)*(i/n)**1.6)));events.push({voice:CYMBAL,start:start+i*LINK,end:Math.min(end,start+(i+1)*LINK),name:ROLL[Math.min(7,Math.floor(i/n*7)+i%2)].names[0],pitch:255,volume:v,last:v,steps:[],hit:start+i*LINK});}};
-  const drum=(beat,pitch,gain)=>{const v=Math.max(1,Math.min(15,Math.round(15*gain*level(beat)))),start=Math.round(beatAt(beat));events.push({voice:TIMPANI,start,end:start+70,name:'Timpani',pitch:parsePitch(pitch),volume:v,last:v,steps:[]});};
-  const drumroll=(from,to,pitch,a,b)=>{const n=Math.floor((beatAt(to)-beatAt(from))/3);for(let i=0;i<n;i++){const start=Math.round(beatAt(from))+i*3, v=Math.max(1,Math.round(15*(a+(b-a)*i/n)*(i%2?.86:1)));events.push({voice:TIMPANI,start,end:start+(i===n-1?70:3),name:'Timpani',pitch:parsePitch(pitch),volume:v,last:v,steps:[]});}};
+  const swell=(from,to,a,b)=>{const start=Math.round(beatAt(from)), end=Math.round(beatAt(to)), n=Math.ceil((end-start)/LINK);for(let i=0;i<n;i++){const v=Math.max(1,Math.round(15*(a+(b-a)*(i/n)**1.6)));events.push({voice:CYMBAL,start:start+i*LINK,end:Math.min(end,start+(i+1)*LINK),name:ROLL[Math.min(7,Math.floor(i/n*7)+i%2)].names[0],pitch:255,volume:v,last:v,steps:[],seat:0,hit:start+i*LINK});}};
+  const drum=(beat,pitch,gain)=>{const v=Math.max(1,Math.min(15,Math.round(15*gain*level(beat)))),start=Math.round(beatAt(beat));events.push({voice:TIMPANI,start,end:start+70,name:'Timpani',pitch:parsePitch(pitch),volume:v,last:v,steps:[],seat:CHAIR[TIMPANI][0]});};
+  const drumroll=(from,to,pitch,a,b)=>{const n=Math.floor((beatAt(to)-beatAt(from))/3);for(let i=0;i<n;i++){const start=Math.round(beatAt(from))+i*3, v=Math.max(1,Math.round(15*(a+(b-a)*i/n)*(i%2?.86:1)));events.push({voice:TIMPANI,start,end:start+(i===n-1?70:3),name:'Timpani',pitch:parsePitch(pitch),volume:v,last:v,steps:[],seat:CHAIR[TIMPANI][0]});}};
 
   // ---- The library ----
   const semi=s=>({C:0,D:2,E:4,F:5,G:7,A:9,B:11})[s[0]]+(s[1]==='#'?1:s[1]==='b'?-1:0);
@@ -115,7 +156,7 @@ export function smallFoxOverture(){
     if(x!==bar)throw new Error('Bar '+(b+1)+' has '+x+': '+part);
     return list.filter(n=>n.pitch!==null);
   });
-  const sing=(voice,list,name,gain,options={})=>list.forEach(n=>note(voice,n.from,n.to,name,n.pitch+(options.octave??0)*48,gain,options));
+  const sing=(voice,list,name,gain,options={})=>list.forEach(n=>note(voice,n.from,n.to,name,n.pitch+(options.octave??0)*48,gain,typeof options.pan==='function'?{...options,pan:options.pan(n)}:options));
   const below=(list,chords,least=3)=>list.map(n=>{let p=n.pitch/4-least;const t=sounding(chords,n.from).tones;while(!t.includes(p%12))p--;return {...n,pitch:p*4};});
   // Smallest-move voice leading inside each player's comfortable range.
   const lead=(chords,low,high,start,avoid=[])=>{
@@ -127,10 +168,10 @@ export function smallFoxOverture(){
     });
   };
   const choir=chords=>{const cello=lead(chords,19,33,26),viola=lead(chords,30,43,36,[cello]),second=lead(chords,38,51,43,[cello,viola]);return {cello,viola,second,bass:chords.map(c=>4+(c.bass+8)%12)};};
-  const pad=(chords,names,gain,{octaveBass=0}={})=>{
+  const pad=(chords,names,gain,{octaveBass=0,twin=0}={})=>{
     const v=choir(chords);
     chords.forEach((c,i)=>{
-      note(SECOND,c.from,c.to,names[0],v.second[i]*4,gain*.95,{early:1,cut:1});note(VIOLA,c.from,c.to,names[1],v.viola[i]*4,gain*.95,{cut:1});
+      note(SECOND,c.from,c.to,names[0],v.second[i]*4,gain*.95,{early:1,cut:1,twin:twin>0});note(VIOLA,c.from,c.to,names[1],v.viola[i]*4,gain*.95,{cut:1,twin:twin>1});
       note(CELLO,c.from,c.to,names[2],v.cello[i]*4,gain,{early:1,cut:1});if(names[3])note(BASS,c.from,c.to,names[3],(v.bass[i]+octaveBass*12)*4,gain,{cut:.98});
     });
   };
@@ -156,15 +197,15 @@ export function smallFoxOverture(){
   // ---- 1. Curtain: mist, and somebody small calling a name. ----
   scene('Curtain',32,[[0,60],[6,72],[15,66],[16,78],[28,80],[31,58],[32,60]],[[0,.3],[8,.5],[15,.42],[24,.72],[29,.85],[32,.5]],()=>{
     const c=harmony('D Gmaj7/D D Gm6/D Bb F/A Gm7 A7sus_A7');
-    pad(c.slice(0,4),['Tremolo high','Tremolo high','Tremolo low'],.78);pad(c.slice(4),['Violins II','Violas','Cellos','Basses'],.82);
+    pad(c.slice(0,4),['Tremolo high','Tremolo high','Tremolo low'],.78,{twin:2});pad(c.slice(4),['Violins II','Violas','Cellos','Basses'],.82,{twin:2});
     note(BASS,0,16,'Basses',parsePitch('D2'),.7);
     strum(c,30,.5,'0-3-4-5-1-4-3-2-',.8,'Celesta',38);strum(c.filter(x=>x.from>=16),0,.5,'0',.8);
-    sing(FLUTE,lines('-4 A44 D54 E54|F#512 -4|-4 B54 A54 F#54|E512 -4|D56 F52 Bb58|A56 F52 C58|Bb46 D52 G58|A58 G54 E54'),'Flute',1.15);
-    sing(CLARINET,lines('-16|-10 A42 F#44|-16|-10 Bb42 G44|F412 D44|C412 A44|D48 Bb38|D48 C#48'),'Clarinet',1);
+    sing(FLUTE,lines('-4 A44 D54 E54|F#512 -4|-4 B54 A54 F#54|E512 -4|D56 F52 Bb58|A56 F52 C58|Bb46 D52 G58|A58 G54 E54'),'Flute',1.15,{pan:-.6});
+    sing(CLARINET,lines('-16|-10 A42 F#44|-16|-10 Bb42 G44|F412 D44|C412 A44|D48 Bb38|D48 C#48'),'Clarinet',1,{pan:.6});
     horns(c.slice(4),.6);
-    sing(VIOLIN,lines('-16|-16|-16|-16|F58 D58|F58 A58|D58 Bb58|D68 C#68'),'Violins I',.8);
+    sing(VIOLIN,lines('-16|-16|-16|-16|F58 D58|F58 A58|D58 Bb58|D68 C#68'),'Violins I',.8,{twin:true});
     [18,22,26].forEach(b=>drum(b,'D2',.7));drumroll(28,32,'A1',.25,.75);strike(BRUSH,16,.8);swell(28,31.9,.1,.75);
-  });
+  },{width:1.1,hall:{Flute:[1,2],Clarinet:[1,2],Celesta:[.75,2],'Violins I':[1,1]}});
   // ---- 2. The gates open. ----
   scene('The gates open',16,[[0,108],[12,116],[15,96],[16,118]],[[0,.8],[8,.86],[14,1],[16,1]],()=>{
     const c=harmony('A_G/A A D/A A7');
@@ -177,7 +218,7 @@ export function smallFoxOverture(){
     drumroll(14,16,'A1',.6,1);swell(12,15.9,.25,1);glide(14.5,16,33,16,1,[0,2,4,5,7,9,11]);
     [SECOND,VIOLA,CELLO].forEach((v,i)=>note(v,14,16,['Tremolo high','Tremolo high','Tremolo low'][i],[49,43,28][i]*4,.95));note(BASS,14,16,'Basses',parsePitch('A1'),1);
     [[FLUTE,'Flute','C#6'],[CLARINET,'Clarinet','G5']].forEach(([v,n,p])=>note(v,13,16,n,parsePitch(p),.9));
-  });
+  },{width:1.1,hall:{Trumpet:[1,2],Flute:[1,1]}});
   // ---- 3. The adventure: the main theme. ----
   const theme='D54 A56 F#52 E54|G54 B56 A52 G54|F#54 A56 C#62 D64|C#66 B52 A58|B54 D66 C#62 B54|A54 B56 A52 G54|E54 G56 F#52 E54|D58 C#54 E54|'+
     'D54 A56 F#52 E54|G54 B56 A52 G54|F54 Bb56 D62 C64|E54 G56 C62 D64|F#56 A52 D68|C#64 B54 A54 G54|F#54 D54 E54 G54|F#53 E51 C#54 D58';
@@ -201,7 +242,7 @@ export function smallFoxOverture(){
     [0,16,32,40,48].forEach((b,i)=>strike(CRASH[i%2],b,i===2?1:.85,1.9));
     [[0,'D2'],[3,'A1'],[4,'G1'],[8,'F#2'],[12,'A1'],[15,'A1'],[16,'B1'],[20,'G1'],[24,'E2'],[28,'A1'],[30,'A1'],[31,'A1'],[32,'D2'],[35,'A1'],[36,'G1'],[40,'Bb1'],[42,'F2'],[44,'C2'],[46,'G1'],[48,'A1'],[50,'D2'],[52,'A1'],[54,'A1'],[56,'B1'],[58,'G1'],[60,'A1'],[62,'D2'],[63,'D2']].forEach(([b,p])=>drum(b,p,.92));
     strum(c.filter(h=>h.from<64),60,.5,'0123454321234543',.55);
-  });
+  },{hall:{Clarinet:[1,2],Horn:[1,1],Trumpet:[1,1]}});
   // ---- 4. The dark wood: short bows, low tune, faster and faster. ----
   scene('The dark wood',48,[[0,132],[30,150],[44,164],[47,150],[48,120]],[[0,.55],[14,.7],[16,.62],[30,.85],[32,.7],[46,1],[48,1]],()=>{
     const c=harmony('Bm Bm_F# G F# Bm Em C F#7 G A Bm C');
@@ -215,34 +256,34 @@ export function smallFoxOverture(){
     sing(HORN,low.filter(n=>n.from<16),'Horn',1.1);sing(HORN_B,low.filter(n=>n.from<16),'Horn',.9,{octave:-1,early:1});
     sing(CLARINET,low.filter(n=>n.from>=16),'Clarinet',1.1);sing(VIOLIN,low.filter(n=>n.from>=16),'Violins I',1);sing(VIOLIN_B,below(low.filter(n=>n.from>=16),c),'Violins I, desk 2',.95);
     // Things moving between the trees.
-    sing(FLUTE,lines('-16|-12 F#51 G51 F#51 -1|-16|-10 C#61 B51 A#51 G51 F#52|-16|-12 B51 C61 B51 -1|-16|-8 C#61 A#51 F#51 E51 C#51 A#41 -2'),'Flute',1.1);
+    sing(FLUTE,lines('-16|-12 F#51 G51 F#51 -1|-16|-10 C#61 B51 A#51 G51 F#52|-16|-12 B51 C61 B51 -1|-16|-8 C#61 A#51 F#51 E51 C#51 A#41 -2'),'Flute',1.1,{pan:n=>[0,-.8,0,.85,0,-.6,0,.7][Math.floor(n.from/4)%8]??0});
     const threat=lines('-16|-8 F#42 F#42 F#44|-16|-8 A#42 A#42 C#54|-16|-8 G42 G42 B44|-16|-4 F#44 A#44 C#54|B44 D54 G58|C#54 E54 A58|D54 F#54 B58|E54 G54 C68');
     sing(TRUMPET,threat,'Trumpet',.95);sing(TRUMPET_B,below(threat,c),'Trumpet',.84,{early:1});
     const climb=c.filter(h=>h.from>=32), rush=lines('-16|-16|-16|-16|-16|-16|-16|-16|B51 C#51 D51 E51 D51 E51 F#51 G51 F#51 G51 A51 B51 A51 B51 C#61 D61|C#61 B51 A51 G51 A51 B51 C#61 D61 C#61 B51 A51 G51 F#51 G51 A51 B51|F#51 G51 A51 B51 A51 B51 C#61 D61 C#61 D61 B51 C#61 A51 B51 F#51 A51|G51 A51 B51 C61 B51 C61 D61 C61 B51 A51 G51 E51 G51 A51 B51 C61');
     sing(VIOLIN,rush,'Spiccato high',1.15);sing(FLUTE,rush,'Flute',.9,{octave:1});horns(climb,.95);
     sing(CLARINET,below(rush.filter((_,i)=>i%2===0).map(n=>({...n,to:n.from+.5})),c),'Clarinet',.9);
-    for(let b=16;b<46;b+=1)strike(SNARE[2],b+.5,.5+(b-16)*.012);for(let b=32;b<46;b+=1){strike(SNARE[b%2],b,.75);strike(SNARE[2],b+.75,.6);}
+    for(let b=16;b<46;b+=1)strike(SNARE[2],b+.5,.5+(b-16)*.012,99,b%2?.6:-.6);for(let b=32;b<46;b+=1){strike(SNARE[b%2],b,.75);strike(SNARE[2],b+.75,.6);}
     strike(BRUSH,0,.9);strike(CRASH[1],32,.7,.5);drumroll(44,47,'C2',.6,1);swell(46,47.4,.4,1);
     strum(c,32,.25,'0-1---2---1-----',.7);
-  });
+  },{width:1.15,hall:{Flute:[.75,2],Trumpet:[1.5,2],Horn:[1.5,1],Clarinet:[1.5,1]}});
   // ---- 5. A clearing: a very small fox, waiting. Twelve-eight, swung. ----
   scene('A small fox',32,[[0,52],[2,80],[14,84],[16,74],[17,86],[29,84],[32,54]],[[0,.55],[8,.7],[15,.6],[17,.8],[26,.98],[32,.6]],()=>{
     shift=2;
     const c=harmony('F D7 Gm7 C7_F Bb_Bdim7 F/C_D7 Gm7 C7sus_C7');
     const tune=lines('C54 A42 -2 C52 F52 A54 G52 F52 D52 C52|F#54 A52 -4 C62 A54 F#52 D56|G54 Bb52 D64 C62 Bb54 A52 G56|E54 G52 C64 E52 F58 -4|D64 Bb52 F56 D64 B52 G#56|C64 A52 F56 C64 A52 F#56|Bb54 A52 G52 A52 Bb52 D66 C66|C612 E512',24);
-    sing(CLARINET,tune.filter(n=>n.from<16),'Clarinet',1.2,{cut:.86});sing(FLUTE,tune.filter(n=>n.from>=16),'Flute',1.05);
-    sing(VIOLIN,tune.filter(n=>n.from>=16),'Violins I',.95);sing(VIOLIN_B,below(tune.filter(n=>n.from>=16),c),'Violins I, desk 2',.9);
+    sing(CLARINET,tune.filter(n=>n.from<16),'Clarinet',1.2,{cut:.86,pan:0});sing(FLUTE,tune.filter(n=>n.from>=16),'Flute',1.05);
+    sing(VIOLIN,tune.filter(n=>n.from>=16),'Violins I',.95,{twin:true});sing(VIOLIN_B,below(tune.filter(n=>n.from>=16),c),'Violins I, desk 2',.9);
     sing(FLUTE,lines('-24|-10 C62 -12|-24|-18 C64 A52',24),'Flute',.8);
     sing(CLARINET,lines('-24|-24|-24|-24|-12 D54 B42 G#46|-24|Bb46 G46 F412|G412 Bb412',24),'Clarinet',.95);
     // Plucked strings walk on tiptoe; the harp keeps the lilt.
     c.forEach(h=>{const p=4+(h.bass+8)%12;for(let b=h.from;b<h.to;b++)note(BASS,b,b+1,'Pizzicato',((b-h.from)%2&&h.tones.includes((p+7)%12)?p+7:p)*4,1.1);});
-    const v=choir(c);c.forEach((h,i)=>{for(let b=h.from;b<h.to;b++){if(b<16){note(SECOND,b+2/3,b+1,'Pizzicato',v.second[i]*4,.85);note(VIOLA,b+2/3,b+1,'Pizzicato',v.viola[i]*4,.85);if((b|0)%2)note(CELLO,b+2/3,b+1,'Pizzicato',v.cello[i]*4,.85);}}
-      if(h.from>=16){note(SECOND,h.from,h.to,'Violins II',v.second[i]*4,.8,{cut:1});note(VIOLA,h.from,h.to,'Violas',v.viola[i]*4,.8,{cut:1});note(CELLO,h.from,h.to,'Cellos',v.cello[i]*4,.85,{cut:1});}});
+    const v=choir(c);c.forEach((h,i)=>{for(let b=h.from;b<h.to;b++){if(b<16){const paw=b%2?.55:-.55;note(SECOND,b+2/3,b+1,'Pizzicato',v.second[i]*4,.85,{pan:paw});note(VIOLA,b+2/3,b+1,'Pizzicato',v.viola[i]*4,.85,{pan:paw});if((b|0)%2)note(CELLO,b+2/3,b+1,'Pizzicato',v.cello[i]*4,.85);}}
+      if(h.from>=16){note(SECOND,h.from,h.to,'Violins II',v.second[i]*4,.8,{cut:1,twin:true});note(VIOLA,h.from,h.to,'Violas',v.viola[i]*4,.8,{cut:1});note(CELLO,h.from,h.to,'Cellos',v.cello[i]*4,.85,{cut:1});}});
     horns(c.filter(h=>h.from>=16),.62);strum(c,31,1/3,'0-23-4',.8,'Harp',31);
     for(let b=1;b<16;b+=2)strike(BRUSH,b,.42,.6);[17,19,21,23,25,27].forEach(b=>strike(BRUSH,b,.5,.6));
-    [3,7,11,15].forEach(b=>events.push({voice:HARP_B,start:Math.round(beatAt(b+2/3)),end:Math.round(beatAt(b+2/3))+60,name:'Triangle',pitch:255,volume:5,last:5,steps:[]}));
+    [3,7,11,15].forEach(b=>events.push({voice:HARP_B,start:Math.round(beatAt(b+2/3)),end:Math.round(beatAt(b+2/3))+60,name:'Triangle',pitch:255,volume:5,last:5,steps:[],seat:[-.7,.7,-.45,.55][b>>2]}));
     drumroll(29,32,'G1',.2,.75);swell(29,31.9,.08,.9);glide(31,32,35,14,1,[0,2,4,5,7,9,11]);
-  });
+  },{hall:{Triangle:[1,2],Flute:[1,1]}});
   // ---- 6. Everyone. The theme a tone higher, and the name called by the whole brass. ----
   shift=2;
   scene('Everyone',64,[[0,120],[28,128],[32,122],[34,130],[50,130],[55,112],[56,96],[60,84],[64,60]],[[0,1],[30,.95],[32,1],[64,1]],()=>{
@@ -261,29 +302,29 @@ export function smallFoxOverture(){
     march(0,28,.95,true);march(32,48,1,true);[0,8,16,24,32,36,40,44,48,56].forEach((b,i)=>strike(CRASH[i%2],b,i===4||i>7?1:.92,b<48?1.7:4));
     [28,29,30,30.5,31,31.25,31.5,31.75].forEach((b,i)=>strike(SNARE[i%3],b,.7+i*.04));
     strum(c,48,.25,'0123454321234543',.7);swell(60,63.9,.3,1);drumroll(60,64,'C2',.6,1);glide(62,64,31,24,1,[0,2,4,5,7,9,10]);
-  });
+  },{width:1.2,hall:{Trumpet:[1,1],Flute:[1,1]}});
   // ---- 7. The last chord, and after it, one small voice. ----
   scene('Good night, everyone',32,[[0,76],[8,66],[12,58],[20,66],[28,56],[32,44]],[[0,1],[6,1],[10,.55],[12,.42],[32,.36]],()=>{
     const full=[[BASS,'Basses','D1'],[CELLO,'Cellos','D2'],[VIOLA,'Violas','F#4'],[SECOND,'Violins II','A4'],[VIOLIN_B,'Violins I, desk 2','F#5'],[VIOLIN,'Violins I','D6'],[HORN,'Horn','A3'],[HORN_B,'Horn','D3'],[TRUMPET,'Trumpet','A5'],[TRUMPET_B,'Trumpet','F#5'],[CLARINET,'Clarinet','D5']];
     full.forEach(([v,n,p])=>note(v,0,v===TRUMPET||v===TRUMPET_B?8:10,n,Math.max(0,parsePitch(p)+shift*4),.98,{cut:1}));note(FLUTE,0,8,'Flute',parsePitch('A5')+shift*4+48,.85);
     strike(CRASH[0],0,1);drumroll(0,8,'E2',.95,.25);[0,1,2,3].forEach(i=>note(i%2?HARP_B:HARP,i/6,i/6+3,'Harp',(26+[0,7,12,16][i])*4,1,{cut:2}));
     const c=harmony('D D D Gmaj7/D Gm6/D D D D');
-    const v=choir(c);c.forEach((h,i)=>{if(i<3||i>6)return;[[SECOND,'Tremolo high',v.second],[VIOLA,'Tremolo high',v.viola],[CELLO,'Cellos',v.cello]].forEach(([p,n,l])=>note(p,h.from,h.to,n,l[i]*4,.8,{cut:1}));});
+    const v=choir(c);c.forEach((h,i)=>{if(i<3||i>6)return;[[SECOND,'Tremolo high',v.second],[VIOLA,'Tremolo high',v.viola],[CELLO,'Cellos',v.cello]].forEach(([p,n,l])=>note(p,h.from,h.to,n,l[i]*4,.8,{cut:1,twin:true}));});
     note(BASS,12,28,'Basses',parsePitch('D2')+shift*4,.8);
     // Kou-zy.
-    sing(CLARINET,lines('-16|-16|-16|-4 A44 F#48|-16|-16|-16|-16'),'Clarinet',1.5);sing(FLUTE,lines('-16|-16|-16|-16|-4 Bb54 G58|-16|-16|-16'),'Flute',1.5);
-    note(HARP_B,24,27,'Celesta',parsePitch('A5')+shift*4,2,{cut:2});note(HARP,25,28,'Celesta',parsePitch('F#5')+shift*4,2,{cut:2});
+    sing(CLARINET,lines('-16|-16|-16|-4 A44 F#48|-16|-16|-16|-16'),'Clarinet',1.5,{pan:-.65});sing(FLUTE,lines('-16|-16|-16|-16|-4 Bb54 G58|-16|-16|-16'),'Flute',1.5,{pan:.65});
+    note(HARP_B,24,27,'Celesta',parsePitch('A5')+shift*4,2,{cut:2});note(HARP,25,28,'Celesta',parsePitch('F#5')+shift*4,2,{cut:2,twin:true});
     [[22,'D4'],[22.5,'F#4'],[23,'A4'],[23.5,'D5']].forEach(([b,p],i)=>note(i%2?HARP_B:HARP,b,b+1,'Celesta',parsePitch(p)+shift*4,1.5,{cut:1}));
     [CELLO,BASS].forEach((p,i)=>note(p,28,29,'Pizzicato',parsePitch(i?'D2':'D3')+shift*4,1.7,{cut:1}));note(VIOLA,28,29,'Pizzicato',parsePitch('F#4')+shift*4,1.4,{cut:1});
     note(TIMPANI,28,31,'Timpani',parsePitch('E2'),.7);strike(BRUSH,28,.8);
-  });
+  },{width:1.15,hall:{Flute:[1,2],Clarinet:[1,2],Celesta:[1,2],Trumpet:[1,2],Horn:[1.5,1],'Violins I':[1.5,1]}});
 
   // ---- Copy out the parts: one row per 40 ticks, one column per player. ----
   const total=Math.round(clockRow), rows=make(total,()=>Array(VOICES).fill(null));
   const silent=blankMacro('Silence',1);Object.assign(silent,{releaseMacro:null,rate:1/32});silent.volumes[0]=0;silent.duties[0]=0;
   const OFF=macros.push(silent)-1;
   const cuts=marks.flatMap(([name,start],i)=>{const from=i?start:0, length=(marks[i+1]?.[1]??total)-from, parts=Math.ceil(length/256);return make(parts,n=>({name:name+(parts>1?' '+(n+1):''),from:from+Math.round(n*length/parts),to:from+Math.round((n+1)*length/parts)}));});
-  const edges=new Set(cuts.map(c=>c.from));
+  const edges=new Set(cuts.map(c=>c.from)), desks=[], alone=[];
   for(let voice=0;voice<VOICES;voice++){
     const part=events.filter(e=>e.voice===voice&&e.start<total).sort((a,b)=>(a.hit??a.start)-(b.hit??b.start)||a.start-b.start), owner=Array(total).fill(null);
     part.forEach((e,i)=>{
@@ -291,8 +332,32 @@ export function smallFoxOverture(){
       const next=part.slice(i+1).find(x=>(x.hit??x.start)>(e.hit??e.start))?.start??Infinity;
       if(e.start>=next)return;
       const end=Math.min(total,e.end,next);for(let r=e.start;r<end;r++)owner[r]=e;
-      if(held.test(e.name)&&end<next){const tail={...e,name:/Flute|Clarinet|Horn|Trumpet/.test(e.name)?'Breath release':'Bow release',volume:e.last,steps:[],start:end};for(let r=end;r<Math.min(total,next,end+(tail.name[1]==='r'?6:11));r++)owner[r]=tail;}
+      if(held.test(e.name)&&end<next){
+        // With enough time before the next entry, the hall holds on to the sound a little.
+        const kind=/Flute|Clarinet|Horn|Trumpet/.test(e.name)?'Breath':'Bow', long=next-end>HALL, tail={...e,name:kind+(long?' in the hall':' release'),volume:e.last,steps:[],start:end,of:e};
+        for(let r=end;r<Math.min(total,next,end+(long?HALL:kind==='Breath'?6:11));r++)owner[r]=tail;}
     });
+    desks.push(owner);
+  }
+  // Notes for both ears need somebody who rests for all of it.
+  desks.forEach((owner,voice)=>{let last=-1;for(const e of new Set(owner.filter(e=>e?.twin&&!/release|hall/.test(e.name)))){
+    const from=owner.indexOf(e);let to=from;while(to<total&&(owner[to]===e||owner[to]?.of===e))to++;
+    const free=desks.map(other=>{let r=from;while(r<total&&!other[r])r++;return r-from;}), best=free[last]>=to-from?last:free.indexOf(Math.max(...free));
+    if(free[best]<to-from){alone.push(e.name+' '+from);continue;}
+    last=best;e.ear=-1;const second={...e,ear:1,twin:false}, tail=owner[to-1]===e?null:{...owner[to-1],ear:1};
+    for(let r=from;r<to;r++)desks[best][r]=owner[r]===e?second:tail;
+  }});
+  // Echoes go to whoever rests for long enough; the first ones first, and nobody is interrupted.
+  for(const e of echoes.sort((a,b)=>a.order-b.order||a.start-b.start)){
+    const free=desks.map(owner=>{let r=e.start;while(r<total&&r<e.end+HALL&&!owner[r])r++;return r-e.start;});
+    const best=free.indexOf(Math.max(...free));
+    if(free[best]<Math.min(e.end-e.start,10))continue;
+    for(let r=e.start;r<Math.min(e.end,e.start+free[best]);r++)desks[best][r]=e;
+    const fade={...e,name:'Echo release',start:e.end};
+    for(let r=e.end;r<Math.min(e.end+5,e.start+free[best]);r++)desks[best][r]=fade;
+  }
+  for(let voice=0;voice<VOICES;voice++){
+    const owner=desks[voice];
     let last=null, volume=0;
     for(let r=0;r<total;r++){
       const e=owner[r], change=e?.steps.find(s=>s[0]===r);
@@ -302,7 +367,7 @@ export function smallFoxOverture(){
       if(e!==last)volume=e.volume;
       let base=e.pitch, up=false;while(base>255&&!specs[e.name].f(0)[3]){base-=48;up=true;}
       if(base<0||base>255||!Number.isInteger(base))throw new Error(e.name+' pitch '+e.pitch+' row '+r);
-      rows[r][voice]={base,macro:build(e.name,up),volume};last=e;
+      rows[r][voice]={base,macro:build(e.name,up,e.seat,e.tune,e.ear),volume};last=e;
     }
   }
   const ids=[...new Set(rows.flat().flatMap(c=>c?.macro!=null?[c.macro]:[]))].sort((a,b)=>a-b), slot=new Map(ids.map((id,i)=>[id,i]));
