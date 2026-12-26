@@ -209,6 +209,43 @@ int flash_read(uint32_t from, void *to, uint32_t bytes) {
   return 0;
 }
 
+// Writes `bytes` (a multiple of 4) from RAM, or erases the 4 KiB sector at `at` if there is no data. 0 = done.
+// The bootloader has already lifted the write protection. The program runs through the cache, so it waits here.
+// The ROM can erase, but its esp_rom_spiflash_write() may put the data in the SPI registers and then read the flash's
+// status through the first of them: 4 of every 32 bytes are lost. ESP-IDF has a corrected copy, and this is ours.
+extern int esp_rom_spiflash_erase_sector(uint32_t sector), esp_rom_spiflash_wait_idle(uint32_t *flash_chip);
+#define SPI1_CMD    REG32(0x3FF42000u)
+#define SPI1_ADDR   REG32(0x3FF42004u)
+#define SPI1_STATUS REG32(0x3FF42010u)
+#define SPI1_DATA   (&REG32(0x3FF42080u))
+static NOSDK32_IRAM void spi1_do(uint32_t command) { SPI1_CMD = command; while (SPI1_CMD) {} }
+static NOSDK32_IRAM int flash_program(uint32_t at, const uint32_t *data, uint32_t bytes) {
+  while (bytes) {
+    uint32_t n = 32u - at % 32u;                       // never across a page of the flash
+    if (n > bytes) n = bytes;
+    if (esp_rom_spiflash_wait_idle(g_rom_flashchip)) return 1;
+    spi1_do(1u << 30);                                 // write enable
+    uint32_t tries = 0;
+    do { SPI1_STATUS = 0; spi1_do(1u << 27); } while (!(SPI1_STATUS & 2u) && ++tries < 1000u);
+    if (tries == 1000u) return 1;
+    SPI1_ADDR = at | n << 24;
+    for (uint32_t i = 0; i < n / 4u; ++i) SPI1_DATA[i] = *data++;
+    spi1_do(1u << 25);                                 // program
+    at += n; bytes -= n;
+  }
+  return esp_rom_spiflash_wait_idle(g_rom_flashchip);
+}
+NOSDK32_IRAM int flash_change(uint32_t at, const uint32_t *data, uint32_t bytes) {
+  uint32_t level;
+  __asm__ volatile("rsil %0, 15" : "=a"(level));
+  Cache_Read_Disable_rom(0);
+  const int failed = data ? flash_program(at, data, bytes) : esp_rom_spiflash_erase_sector(at / 4096u);
+  Cache_Flush_rom(0);
+  Cache_Read_Enable_rom(0);
+  __asm__ volatile("wsr.ps %0\n rsync" :: "a"(level));
+  return failed;
+}
+
 static void unlock_and_stop(uint32_t protect, uint32_t config) {
   REG32(protect) = 0x50D83AA1u;
   REG32(config) = 0;

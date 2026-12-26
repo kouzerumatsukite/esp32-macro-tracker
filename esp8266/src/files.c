@@ -1,4 +1,5 @@
-// Songs from a LittleFS partition (files.h). The partition is only read, never formatted or changed.
+// Songs from a LittleFS partition (files.h). Only link.c, when somebody asks for it over the serial line,
+// changes the partition; the ESP8266 has no link.c and only reads.
 //
 // A file lies in pieces all over the partition, and the player wants a song in one piece:
 // - ESP32: a song is read into RAM in the silence before it plays.
@@ -51,27 +52,75 @@ static int read_block(const struct lfs_config *c, lfs_block_t block, lfs_off_t o
     (offset&3u)||(size&3u)||((uintptr_t)to&3u))return LFS_ERR_IO;
   return flash_read(fs->base+block*c->block_size+offset,to,size)?LFS_ERR_IO:0;
 }
+#ifdef ESP32
+static uint32_t area[2];                               // the partition that the table names, whatever is in it
+static uint32_t mounted;
+// Writes are opt-in to the exact 4 MiB layout supplied with the player. Other
+// validated filesystems remain playable, but the USB manager cannot change them.
+static uint32_t writable_area(void) {
+  return area[0]==0x291000u && area[1]==0x400000u && flash_capacity()==0x400000u;
+}
+// Changes stay inside the partition as well: the same bounds, checked again for every write.
+static int change_block(const struct lfs_config *c, lfs_block_t block, lfs_off_t offset, const uint32_t *data, lfs_size_t size) {
+  const uint32_t span=fs->limit-fs->base,at=fs->base+block*c->block_size+offset;
+  if(!writable_area()||fs->base!=area[0]||fs->limit!=area[1]||block>=span/c->block_size||offset>c->block_size||size>c->block_size-offset||(offset&3u)||(size&3u))return LFS_ERR_IO;
+  return flash_change(at,data,size)?LFS_ERR_IO:0;
+}
+static int write_block(const struct lfs_config *c, lfs_block_t block, lfs_off_t offset, const void *from, lfs_size_t size) {
+  uint32_t part[16];                                   // the data must be in RAM, and on a word
+  const uint8_t *bytes=from;
+  for(uint32_t done=0;done<size;done+=sizeof part){
+    const uint32_t n=size-done<sizeof part?size-done:sizeof part;
+    memcpy(part,bytes+done,n);
+    const int failed=change_block(c,block,offset+done,part,n);if(failed)return failed;
+  }
+  return 0;
+}
+static int erase_block(const struct lfs_config *c, lfs_block_t block) {
+  for(uint32_t at=0;at<c->block_size;at+=4096u){const int failed=change_block(c,block,at,0,4096u);if(failed)return failed;}
+  return 0;
+}
+static int sync_blocks(const struct lfs_config *c) { (void)c; return 0; }
+#endif
+static void configure(uint32_t size) {
+  fs->config = (struct lfs_config){.read = read_block, .read_size = CACHE, .prog_size = CACHE, .cache_size = CACHE,
+#ifdef ESP32
+    .prog = write_block, .erase = erase_block, .sync = sync_blocks,
+#endif
+    .block_size = size, .block_count = 0, .block_cycles = -1, .lookahead_size = sizeof fs->lookahead,
+    .read_buffer = fs->cache[0], .prog_buffer = fs->cache[1], .lookahead_buffer = fs->lookahead};
+}
 // The size of the blocks differs: 8 KiB with the Arduino core for the ESP8266, 4 KiB elsewhere. It is
 // written in the first block and in its twin, the second one, behind the word "littlefs".
 static uint32_t mount(uint32_t base,uint32_t limit) {
   if(base>=limit||limit-base<8192u)return 0;
+#ifdef ESP32
+  area[0]=base;area[1]=limit;
+#endif
   uint32_t head[8];
   for (uint32_t twin = 0; twin <= 65536u; twin = twin ? twin * 2u : 4096u) {
     if (twin>limit-base-sizeof head || flash_read(base + twin, head, sizeof head) || head[2] != 0x7474696Cu || head[3] != 0x7366656Cu) continue;
     const uint32_t size = head[6];
     if (size < 4096u || size > 65536u || size > (limit-base)/2u || size & (size - 1u) || (twin && twin != size)) continue;
     fs->base = base; fs->limit = limit;
-    fs->config = (struct lfs_config){.read = read_block, .read_size = CACHE, .prog_size = CACHE, .cache_size = CACHE,
-      .block_size = size, .block_count = 0, .block_cycles = -1, .lookahead_size = sizeof fs->lookahead,
-      .read_buffer = fs->cache[0], .prog_buffer = fs->cache[1], .lookahead_buffer = fs->lookahead};
+    configure(size);
     if (!lfs_mount(&fs->lfs, &fs->config)) {
-      if(fs->lfs.block_count>=2&&fs->lfs.block_count<=(limit-base)/size)return 1;
+      if(fs->lfs.block_count>=2&&fs->lfs.block_count<=(limit-base)/size){
+#ifdef ESP32
+        mounted=1;
+#endif
+        return 1;
+      }
       lfs_unmount(&fs->lfs);
     }
   }
   return 0;
 }
 static uint32_t find_partition(void) {
+#ifdef ESP32
+  area[0]=area[1]=0;
+  if(mounted){lfs_unmount(&fs->lfs);mounted=0;}
+#endif
   const uint32_t cap=flash_capacity();
   if(cap<0x100000u||cap>0x1000000u)return 0;
 #ifdef ESP32
@@ -130,10 +179,15 @@ static int memory_word(void*ctx,uint32_t i,uint32_t*out){*out=((const uint32_t*)
 #ifdef ESP32
 // ---- ESP32: into RAM, one at a time ----------------------------------------------------------
 #define MOST 256u
+#ifdef SONG_ROOM
+#define ROOM SONG_ROOM                                 // esp32/src/chips.h
+#else
 #define ROOM 0x18000u                                  // the second SRAM, which nothing else uses
+#endif
 static uint32_t memory[ROOM / 4u] __attribute__((section(".songs")));
 static Files files;
 static uint16_t entry_of[MOST];                        // songs by their place in the folders
+static uint32_t sum_of[MOST];                          // the checksum each had when all of it was validated
 static uint32_t found;
 
 static uint32_t take(uint32_t entry) {
@@ -142,6 +196,7 @@ static uint32_t take(uint32_t entry) {
   if (!size || found == MOST) return 0;
   for(uint32_t i=0;i<4;i++)memory[i]=header[i];
   if (!read_file(memory + 4, size - 16u) || !esptb_valid(memory_word,memory,size/4u)) { print("damaged"); return 0; }
+  sum_of[found] = header[SUM];
   entry_of[found++] = (uint16_t)entry;
   return 1;
 }
@@ -286,7 +341,8 @@ const Song *files_song(uint32_t index) {
   if (!look(entry_of[index]) || !open_file()) return 0;
   const uint32_t size=song_file(header,ROOM);
   for(uint32_t i=0;i<4;i++)memory[i]=header[i];
-  const uint32_t good=size&&read_file(memory+4,size-16u)&&esptb_valid(memory_word,memory,size/4u);
+  // A matching 32-bit checksum is not structural validation.
+  const uint32_t good=size&&header[SUM]==sum_of[index]&&read_file(memory+4,size-16u)&&esptb_valid(memory_word,memory,size/4u);
   lfs_file_close(&fs->lfs, &fs->file);
   return good ? song_in(memory) : 0;
 }
@@ -304,11 +360,119 @@ const Song *files_song(uint32_t index) {
 }
 #endif
 
+#ifdef ESP32
+// ---- Changes, for link.c ---------------------------------------------------------------------
+void files_area(FilesArea *a) {
+  fs=&files;
+  const uint32_t songs=find_partition();
+  *a=(FilesArea){.state=AREA_NONE,.base=area[0],.bytes=area[1]-area[0]};
+  if(!writable_area()){*a=(FilesArea){0};return;}
+  if(songs){const lfs_ssize_t used=lfs_fs_size(&fs->lfs);a->state=AREA_SONGS;a->used=used<0?a->bytes:(uint32_t)used*fs->config.block_size;return;}
+  if(!a->bytes)return;
+  a->state=AREA_BLANK;
+  for(uint32_t at=area[0];at<area[1];at+=CACHE){
+    if(flash_read(at,fs->cache[0],CACHE)){a->state=AREA_NONE;return;}
+    for(uint32_t i=0;i<CACHE/4u;i++)if(fs->cache[0][i]!=NONE){a->state=AREA_OTHER;return;}
+  }
+}
+int files_format(void) {
+  const uint32_t size=area[1]-area[0];
+  if(!writable_area())return 1;
+  if(mounted){lfs_unmount(&fs->lfs);mounted=0;}
+  if(size<8192u||(area[0]&4095u)||(size&4095u))return 1;
+  fs->base=area[0];fs->limit=area[1];
+  configure(4096u);fs->config.block_count=size/4096u;
+  return lfs_format(&fs->lfs,&fs->config)||!mount(area[0],area[1]);
+}
+static uint32_t same(const char *a,const char *b){while(*a&&*a==*b){++a;++b;}return *a==*b;}
+uint32_t files_path_good(const char *path) {
+  static const char folder[]="/songs/";
+  uint32_t n=0,length=0;
+  while(n<7u&&path[n]==folder[n])++n;
+  if(n<7u)n=1u;
+  if(path[0]!='/')return 0;
+  while(path[n+length]){const uint8_t c=(uint8_t)path[n+length];if(c<32u||c==127u||c=='/'||++length>=PATH-9u)return 0;}
+  return path[n]!='.'&&ends_with(path+n,length,".esptb");
+}
+uint32_t files_entry(uint32_t index, char *path, char *title, uint32_t room, uint32_t *bytes) {
+  uint32_t header[HEADER],n=0;
+  if(!mounted||!look(index))return 0;
+  for(;fs->path[n]&&n<room-1u;++n)path[n]=fs->path[n];
+  path[n]=0;title[0]=0;*bytes=fs->info.size;
+  if(!open_file())return 1;
+  if(read_file(header,sizeof header)&&header[MAGIC]==MAGIC_WORD&&header[NAME_AT]<ROOM/4u&&
+     lfs_file_seek(&fs->lfs,&fs->file,(lfs_soff_t)(HEADER+header[NAME_AT])*4,LFS_SEEK_SET)>=0){
+    const lfs_ssize_t got=lfs_file_read(&fs->lfs,&fs->file,title,room-1u);
+    title[got>0?got:0]=0;
+  }
+  lfs_file_close(&fs->lfs,&fs->file);
+  return 1;
+}
+int files_remove(const char *path){
+  struct lfs_info info;
+  return !writable_area()||!mounted||!files_path_good(path)||lfs_stat(&fs->lfs,path,&info)||info.type!=LFS_TYPE_REG||lfs_remove(&fs->lfs,path);
+}
+uint32_t *files_memory(uint32_t *room){*room=ROOM;return memory;}
+uint32_t files_memory_good(uint32_t bytes){
+  return bytes<=ROOM&&!(bytes&3u)&&bytes>HEADER*4u&&memory[WORDS]==bytes/4u&&esptb_valid(memory_word,memory,bytes/4u);
+}
+const Song *files_memory_song(void){return song_in(memory);}
+// Under another name first, and under its own only when all of it is there: a cut cable or a full flash leaves the old one.
+int files_save(const char *path, uint32_t bytes) {
+  char unfinished[]="/.tracker-upload-00.tmp";
+  if(!writable_area()||!mounted||!files_path_good(path)||!files_memory_good(bytes))return 1;
+  // Exclusive, unique staging. Never truncate an unrelated /unfinished or a
+  // residual file after an interrupted save. Hidden staging isn't a song.
+  struct lfs_info existing;
+  const int old=lfs_stat(&fs->lfs,path,&existing);
+  if(old!=LFS_ERR_NOENT&&(old||existing.type!=LFS_TYPE_REG))return 1;
+  if(path[1]=='s'&&path[6]=='/')lfs_mkdir(&fs->lfs,"/songs");
+  fs->file_config=(struct lfs_file_config){.buffer=fs->cache[2]};
+  for(uint32_t slot=0;;++slot) {
+    if(slot>=256u)return 1;
+    const char *hex="0123456789abcdef";
+    unfinished[17]=hex[slot>>4];unfinished[18]=hex[slot&15u];
+    int opened=lfs_file_opencfg(&fs->lfs,&fs->file,unfinished,LFS_O_WRONLY|LFS_O_CREAT|LFS_O_EXCL,&fs->file_config);
+    if(!opened)break;
+    if(opened!=LFS_ERR_EXIST)return 1;
+  }
+  int failed=lfs_file_write(&fs->lfs,&fs->file,memory,bytes)!=(lfs_ssize_t)bytes;
+  failed|=lfs_file_close(&fs->lfs,&fs->file)!=0;
+  if(!failed){                                         // what does the flash say?
+    fs->file_config=(struct lfs_file_config){.buffer=fs->cache[2]};
+    uint32_t words[16],at=0;
+    failed=lfs_file_opencfg(&fs->lfs,&fs->file,unfinished,LFS_O_RDONLY,&fs->file_config)!=0;
+    if(!failed){
+      while(!failed&&at<bytes){
+        const uint32_t n=bytes-at<sizeof words?bytes-at:sizeof words;
+        failed=!read_file(words,n);
+        for(uint32_t i=0;i<n/4u&&!failed;i++)failed=words[i]!=memory[at/4u+i];
+        at+=n;
+      }
+      failed|=lfs_file_size(&fs->lfs,&fs->file)!=(lfs_soff_t)bytes;
+      lfs_file_close(&fs->lfs,&fs->file);
+    }
+  }
+  if(!failed)failed=lfs_rename(&fs->lfs,unfinished,path)!=0;
+  if(failed)lfs_remove(&fs->lfs,unfinished);
+  return failed;
+}
+uint32_t files_find(const char *path) {
+  for(uint32_t i=0;i<found;i++)if(look(entry_of[i])&&same(fs->path,path))return i;
+  return 0;
+}
+#endif
+
 // ---- What LittleFS needs from the C library --------------------------------------------------
-#ifdef __XTENSA__
+#if defined(__XTENSA__) || defined(__riscv)
 int memcmp(const void *a, const void *b, size_t n) {
   for (const uint8_t *x = a, *y = b; n--; ++x, ++y) if (*x != *y) return *x - *y;
   return 0;
+}
+size_t strlen(const char *s) {
+  size_t n = 0;
+  while (s[n]) ++n;
+  return n;
 }
 char *strchr(const char *s, int c) {
   for (; *s != (char)c; ++s) if (!*s) return 0;

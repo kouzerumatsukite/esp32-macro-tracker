@@ -4810,7 +4810,7 @@ function exportDialog() {
     <button class="button" id="export-wav-float"><span>WAV audio (float)</span><span class="option-note">48 kHz · 32-bit float stereo · for editing</span></button>
     <button class="button" id="export-shared-h"><span>Shared C header</span><span class="option-note">Macro component pointers and sequence bytes</span></button>
     <button class="button" id="export-h"><span>Legacy C header</span><span class="option-note">Inline macro arrays and sequence bytes</span></button>
-  </div><p><strong>Song for the chip</strong> cannot be opened here again, so keep the project file too. The C header contains the data, the engine clock, per-macro rate divisors and groove timing settings, and the loop and trigger conventions.</p>`);
+  </div><p>To hear this song on an ESP32 that has the player, open <a href="./board.html" target="_blank" rel="noopener">Songs on your board</a>: it is in the list there.</p><p><strong>Song for the chip</strong> cannot be opened here again, so keep the project file too. The C header contains the data, the engine clock, per-macro rate divisors and groove timing settings, and the loop and trigger conventions.</p>`);
   $('export-json').addEventListener('click', () => {
     download(tidyJSON(compactProject(project)) + '\n', '.esptm', 'application/octet-stream');
     $('dialog').close();

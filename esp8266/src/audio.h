@@ -2,18 +2,24 @@
 #include "board.h"
 #include "player.h"
 
+#ifndef AUDIO_RATE_NUM                      // the ESP32-H2 has another clock: chips.h
 #define AUDIO_RATE_NUM 625000u              // 160 MHz / 3328 = 48076.9 samples per second, exactly 625000 / 13
 #define AUDIO_RATE_DEN 13u
+#endif
 #if OUTPUT_IDAC                            // ESP32: its own 8-bit DAC, four steps per sample
 #define WORDS_PER_SAMPLE 4u                 // one step: the same byte for both DAC pins
 #define I2S_DIV1 26u                        // 160 MHz / 26 / 16 / 2 = 4 * 48076.9
 #define I2S_DIV2 16u
 #elif OUTPUT_DAC
 #define WORDS_PER_SAMPLE 1u                 // 16 bits left + 16 bits right
+#ifndef I2S_DIV1
 #define I2S_DIV1 8u
+#endif
 #else
 #define WORDS_PER_SAMPLE 2u                 // 64 one-bit steps
+#ifndef I2S_DIV1
 #define I2S_DIV1 4u
+#endif
 #endif
 #ifndef I2S_DIV2
 #define I2S_DIV2 13u

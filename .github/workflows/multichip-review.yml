@@ -1,0 +1,95 @@
+name: Experimental ESP32 family build review
+on:
+  pull_request:
+    paths:
+      - 'esp32/**'
+      - 'esp8266/src/**'
+      - 'esp8266/tools/songs-to-c.mjs'
+      - 'dist/song-data.mjs'
+      - '.github/workflows/multichip-review.yml'
+permissions:
+  contents: read
+jobs:
+  compile:
+    # Review-only, never used by the production player / Pages workflow.
+    if: github.event.pull_request.draft == true
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - chip: esp32c3
+            tool: riscv32-esp-elf
+            digest: 21694e5ee506f5e52908b12c6b5be7044d87cf34bb4dfcd151d0a10ea09dedc1
+          - chip: esp32s3
+            tool: xtensa-esp32s3-elf
+            digest: 29b5ea6b30d98231f0c17f2327404109e0abf59b48d0f2890d9d9899678a89a3
+          - chip: esp32c6
+            tool: riscv32-esp-elf
+            digest: 21694e5ee506f5e52908b12c6b5be7044d87cf34bb4dfcd151d0a10ea09dedc1
+          - chip: esp32h2
+            tool: riscv32-esp-elf
+            digest: 21694e5ee506f5e52908b12c6b5be7044d87cf34bb4dfcd151d0a10ea09dedc1
+          - chip: esp32s2
+            tool: xtensa-esp32s2-elf
+            digest: a1bd8f0252aae02cff2c289f742fbdbaa2c24644cc30e883d118253ea4df1799
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /esp32/
+            /esp8266/src/
+            /esp8266/tests/files.c
+            /esp8266/tests/files-reload.mjs
+            /esp8266/tools/songs-to-c.mjs
+            /dist/engine.mjs
+            /dist/macro-budget.mjs
+            /dist/macro-columns.mjs
+            /dist/macro-components.mjs
+            /dist/project-file.mjs
+            /dist/mixer.mjs
+            /dist/cell-merges.mjs
+            /dist/song-slots.mjs
+            /dist/song-data.mjs
+            /dist/squeeze.mjs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install esptool==4.8.1
+      - name: Verified ESP-IDF v5.1.6 toolchain
+        env:
+          TOOL: ${{ matrix.tool }}
+          SHA256: ${{ matrix.digest }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/compiler.tar.xz"
+          curl --fail --location --retry 3 "https://github.com/espressif/crosstool-NG/releases/download/esp-12.2.0_20230208/${TOOL}-12.2.0_20230208-x86_64-linux-gnu.tar.xz" -o "$archive"
+          echo "$SHA256  $archive" | sha256sum -c -
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$TOOL/bin" >> "$GITHUB_PATH"
+      - name: Synthetic silent fixture only
+        run: |
+          node --input-type=module -e 'import {starterProject,blankMacro} from "./dist/engine.mjs"; import {writeFileSync} from "node:fs"; const p=starterProject(false); p.name="Silent build fixture"; p.macros=[blankMacro("Mute",1)];p.macros[0].duties.fill(0);p.patterns[0].rows[0][0]={base:0,macro:0};writeFileSync(process.env.RUNNER_TEMP+"/fixture.esptm",JSON.stringify(p));'
+      - name: Verify bootloader/merge guards and bounded LittleFS reload
+        run: |
+          node esp32/tests/images.mjs
+          node esp8266/tests/files-reload.mjs
+      - name: Compile experimental mono and I2S variants
+        env:
+          CHIP: ${{ matrix.chip }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/mono" bash esp32/build.sh "$RUNNER_TEMP/fixture.esptm"
+          python -m esptool --chip "$CHIP" image_info "$RUNNER_TEMP/mono/app.bin"
+          OUTPUT_DAC=1 VOLUME=100 OUT_DIR="$RUNNER_TEMP/dac" bash esp32/build.sh "$RUNNER_TEMP/fixture.esptm"
+          python -m esptool --chip "$CHIP" image_info "$RUNNER_TEMP/dac/app.bin"
+          if [[ "$CHIP" == esp32s3 ]]; then
+            STEREO=1 OUT_DIR="$RUNNER_TEMP/stereo" bash esp32/build.sh "$RUNNER_TEMP/fixture.esptm"
+            python -m esptool --chip "$CHIP" image_info "$RUNNER_TEMP/stereo/app.bin"
+          fi
+      # Deliberately no artifact upload, deployment, flasher manifest or site publication.

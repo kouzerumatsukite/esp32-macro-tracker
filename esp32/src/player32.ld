@@ -18,10 +18,13 @@ SECTIONS
   .flash.text  : ALIGN(4) { *(.literal .literal.* .text .text.*) . = ALIGN(4); } >iflash
 }
 /* Mask ROM */
+PROVIDE( board_restart = 0x4000824c );               /* software_reset() */
 PROVIDE( ets_delay_us = 0x40008534 );
 PROVIDE( rom_i2c_writeReg = 0x400041a4 );
 PROVIDE( ets_update_cpu_frequency_rom = 0x40008550 );
 PROVIDE( g_rom_flashchip = 0x3ffae270 );
+PROVIDE( esp_rom_spiflash_erase_sector = 0x40062ccc );
+PROVIDE( esp_rom_spiflash_wait_idle = 0x400622c0 );
 PROVIDE( cache_flash_mmu_set_rom = 0x400095e0 );
 PROVIDE( Cache_Flush_rom = 0x40009a14 );
 PROVIDE( Cache_Read_Enable_rom = 0x40009a84 );

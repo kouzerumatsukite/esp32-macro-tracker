@@ -11,7 +11,8 @@ import {MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, noiseFrequency} from '../../di
 import {packSong, songNumbers, chipName} from '../../dist/song-data.mjs';
 
 export {packSong, songLevels, COLUMN_DEFAULTS} from '../../dist/song-data.mjs';
-export const SAMPLE_RATE = 160e6 / (4 * 13 * 64); // I2S bit clock 160 MHz / 52, 64 bits per audio sample
+// I2S bit clock 160 MHz / 52, 64 bits per audio sample. The ESP32-H2 has another clock and says so in AUDIO_HZ.
+export const SAMPLE_RATE = Number(process.env.AUDIO_HZ) || 160e6 / (4 * 13 * 64);
 
 const c = value => JSON.stringify(chipName(value));
 const dump = (list, per = 10) => {

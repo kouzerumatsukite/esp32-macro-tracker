@@ -1,4 +1,6 @@
 import {SlipDecoder,RomLoader,firmwareHeader,verifyTarget,compressionSupported} from './player-flash-protocol.mjs';
+import {pinForm} from './pins-ui.mjs';
+import {withPins} from './board-pins.mjs';
 import {fetchManifest,downloadFirmware,playerEntry} from './player-firmware-manifest.mjs';
 const $=id=>document.getElementById(id),safe=!!navigator.serial&&isSecureContext;
 let target='esp8266',profile='buzzer',output='pdm',catalog=null,image=null,transport=null,loader=null,busy=false,monitor=false,clearedAt=new Date(),logText='';
@@ -6,7 +8,13 @@ function log(line,raw=false){const stamp=$('timestamps').checked&&!raw?'['+new D
 function status(text,ok=false){$('device-status').textContent=text;$('device-status').classList.toggle('ok',ok);}
 function progress(p,text){$('progress').value=p;$('progress-text').textContent=text;}
 function selectedEntry(){return playerEntry(catalog?.manifest,target,profile,output);}
+// The pins go into the image right before it is written or saved; the verified image itself stays as it is.
+const pins=pinForm($('pins'),{chip:'esp32'});let pinsFor='pdm';
+const flashBytes=()=>target==='esp32'&&Object.keys(pins.pins).length?withPins(image.bytes,pins.pins,{chip:'esp32',output:output==='stereo-pdm'?'pdm':output,stereo:output==='stereo-pdm'}):image.bytes;
+function checkPins(){if(target==='esp32'&&pins.trouble){$('pins-details').open=true;throw new Error('Pins: '+pins.trouble);}}
 function refresh(){
+  $('pins-details').hidden=target!=='esp32';
+  if(pinsFor!==output&&target==='esp32'){pinsFor=output;pins.set({output:output==='i2s'||output==='idac'?output:'pdm',stereo:output==='stereo-pdm',pins:pins.pins});}
   $('target-8266').setAttribute('aria-pressed',String(target==='esp8266'));$('target-32').setAttribute('aria-pressed',String(target==='esp32'));$('target-info').textContent=(target==='esp8266'?'ESP8266 · 4 MB flash':'Classic ESP32 · 4 MB flash')+' · merged image @ 0x00000';
     $('profile-row').hidden=target!=='esp8266'||output!=='pdm';
   for(const mode of ['pdm','stereo-pdm','i2s','idac']){
@@ -38,7 +46,7 @@ $('reload-build').onclick=probe;
 $('load-latest').onclick=async()=>{const entry=selectedEntry();if(busy||!entry)return;busy=true;refresh();try{image={...await downloadFirmware(entry,catalog.url,fetch,catalog.manifest.commit),name:entry.file,chip:entry.chip};log('Verified '+entry.file+' SHA-256.');}catch(e){image=null;log(e.message);}finally{busy=false;refresh();}};
 $('local-bin').onchange=async e=>{const file=e.target.files?.[0];e.target.value='';if(!file||busy)return;try{const bytes=new Uint8Array(await file.arrayBuffer());firmwareHeader(bytes,target);image={bytes,name:file.name,chip:target,verified:false};}catch(error){image=null;log(error.message);}refresh();};
 function save(name,blob){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-$('download-bin').onclick=()=>{if(image)save(image.name,new Blob([image.bytes],{type:'application/octet-stream'}));};
+$('download-bin').onclick=()=>{if(!image)return;try{checkPins();const patched=target==='esp32'&&Object.keys(pins.pins).length;save(patched?image.name.replace(/(-pins)?\.bin$/i,'')+'-pins.bin':image.name,new Blob([flashBytes()],{type:'application/octet-stream'}));}catch(e){log(e.message);}};
 class WebSerialTransport{
  constructor(port){this.port=port;this.decoder=new SlipDecoder();this.textDecoder=new TextDecoder();this.queue=[];this.waiters=[];this.baud=115200;this.running=false;}
  async open(baud=115200){await this.port.open({baudRate:baud,bufferSize:65536});this.baud=baud;this.writer=this.port.writable.getWriter();this.reader=this.port.readable.getReader();this.running=true;this.pump=this.read();}
@@ -55,9 +63,9 @@ $('connect').onclick=()=>work(async()=>{const port=await navigator.serial.reques
 $('detect').onclick=()=>work(async()=>{monitor=false;transport.clear();if(transport.baud!==115200)await transport.reopen(115200);await loader.detect();progress(0,'Choose the matching image, then Flash player.');});
 $('disconnect').onclick=()=>work(async()=>{monitor=false;await transport.close();transport=loader=null;status('Disconnected');log('Serial disconnected.');});
 $('reset').onclick=()=>work(async()=>{monitor=false;await loader.hardReset();if(transport.baud!==115200)await transport.reopen(115200);status('Connected · reset',true);});
-$('flash').onclick=()=>{try{verifyTarget(loader?.chip,target);if(!image)return;$('confirm-info').textContent=image.name+' · '+image.bytes.length.toLocaleString()+' bytes → '+target.toUpperCase()+' · '+$('compression').selectedOptions[0].textContent;$('confirm').showModal();}catch(e){log(e.message);}};
+$('flash').onclick=()=>{try{verifyTarget(loader?.chip,target);if(!image)return;checkPins();$('confirm-info').textContent=image.name+' · '+image.bytes.length.toLocaleString()+' bytes → '+target.toUpperCase()+' · '+$('compression').selectedOptions[0].textContent+(target==='esp32'&&Object.keys(pins.pins).length?' · with your pins':'');$('confirm').showModal();}catch(e){log(e.message);}};
 $('cancel-flash').onclick=()=>$('confirm').close();
-$('confirm-flash').onclick=()=>{$('confirm').close();work(async()=>{if(!image)throw new Error('No image selected.');monitor=false;status('Flashing…');await loader.flash(image.bytes,target,Number($('baud').value),$('compression').value);status('Firmware written',true);if(transport.baud!==115200)await transport.reopen(115200);monitor=$('auto-monitor').checked;await loader.hardReset();log('Board reset; player boot is not yet verified.');});};
+$('confirm-flash').onclick=()=>{$('confirm').close();work(async()=>{if(!image)throw new Error('No image selected.');monitor=false;status('Flashing…');await loader.flash(flashBytes(),target,Number($('baud').value),$('compression').value);status('Firmware written',true);if(transport.baud!==115200)await transport.reopen(115200);monitor=$('auto-monitor').checked;await loader.hardReset();log('Board reset; player boot is not yet verified.');});};
 $('monitor').onclick=()=>work(async()=>{if(transport.baud!==115200)await transport.reopen(115200);monitor=!monitor;transport.clear();loader.chip=null;log(monitor?'Serial monitor ON (115200)':'Serial monitor OFF');status('Connected · 115200',true);});
 async function send(){if(!monitor||!transport)return;try{await transport.write(new TextEncoder().encode($('uart-line').value+'\r\n'));$('uart-line').value='';}catch(e){log(e.message);}}
 $('send-line').onclick=send;$('uart-line').onkeydown=e=>{if(e.key==='Enter')send();};

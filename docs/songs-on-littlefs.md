@@ -1,5 +1,7 @@
 # Songs on LittleFS
 
+The easiest way on the ESP32 family: connect the board and use the page **Songs on your board** ([board-link.md](board-link.md)). What follows is for making the partition yourself, and for the ESP8266.
+
 The ESP8266 and ESP32 players can discover compact playback files in the root
 of an existing LittleFS partition or its `songs` folder. If accepted external
 songs are present, the player uses that list; otherwise it falls back to the
@@ -17,15 +19,15 @@ must be exported again; version 2 is the first structurally validated format.
 
 ## Storage safety
 
-The filesystem backend is compiled read-only; it never formats, creates,
-updates or deletes any LittleFS file. Its read callback confines every block
+The ESP8266's filesystem backend is compiled read-only; it never formats, creates,
+updates or deletes any LittleFS file. The ESP32 player writes only when somebody asks for
+it over the serial line ([board-link.md](board-link.md)), and playing never does. Its read callback confines every block
 access to the verified partition. Filesystem geometry is bounded against the
 physical chip's JEDEC capacity, not supplied file data. ESP32 uses the actual
 partition table, rejecting invalid/overlapping entries and encrypted flash
 or encrypted partitions; it never probes the sector before a partition.
 A flag-free SPIFFS/LittleFS data partition may be mounted read-only if it contains
-valid LittleFS. It must already be populated by the user; no partition is
-relabelled, automatically formatted or written by the player.
+valid LittleFS. The USB manager enables writes only in the unencrypted 4 MiB player layout at 0x291000–0x3FFFFF, never automatically formats it, and refuses other layouts. Songs are fully structurally validated on every reload, not merely checked against a cached checksum.
 
 The ESP8266 looks only at known Arduino-layout candidate starts (1, 1.5, 2,
 3 MiB) above its mapped program window and below the final 32 KiB reserve.
@@ -52,7 +54,10 @@ destination; this firmware cannot guarantee other tools preserve files.
 
 ## Loading and caveats
 
-ESP32 loads one song into its separate 96 KiB RAM area at a song boundary.
+ESP32 loads one song into its separate 96 KiB RAM area at a song boundary
+(newer chips: C3 128 KiB, S3 144 KiB or 112 KiB with `STEREO=1`, C6 192 KiB, H2 and S2 96 KiB).
+All files are validated at power-up; when a song is loaded again its checksum
+must be the one of the validated file.
 ESP8266 streams validation through a 64-byte cache and copies approved files
 into the explicitly reserved scratch space before audio starts. The whole
 payload is checked for checksum, table and name bounds, order, voices,
@@ -65,7 +70,7 @@ board. The ESP32 RAM mapping and cache-remap logic, inherited stack range,
 real flash timing and possible audio gaps when loading an external file
 between tracks require target and board tests. ESP8266 JEDEC detection and
 actual scratch placement must be validated before enabling its optional
-write path. The player has no direct USB song uploader in this patch.
+write path. For uploads over USB see [board-link.md](board-link.md).
 
 ## File format (versions 2 and 3)
 

@@ -1,6 +1,9 @@
 // Classic ESP32: pins and the few registers used everywhere. Addresses and bits are from
 // ESP-IDF v5.1 components/soc/esp32/include/soc.
 #pragma once
+#if CHIP_C3 || CHIP_S3 || CHIP_C6 || CHIP_H2 || CHIP_S2
+#include "board_chips.h"
+#else
 #include <stdint.h>
 
 #ifndef OUTPUT_DAC
@@ -55,8 +58,8 @@ static inline uint32_t cycles(void) { uint32_t c; __asm__ volatile("rsr.ccount %
 #define PULL_UP               (1u << 8)
 #define DRIVE_STRONG          (3u << 10)
 static inline volatile uint32_t *pin_mux(uint32_t pin) {
-  static const uint8_t offset[34] = {0x44, 0, 0x40, 0, 0x48, 0x6C, 0, 0, 0, 0, 0, 0, 0, 0, 0x30, 0,
-    0, 0, 0x70, 0x74, 0, 0x7C, 0x80, 0x8C, 0, 0x24, 0x28, 0x2C, 0, 0, 0, 0, 0x1C, 0x20};
+  static const uint8_t offset[34] = {0x44, 0x88, 0x40, 0x84, 0x48, 0x6C, 0x60, 0x64, 0x68, 0x54, 0x58, 0x5C, 0x34, 0x38, 0x30, 0x3C,
+    0x4C, 0x50, 0x70, 0x74, 0x78, 0x7C, 0x80, 0x8C, 0x90, 0x24, 0x28, 0x2C, 0, 0, 0, 0, 0x1C, 0x20};
   return &REG32(0x3FF49000 + offset[pin]);
 }
 // Pin as GPIO-matrix pin, readable, with the given extra IO_MUX bits, connected to an output signal.
@@ -77,26 +80,21 @@ static inline void pin_connect(uint32_t pin, uint32_t signal, uint32_t mux_bits)
 // ---- What main.c needs -----------------------------------------------------------------------
 #define TEXT_OF(x) #x
 #define TEXT(x) TEXT_OF(x)
-#if OUTPUT_IDAC
-#define OUTPUT_TEXT ", internal DAC, left and right"
-#elif OUTPUT_DAC
-#define OUTPUT_TEXT ", I2S for a DAC module"
-#elif STEREO
-#define OUTPUT_TEXT " (left), " TEXT(RIGHT_PIN) " and " TEXT(RIGHT_PIN_2) " (right)"
-#else
-#define OUTPUT_TEXT ""
-#endif
-#define BOARD_TEXT "Macro Tracker on ESP32, no SDK. Audio on GPIO" TEXT(AUDIO_PIN) " and " TEXT(AUDIO_PIN_2) OUTPUT_TEXT \
-  ".\r\nGPIO0 (BOOT): tap = next, hold = back, 2 taps = rain speed, 3 taps = pitch range.\r\nKeys: n next, b back, f faster rain, s slower rain, w wide pitch range, + louder, - quieter.\r\n"
-static inline void board_start(void) {
-  GPIO_RELEASE(BUTTON_PIN);
-  pin_connect(BUTTON_PIN, SIGNAL_GPIO, PULL_UP);
-  pin_connect(LED_PIN, SIGNAL_GPIO, 0);
-  if (LED_ON) GPIO_OUT_CLEAR(LED_PIN); else GPIO_OUT_SET(LED_PIN);
-  GPIO_DRIVE(LED_PIN);
+#define BOARD_NAME "ESP32"
+// Every pin on the headers that can do all jobs. Not: 1 and 3 (serial line), 6 to 11 (flash), 12 (sets the flash's voltage at
+// power-up), 34 to 39 (inputs only).
+#define PINS_USABLE 0x30EEFE035ull
+#define BOARD_PORTS 1u        // the same as a byte stream for link.c: -1 = nothing there, 0 = no room now
+static inline int board_rx(uint32_t port) { (void)port; return REG32(0x3FF4001C) & 0xFFu ? (int)(REG32(0x3FF40000) & 255u) : -1; }
+static inline uint32_t board_tx(uint32_t port, uint32_t byte) {
+  (void)port;
+  if ((REG32(0x3FF4001C) >> 16 & 0xFFu) >= 120u) return 0;
+  REG32(0x3FF40000) = byte;
+  return 1;
 }
-static inline uint32_t board_button(void) { return !GPIO_LEVEL(BUTTON_PIN); }
-static inline void board_led(uint32_t on) { if (on == LED_ON) GPIO_OUT_SET(LED_PIN); else GPIO_OUT_CLEAR(LED_PIN); }
+static inline void board_tx_end(uint32_t port) { (void)port; }
 static inline char board_key(void) {                   // UART0, 115200 baud
   return REG32(0x3FF4001C) & 0xFFu ? (char)REG32(0x3FF40000) : 0;
 }
+#include "pins.h"
+#endif

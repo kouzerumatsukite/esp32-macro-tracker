@@ -13,6 +13,9 @@ static uint32_t base, block_size, allowed_end;
 volatile uint32_t test_registers[0x400];
 uint32_t audio_volume;
 uint32_t flash_capacity(void) { return getenv("TEST_BAD_CAP")?0:SIZE; }
+#ifdef ESP32
+int flash_change(uint32_t at, const uint32_t *data, uint32_t bytes) { (void)at; (void)data; (void)bytes; exit(7); }   // playing changes nothing
+#endif
 void uart_pump(void) {}
 uint32_t uart_waiting(void) { return 0; }
 void print(const char *s) { fputs(s, stderr); }
@@ -56,6 +59,31 @@ static void report(const char *when) {
   const uint32_t count = files_start(work, sizeof work);
 #ifndef ESP32
   if(!TRACKER_SCRATCH_START&&(count||written||erased||read_count))abort();
+#endif
+#ifdef ESP32
+  if (getenv("TEST_RELOAD_COLLISION") && !strcmp(when, "first")) {
+    // Mutate a valid, mounted file after files_start. Two coordinated words keep
+    // its original rotate-add checksum, but make its voice count invalid.
+    if (count != 1) abort();
+    uint32_t *hit = 0;
+    for (uint32_t at = base / 4u; at < allowed_end / 4u - 24u; ++at) {
+      if (chip[at] == 0x54505345u && (chip[at+1] == 2u || chip[at+1] == 3u) &&
+          chip[at+2] > 24u && chip[at+11] >= 1u && chip[at+11] <= 16u) {hit = chip + at; break;}
+    }
+    if (!hit) abort();
+    const uint32_t saved_voices = hit[11], saved_hz = hit[12];
+    uint32_t prefix = 0;
+    for (uint32_t i = 4; i < 11; ++i) prefix = (prefix << 5 | prefix >> 27) + hit[i];
+    const uint32_t before = (prefix << 5 | prefix >> 27) + saved_voices;
+    hit[11] = 17;
+    const uint32_t after = (prefix << 5 | prefix >> 27) + hit[11];
+    hit[12] = saved_hz + (before << 5 | before >> 27) - (after << 5 | after >> 27);
+    if (files_song(0)) {fprintf(stderr, "accepted malformed same-checksum reload\n"); abort();}
+    hit[11] = saved_voices; hit[12] = saved_hz;
+    fprintf(stderr, "PASS: rejected malformed same-checksum reload\n");
+    // Revalidate the restored original before the normal report.
+    if (files_start(work, sizeof work) != count) abort();
+  }
 #endif
   memset(work, 0x5A, sizeof work);                     // it belongs to the mix again
   printf("{\"when\":\"%s\",\"erased\":%u,\"written\":%u,\"songs\":[", when, erased, written);

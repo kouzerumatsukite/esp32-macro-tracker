@@ -1,0 +1,29 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Macro Tracker · Songs on your board</title><link rel="icon" href="./favicon.svg"><link rel="stylesheet" href="./flasher.css"><link rel="stylesheet" href="./board.css"></head><body>
+<header><div><a href="./" class="back">‹ Macro Tracker</a><h1>Songs on your board <span>ESP32 family</span></h1><p>Add, play and remove songs over USB. The player stays as it is.</p></div><span id="state" class="pill" role="status">Not connected</span></header>
+<main>
+<section class="card"><h2>1. Your board</h2>
+<p id="compat" class="warning" hidden>This browser has no Web Serial. Use Chrome or Edge on a computer.</p>
+<div class="row"><button id="connect" class="primary">Connect</button><button id="disconnect" disabled>Disconnect</button><span id="message" class="muted" role="status">The board needs a current player for the ESP32, C3, S3, C6, H2 or S2. Classic images are on the <a href="./flasher.html">flasher page</a>; newer families are experimental source builds.</span></div>
+<div id="board" hidden>
+<p id="room" class="muted"></p><progress id="used" value="0" max="100"></progress>
+<div id="prepare" class="well" hidden><p id="prepare-text"></p><button id="format"></button></div>
+<ul id="songs" class="songs"></ul>
+<p id="empty" class="muted" hidden></p>
+</div></section>
+<section class="card"><h2>2. Add songs</h2>
+<div class="row"><label class="button file primary">Song files<input id="files" type="file" multiple accept=".esptm,.esptb,.json,application/json"></label><label>or <select id="pick"><option value="">an example or one of your projects…</option></select></label></div>
+<ul id="queue" class="songs"></ul>
+<p id="queue-empty" class="muted">Choose songs here first. <b>Play</b> sends a song without saving it, which is good for trying things out.</p>
+<div class="row"><button id="save-all" class="primary" disabled>Save all on the board</button></div>
+<progress id="progress" value="0" max="100" hidden></progress><p id="progress-text" class="muted" role="status"></p></section>
+<section class="card"><h2>3. Pins</h2>
+<p class="muted">For boards that are already soldered. The board keeps these pins until it is flashed again.</p>
+<div class="row"><label>Chip <select id="pin-chip"></select></label><label id="output-label">Player <select id="pin-output"><option value="pdm">Buzzer / amplifier</option><option value="stereo">Buzzers, stereo</option><option value="i2s">I2S DAC module</option><option value="idac">Internal DAC (classic)</option></select></label></div>
+<div id="pins"></div>
+<div class="row"><button id="save-pins" class="primary" disabled>Save on the board and restart it</button><button id="usual-pins">Usual pins</button></div>
+<p class="muted">No player on the board yet? Put the pins into its firmware file first, then flash that file at 0x0:</p>
+<div class="row"><label class="button file" id="patch-label">Firmware .bin with these pins<input id="patch" type="file" accept=".bin,application/octet-stream"></label><span id="patch-text" class="muted" role="status"></span></div></section>
+<section class="card"><h2>What the board says</h2><pre id="log" tabindex="0" aria-label="Text from the board"></pre></section>
+</main>
+<dialog id="confirm"><h2 id="confirm-title"></h2><p id="confirm-text"></p><div class="row"><button id="no">Cancel</button><button id="yes" class="primary"></button></div></dialog>
+<script type="module" src="./board.mjs"></script></body></html>

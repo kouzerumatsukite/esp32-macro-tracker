@@ -3,6 +3,9 @@
 #include "audio.h"
 #include "board.h"
 #include "files.h"
+#ifdef ESP32
+#include "link.h"
+#endif
 #include "oled.h"
 #include "player.h"
 
@@ -88,12 +91,19 @@ static uint32_t draw_lines(void) {                     // 1 = there was somethin
 #define TITLE_BLOCKS 2u                     // per line, whatever the rain speed is
 static PixelRow title[TITLE_ROWS];
 static uint32_t title_height;
-// An empty custom player, or a partition which became unreadable, must stay silent.
+#ifdef ESP32
+static uint32_t key_is_link(char key) { return key == LINK_KEY; }
+#else
+static uint32_t key_is_link(char key) { (void)key; return 0; }
+#endif
+static uint32_t link_songs(void);
+// An empty custom player, or a partition which became unreadable, must stay silent. It returns when the serial line may have changed that.
 static void empty_library(void) {
   print("No playable songs. Install a valid LittleFS library and reset.\r\n");
   const PixelRow row={{0,0,0,0}};
   for (;;) {
     uart_pump(); oled_poll();
+    if(key_is_link(board_key())&&link_songs())return;
     uint32_t *out=audio_next_buffer();
     if(out){
       for(uint32_t side=0;side<SIDES;side++)for(uint32_t i=0;i<AUDIO_BLOCK;i++)mix[side][i]=0;
@@ -102,13 +112,42 @@ static void empty_library(void) {
     }
   }
 }
-static uint32_t gap_blocks(void) {          // silence before the song, in blocks
-  song = song_files ? files_song(song_index) : 0;
-  if (!song && song_count) song = &songs[song_index % song_count];
-  if (!song) empty_library();
+static uint32_t title_blocks(void) {        // silence before the song, in blocks; without a song there is only empty_library()
+  if (!song) return 0;
   if (!oled_kind) return 40u;
   title_height = oled_draw_title(title, TITLE_ROWS, song->name);
   return (TITLE_SPACE + (64u + title_height) / 2u) * TITLE_BLOCKS + TITLE_REST;
+}
+static uint32_t gap_blocks(void) {          // loads the song
+  song = song_files ? files_song(song_index) : 0;
+  if (!song && song_count) song = &songs[song_index % song_count];
+  return title_blocks();
+}
+#ifdef ESP32
+// Somebody at the other end of the serial line looks at the songs or changes them. The DMA goes on without us,
+// so the buffers get silence first. 1 = another song may be next.
+static uint32_t link_songs(void) {
+  static char path[128];
+  for (uint32_t i = 0; i < SIDES * AUDIO_BLOCK; ++i) mix[i / AUDIO_BLOCK][i % AUDIO_BLOCK] = 0;
+  for (uint32_t blocks = 0; blocks < 9u; ) {
+    uint32_t *out = audio_next_buffer();
+    if (out) { audio_encode(out, mix); audio_commit(); ++blocks; }
+  }
+  const uint32_t result = link_session(path);
+  if (result == LINK_NO_CHANGE) return 0;
+  if (result == LINK_PLAY_MEMORY) { song = files_memory_song(); return 2; }   // then the same song as before again
+  song_files = files_start((uint32_t *)mix, sizeof mix);
+  song_index = path[0] && song_files ? files_find(path) : song_index % (songs_here() ? songs_here() : 1u);
+  song = 0;
+  return 1;
+}
+#else
+static uint32_t link_songs(void) { return 0; }
+#endif
+static uint32_t next_song(void) {           // the same, but waits until there is a song
+  uint32_t gap = gap_blocks();
+  while (!song) { empty_library(); gap = song ? title_blocks() : gap_blocks(); }
+  return gap;
 }
 
 #if QUAD_TEST
@@ -140,17 +179,28 @@ static void sound_check(void) {
 #endif
 
 void main_loop(void) {
+#ifdef ESP32
+  pins_start();
+#endif
   board_start();
 #if QUAD_TEST
   quad_test();
 #endif
+#ifdef ESP32
+  pins_print();
+#else
   print("\r\n\r\n" BOARD_TEXT);
+#endif
   oled_start();
   if (oled_kind) {
     print("OLED: SDA GPIO"); print_number(oled_sda, 1); print(", SCL GPIO"); print_number(oled_scl, 1);
     print(oled_kind == OLED_SPI ? ", sent by the SPI hardware\r\n" : ", bit-banged\r\n");
+#ifdef BUTTON_LOST
+    if (BUTTON_LOST) print("The OLED is on the button's pin, so only the keys work\r\n");
+#endif
   } else print("No OLED found\r\n");
   song_files = files_start((uint32_t *)mix, sizeof mix);   // still silent: the mix is free memory
+  uint32_t gap = gap_blocks(), gap_length = gap, line_blocks = 0;   // loads the first song, before there is sound to interrupt
   audio_encode_start();
   audio_start();
 #if QUAD_TEST
@@ -159,8 +209,8 @@ void main_loop(void) {
 
   uint32_t blocks = 0, busy = 0, busiest = 0, drawing = 0, underruns = 0;
   uint32_t fade = 0, fade_length = 0;                  // in blocks; fade_length 0 = playing
-  if(!songs_here()) empty_library();
-  uint32_t gap = gap_blocks(), gap_length = gap, line_blocks = 0;
+  if (!song) gap = gap_length = next_song();           // waits for one; needs the sound output, so not earlier
+  uint32_t link = 0;                                   // 1 = wanted, 2 = fading for it, 3 = now
   int32_t step = 1;                                    // where to go after the fade
   uint32_t held = 0, armed = 0, taps = 0, tap_time = 0, silent = 0, led = 0, triggers = 0;
   uint32_t report_at = cycles(), report_played = audio_played();
@@ -185,10 +235,17 @@ void main_loop(void) {
       for (uint32_t side = 0; side < SIDES; ++side) for (uint32_t i = 0; i < AUDIO_BLOCK; ++i)
         mix[side][i] = (mix[side][i] >> 8) * (level + (next - level) * (int32_t)i / (int32_t)AUDIO_BLOCK);
       if (++fade == fade_length) {
-        song_index = (song_index + songs_here() + (uint32_t)step) % songs_here();
         fade_length = 0;
-        gap = gap_at = gap_length = gap_blocks();
         silent = 1;
+        if (link == 2u) link = 3u;
+        else {
+          if (songs_here()) song_index = (song_index + songs_here() + (uint32_t)step) % songs_here();
+          gap = gap_at = gap_length = gap_blocks();
+          if (!song) {
+            gap = gap_length = next_song();
+            continue;                                  // `out` was long ago
+          }
+        }
       }
     }
     audio_encode(out, mix);
@@ -246,11 +303,20 @@ void main_loop(void) {
       print("  volume "); print_number(audio_volume, 1); print("%\r\n");
     }
 
+    if (key_is_link(key) && !link) link = 1;
+    if (link == 1u && !gap && !fade_length) { link = 2; fade = 0; fade_length = 6; }
+    if (link == 3u || (link == 1u && gap)) {
+      link = 0;
+      if (link_songs()) gap = gap_length = song ? title_blocks() : next_song();
+      underruns = audio_underruns; busy = busiest = drawing = 0;
+      report_at = cycles(); report_played = audio_played();
+      continue;
+    }
     if (player.triggers != triggers) { triggers = player.triggers; led = 4; board_led(1); }
     else if (led && !--led) board_led(0);
 
     if (blocks % (5u * BLOCKS_PER_SECOND) == 0) {
-      const uint32_t block_cycles = AUDIO_BLOCK * 104u / 5u * CPU_MHZ;   // 20.8 us per sample
+      const uint32_t block_cycles = AUDIO_BLOCK * CPU_MHZ * AUDIO_RATE_DEN / (AUDIO_RATE_NUM / 125000u) * 8u;   // 20.8 us per sample
       const uint32_t percent = block_cycles / 100u * 5u * BLOCKS_PER_SECOND;
       if (!gap) {
         print("  "); print_time(player.tick / (player.song->hz_milli / 1000u));

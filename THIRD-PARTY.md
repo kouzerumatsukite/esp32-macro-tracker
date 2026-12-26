@@ -56,6 +56,8 @@ From [Minespclone](https://github.com/kouzerumatsukite/Minespclone), Copyright (
 
 `esp32/boot/` holds binaries from Espressif's [arduino-esp32](https://github.com/espressif/arduino-esp32) 2.0.17 and [ESP-IDF](https://github.com/espressif/esp-idf). The bootloader is under the [Apache License 2.0](LICENSES/Apache-2.0.txt), Copyright Espressif Systems (Shanghai) Co. Ltd. They are also part of the ESP32 firmware images on the website.
 
+`bootloader-c3.bin`, `-s3`, `-c6`, `-h2` and `-s2` are ESP-IDF 5.1's bootloaders from Espressif's [esp32-arduino-libs](https://github.com/espressif/esp32-arduino-libs) (branch `idf-release/v5.1`), made into images with esptool. Same licence and copyright.
+
 ## Plugins
 
 Plugins are separate programs with their own licenses. The tracker does not contain them. [esp32-macro-tracker-ftm](https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm), which opens FamiTracker modules, is under the GNU GPL, version 3 or later.

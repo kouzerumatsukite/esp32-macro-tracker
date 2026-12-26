@@ -65,6 +65,9 @@ static inline char board_key(void) { return 0; }       // RX is the audio pin
 
 // Flash, by its own addresses. Sizes and pointers are multiples of 4; 0 = done.
 int flash_read(uint32_t from, void *to, uint32_t bytes);
+#ifdef ESP32
+int flash_change(uint32_t at, const uint32_t *data, uint32_t bytes);   // no data = erase the 4 KiB sector at `at`
+#endif
 uint32_t flash_capacity(void); // actual JEDEC capacity, or 0 if unknown
 #ifndef TRACKER_SCRATCH_START
 #define TRACKER_SCRATCH_START 0u // explicit reserved area; disabled in default builds
