@@ -14,7 +14,7 @@ A browser-based four-voice PWM music workstation inspired by classic trackers, b
 - A 60 Hz macro clock independent of sequence speed and tempo; 8-bit pitch wraps across 64 semitones (four fine steps per semitone).
 - Keyboard note entry, live macro audition, undo/redo, Auto Macro, Follow-mode, per-voice mute, four individual scopes above the editor, and the summed mix with registers above Rainfall.
 - Opens FamiTracker modules with the [esp32-macro-tracker-ftm](https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm) plugin, a separate program that the tracker finds by itself ([docs/plugins.md](docs/plugins.md)).
-- Web Audio preview using buffered PWM or oscillators, local browser saves, project files (`.esptm`) and C header export.
+- Web Audio preview using buffered PWM or oscillators, local browser saves, project files (`.esptm`), songs for the chip's LittleFS partition (`.esptb`, [how](docs/songs-on-littlefs.md)) and C header export.
 
 - Background playback while switching browser tabs or the editor, with extended PCM lookahead.
 - Up to 16 simultaneous macro auditions on a separate preview mix.

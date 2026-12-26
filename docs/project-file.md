@@ -10,6 +10,8 @@ A project is saved as `name.esptm`, an ESP tracker module. Inside it is plain JS
 
 Nothing is lost, also not the steps behind a macro's loop end or the links between macros (`macroComponents`, see [shared-macro-components.md](shared-macro-components.md)). All older files still open. Trackers from before schema 3 cannot open these files; **Legacy JSON** has the old form for them. The draft in the browser uses schema 3 too, so more fits into the browser's storage.
 
+For the ESP8266 and ESP32 player there is a much smaller form, `name.esptb`, which cannot be edited: [songs-on-littlefs.md](songs-on-littlefs.md).
+
 Code: `dist/project-file.mjs`. Tests: `tests/project-file.mjs`, with every example and a project that uses every field.
 
 ## Offline audio export

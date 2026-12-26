@@ -12,7 +12,9 @@ extern void Cache_Read_Enable(uint32_t odd_even, uint32_t mb_count, uint32_t no_
 extern void Cache_Read_Disable(void);
 extern void uart_div_modify(uint8_t uart_no, uint32_t div);
 extern void *_xtos_set_exception_handler(int cause, void *fn);
-extern uint32_t _bss_start, _bss_end;
+extern int SPIRead(uint32_t from, void *to, uint32_t bytes);
+extern int SPIWrite(uint32_t to, const void *from, uint32_t bytes);
+extern uint32_t _bss_start, _bss_end, _irom0_end;
 
 // ---- UART0 output through a RAM ring, so printing never stalls the audio ---------------------
 #define RING 1024u
@@ -61,6 +63,51 @@ static IRAM void set_clocks(void) {
 #endif
   Cache_Read_Enable(0, 0, 1);                 // map the first MiB of flash at 0x40200000
 }
+
+// ---- Flash ----------------------------------------------------------------------------------
+// The program itself runs from flash and must not be needed while the flash does something else.
+static IRAM __attribute__((noinline)) int flash_do(uint32_t what, uint32_t at, void *data, uint32_t bytes) {
+  uint32_t level;
+  __asm__ volatile("rsil %0, 15" : "=a"(level));
+  Cache_Read_Disable();
+  const int result = what == 0 ? SPIRead(at, data, bytes) : SPIWrite(at, data, bytes);
+  Cache_Read_Enable(0, 0, 1);
+  __asm__ volatile("wsr %0, ps\n isync" :: "a"(level));
+  return result;
+}
+// Read JEDEC capacity with the same SPI0 command sequence as quad.c. No flash mutation.
+static IRAM uint32_t flash_jedec_id(void) {
+  uint32_t level;
+  __asm__ volatile("rsil %0, 15" : "=a"(level));
+  Cache_Read_Disable();
+  uint32_t tries=1000000u;
+  while(REG(0x200)&&--tries) {}
+  const uint32_t ctrl=REG(0x208),clock=REG(0x218),user=REG(0x21C),u1=REG(0x220),u2=REG(0x224),mux=REG(0x800);
+  uint32_t id=0;
+  if(tries){
+    REG(0x800)=mux&~(1u<<8);REG(0x208)=0;REG(0x218)=0x00003043u;
+    REG(0x21C)=1u<<31|1u<<28|1u<<5|1u<<4;REG(0x220)=23u<<8;REG(0x224)=7u<<28|0x9fu;
+    REG(0x200)=1u<<18;
+    tries=1000000u;while((REG(0x200)&(1u<<18))&&--tries){}
+    if(tries)id=REG(0x240)&0xffffffu;
+    REG(0x21C)=user;REG(0x220)=u1;REG(0x224)=u2;REG(0x208)=ctrl;REG(0x218)=clock;REG(0x800)=mux;
+  }
+  Cache_Read_Enable(0,0,1);
+  __asm__ volatile("wsr %0, ps; isync" :: "a"(level));
+  return id;
+}
+uint32_t flash_capacity(void) {
+  const uint32_t id=flash_jedec_id(), exp=id>>16;
+  return (id&255u)&& (id&255u)!=255u && exp>=20u&&exp<=24u ? 1u<<exp : 0;
+}
+int flash_read(uint32_t from, void *to, uint32_t bytes) { return flash_do(0, from, to, bytes); }
+int flash_write(uint32_t to,const void*from,uint32_t bytes){
+ if(!TRACKER_SCRATCH_START||to<TRACKER_SCRATCH_START||to<flash_free()||to>=FLASH_MAPPED||bytes>FLASH_MAPPED-to||
+   (to&3u)||(bytes&3u)||((uintptr_t)from&3u))return 1;
+ return flash_do(1,to,(void*)from,bytes);
+}
+uint32_t flash_free(void) { return ((uint32_t)&_irom0_end - 0x40200000u + 4095u) & ~4095u; }
+const uint32_t *flash_window(uint32_t at) { return (const uint32_t *)(0x40200000u + at); }
 
 // ---- Byte loads from flash -------------------------------------------------------------------
 // The flash window only allows 32-bit loads. Song data respects that; strings do not, so emulate

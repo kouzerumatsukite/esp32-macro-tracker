@@ -1,6 +1,7 @@
 // The squeezed song data of the chip player, unpacked again here. esp8266/tests/player.mjs does the same with player.c.
 import assert from 'node:assert/strict';
-import * as S from '../esp8266/tools/squeeze.mjs';
+import * as S from '../dist/squeeze.mjs';
+import {songFile,songFileSum,SONG_FILE_HEADER} from '../dist/song-data.mjs';
 import {packSong,builtInSongs} from '../esp8266/tools/songs-to-c.mjs';
 import {starterProject,resizeProjectVoices,blankPattern} from '../dist/engine.mjs';
 
@@ -75,4 +76,12 @@ assert(packed.bytes.length<tokens.flat().reduce((n,t)=>n+t.length,0));
 let size=0,plain=0;
 for(const song of await builtInSongs()){const q=packSong(song);size+=q.size;assert.equal(q.words.length*4,q.size);plain+=q.song.macros.reduce((n,m)=>n+m.loopend*4,0);}
 assert(size<400000&&size<plain*.7,size+' bytes');
+// A song file (.esptb) is the same words behind a header. esp8266/tests/files.mjs reads such files from LittleFS with files.c.
+for(const [name,words] of [['Four',1],['Büro — 5',2]]){
+  const song={...starterProject(false),name},file=songFile(song),view=new DataView(file.buffer),w=Array.from({length:file.length/4},(_,i)=>view.getUint32(i*4,true)),q=packSong(song);
+  assert.equal(String.fromCharCode(...file.slice(0,4)),'ESPT');assert.equal(w[2],w.length);assert.equal(w[3],songFileSum(w.slice(4)));
+  assert.deepEqual(w.slice(SONG_FILE_HEADER,SONG_FILE_HEADER+q.words.length),q.words);assert.deepEqual(w.slice(16,18),q.levels.map(l=>l.unit));
+  const text=file.slice((SONG_FILE_HEADER+w[22])*4);assert.equal(text.at(-1),0);assert.equal(text.length,words*4+4);
+  assert.equal(String.fromCharCode(...text).replace(/\0+$/,''),name.replace('ü','?').replace('—','-'));
+}
 console.log('PASS: every code of the squeezed curves and notes, loops, tables, borrowed phrases; built-in songs '+size.toLocaleString('en')+' bytes');

@@ -2,6 +2,7 @@
 // the ESP32 (esp32/src); pins, clocks and the sound and display hardware are in their own files.
 #include "audio.h"
 #include "board.h"
+#include "files.h"
 #include "oled.h"
 #include "player.h"
 
@@ -9,15 +10,16 @@
 
 static Player player;
 static int32_t mix[SIDES][AUDIO_BLOCK];
-static uint32_t song_index;
+static const Song *song;                    // the one that plays, or comes after the title
+static uint32_t song_index, song_files;     // songs on LittleFS take the place of the built-in ones
+static uint32_t songs_here(void) { return song_files ? song_files : song_count; }
 
 static void print_time(uint32_t seconds) {
   print_number(seconds / 60u, 1); print(":"); print_number(seconds % 60u, 2);
 }
 static void start_song(void) {
-  const Song *song = &songs[song_index];
   player_start(&player, song, AUDIO_RATE_NUM, AUDIO_RATE_DEN, audio_volume);
-  print("\r\n"); print_number(song_index + 1u, 2); print("/"); print_number(song_count, 2);
+  print("\r\n"); print_number(song_index + 1u, 2); print("/"); print_number(songs_here(), 2);
   print("  "); print(song->name); print("  ("); print_time(song->seconds); print(", ");
   print_number(song->voices, 1); print(" voices, "); print_number(song->hz_milli / 1000u, 1); print(" Hz)\r\n");
 }
@@ -87,8 +89,10 @@ static uint32_t draw_lines(void) {                     // 1 = there was somethin
 static PixelRow title[TITLE_ROWS];
 static uint32_t title_height;
 static uint32_t gap_blocks(void) {          // silence before the song, in blocks
+  song = song_files ? files_song(song_index) : 0;
+  if (!song) song = &songs[song_index % song_count];
   if (!oled_kind) return 40u;
-  title_height = oled_draw_title(title, TITLE_ROWS, songs[song_index].name);
+  title_height = oled_draw_title(title, TITLE_ROWS, song->name);
   return (TITLE_SPACE + (64u + title_height) / 2u) * TITLE_BLOCKS + TITLE_REST;
 }
 
@@ -131,6 +135,7 @@ void main_loop(void) {
     print("OLED: SDA GPIO"); print_number(oled_sda, 1); print(", SCL GPIO"); print_number(oled_scl, 1);
     print(oled_kind == OLED_SPI ? ", sent by the SPI hardware\r\n" : ", bit-banged\r\n");
   } else print("No OLED found\r\n");
+  song_files = files_start((uint32_t *)mix, sizeof mix);   // still silent: the mix is free memory
   audio_encode_start();
   audio_start();
 #if QUAD_TEST
@@ -164,7 +169,7 @@ void main_loop(void) {
       for (uint32_t side = 0; side < SIDES; ++side) for (uint32_t i = 0; i < AUDIO_BLOCK; ++i)
         mix[side][i] = (mix[side][i] >> 8) * (level + (next - level) * (int32_t)i / (int32_t)AUDIO_BLOCK);
       if (++fade == fade_length) {
-        song_index = (song_index + song_count + (uint32_t)step) % song_count;
+        song_index = (song_index + songs_here() + (uint32_t)step) % songs_here();
         fade_length = 0;
         gap = gap_at = gap_length = gap_blocks();
         silent = 1;

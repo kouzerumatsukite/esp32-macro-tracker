@@ -4699,18 +4699,28 @@ function exportWave(format) {
 function exportDialog() {
   openDialog('Export project', `<div class="options-list">
     <button class="button" id="export-json"><span>Project file (.esptm)</span><span class="option-note">The whole project, small and editable. Opens in this version or newer</span></button>
+    <button class="button" id="export-song-file"><span>Song for the chip (.esptb)</span><span class="option-note">For compatible LittleFS-enabled player firmware</span></button>
     <button class="button" id="export-legacy-json"><span>Legacy JSON</span><span class="option-note">Flattened macro arrays for older trackers</span></button>
     <button class="button" id="export-wav"><span>WAV audio</span><span class="option-note">48 kHz · 16-bit stereo · lossless</span></button>
     <button class="button" id="export-wav-float"><span>WAV audio (float)</span><span class="option-note">48 kHz · 32-bit float stereo · for editing</span></button>
     <button class="button" id="export-shared-h"><span>Shared C header</span><span class="option-note">Macro component pointers and sequence bytes</span></button>
     <button class="button" id="export-h"><span>Legacy C header</span><span class="option-note">Inline macro arrays and sequence bytes</span></button>
-  </div><p>The C header contains the data, the engine clock, per-macro rate divisors and groove timing settings, and the loop and trigger conventions.</p>`);
+  </div><p><strong>Song for the chip</strong> cannot be opened here again, so keep the project file too. The C header contains the data, the engine clock, per-macro rate divisors and groove timing settings, and the loop and trigger conventions.</p>`);
   $('export-json').addEventListener('click', () => {
     download(tidyJSON(compactProject(project)) + '\n', '.esptm', 'application/octet-stream');
     $('dialog').close();
   });
   $('export-wav').addEventListener('click',()=>exportWave('pcm16'));
   $('export-wav-float').addEventListener('click',()=>exportWave('float32'));
+  $('export-song-file').addEventListener('click', async () => {
+    const button=$('export-song-file');button.disabled=true;button.querySelector('.option-note').textContent='Squeezing…';
+    await new Promise(done=>setTimeout(done,30));                       // long songs take a second or two
+    try{
+      const {songFile}=await import('./song-data.mjs'),bytes=songFile(project);
+      download(bytes,'.esptb','application/octet-stream');$('dialog').close();
+      note('Saved '+project.name+' for the chip, '+(bytes.length/1024).toFixed(1)+' KB.');
+    }catch(error){$('dialog').close();note(error.message);}
+  });
   $('export-legacy-json').addEventListener('click',()=>{download(tidyJSON(withOldNoise(project))+'\n','-legacy.json','application/json');$('dialog').close();});
   $('export-shared-h').addEventListener('click',()=>{download(cHeader(project,{shared:true}),'_tracker_shared.h','text/plain');$('dialog').close();});
   $('export-h').addEventListener('click', () => {
@@ -5210,6 +5220,7 @@ $('import-file').addEventListener('change', async event => {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const importer=importerFor(file.name,bytes);
     if(importer)return await importWithPlugin(importer,file.name,bytes);
+    if(/\.esptb$/i.test(file.name))throw new Error('This is a song for the chip, which cannot be edited any more. Open its project file (.esptm).');
     const incoming = projectFromJSON(JSON.parse(new TextDecoder().decode(bytes)));
     if(await loadProject(incoming,{source:'Imported file'})){
       $('dialog').close();

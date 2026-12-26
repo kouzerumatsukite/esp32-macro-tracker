@@ -29,7 +29,7 @@
 #endif
 #define FULL_SCALE (1 << 26)   // one bit of the output stream is +/- this
 
-// Song data, written by tools/songs-to-c.mjs. All fields are 32 bits: flash allows nothing smaller.
+// Song data, written by dist/song-data.mjs. All fields are 32 bits: flash allows nothing smaller.
 typedef struct { uint32_t inc, recip_shift; } PitchStep;           // recip (Q15 of 1/inc) | shift << 16
 // Macros, curves and notes are squeezed bytes, read as they are played: docs/song-data.md.
 typedef struct {

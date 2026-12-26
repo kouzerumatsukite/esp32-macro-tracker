@@ -71,7 +71,7 @@ static HOT uint32_t next_row_frames(Player *p) {
   return frames;
 }
 
-// ---- Song data (written by tools/squeeze.mjs) ------------------------------------------------
+// ---- Song data (written by dist/squeeze.mjs) ------------------------------------------------
 
 // Flash only gives whole words.
 static inline uint32_t byte_at(const uint32_t *bytes, uint32_t at) { return bytes[at >> 2] >> ((at & 3u) * 8u) & 255u; }
