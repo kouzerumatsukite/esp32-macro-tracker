@@ -17,7 +17,7 @@ import {AudioCushion, BufferedStream} from './audio-buffer.mjs';
 import {occurrenceForPattern, editOrder, orderHue, transportJump, remapLoopStart, ORDER_PALETTE, orderColors, editOrderColors, nextEmptyPattern, orderColorValid, orderColorHex} from './song-order-controls.mjs';
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
 import {mergeAt, mergeCells, unmergeCells, eventsBelow, tidyMerges, growBlock,cellEdge} from './cell-merges.mjs';
-import {rowScale, rowHeights, shiftScale, windowScaledRows, PLAIN_ROWS, ROW_HEIGHT, ZOOMS} from './row-scale.mjs';
+import {rowScale, rowHeights, shiftScale, windowScaledRows, PLAIN_ROWS, ROW_HEIGHT, ZOOMS, mergedLabelHeight, layeredLabelHeight, followsShortRow} from './row-scale.mjs';
 import {withOldNoise,usesNoise,noiseSwitch,writeNoiseSwitch,MACRO_COLUMNS,hasSign,columnRelative,columnValue,showColumn,parseColumn,writeColumn,writeColumnMode,usesFullColumns} from './macro-columns.mjs';
 import {slotCell,slotLane,slotGroove,slotHasLanes,slotPattern,laneRows,laneUses,songSlots,storeSongSlots,editSongSlots,setSlotLane,setSlotGroove,setLaneRows,makeLaneUnique} from './song-slots.mjs';
 import {compactProject,tidyJSON} from './project-file.mjs';
@@ -1772,7 +1772,7 @@ const sequenceCellProperties={
       if(next===this.cellValue)return;
       if(!next!==!this.cellValue)this.classList.toggle('empty',!next);
       this.cellValue=next;
-      this.firstChild.data=next||SEQUENCE_PLACEHOLDER[this.dataset.field];
+      (this.firstChild.nodeType===3?this.firstChild:this.firstChild.firstChild).data=next||SEQUENCE_PLACEHOLDER[this.dataset.field];
     }
   }
 };
@@ -1948,7 +1948,7 @@ function bindGridRow(node,key,force=false) {
   setValue(node,'className',cls.trim());
   const slot=!seq?-1:orderIndex??viewSlot();
   if(parts.frames)bindFrames(parts.frames,entry,row,slot,active);
-  if(seq)bindBlocks(parts,patternIndex,row,slot,active);
+  if(seq)bindBlocks(parts,patternIndex,row,slot,active,key,descriptor.end??entry.rows.length);
   const lanes=slot>=0&&slotHasLanes(project,slot)?project.songSlots[slot].lanes:null;
   // A prefetched row already has its correct values; promotion updates only
   // editability/selection, not the twelve cells of the neighboring sequence.
@@ -2087,23 +2087,49 @@ function markBlock(parts,row){
   }
   setClass(parts.step.parentNode,'in-block',Boolean(inside&&block.all));
 }
+// Dense event labels layer within their own voice. Reuse a span once a
+// pooled cell needs it; ordinary cells stay bare text nodes.
+function bindMergeLabel(cell,height,front){
+  setClass(cell,'merge-label-spill',height>0);
+  setClass(cell,'label-front',height>0&&front);
+  if(!height)return;
+  if(cell.firstChild.nodeType===3){
+    const label=document.createElement('span');
+    label.className='merge-label';
+    label.append(cell.firstChild);cell.append(label);
+  }
+  setStyle(cell,'--merge-label-height',height+'px');
+}
 // Merged look of a row: the top cell has the text, the rest is blank, and the lines between them are gone.
-function bindBlocks(parts,patternIndex,row,slot,active){
-  const lanes=slot>=0&&slotHasLanes(project,slot);
-  if(lanes||project.patterns[patternIndex].merges||parts.merged){
-    let any=false;
+function bindBlocks(parts,patternIndex,row,slot,active,key,end){
+  const lanes=slot>=0&&slotHasLanes(project,slot),scale=scaledRows()?tableScale():null;
+  const priorShort=scale&&followsShortRow(scale,key,key-row);
+  const short=scale&&scale.height(key)<18;
+  if(lanes||project.patterns[patternIndex].merges||parts.merged||parts.labelLayer||priorShort||short){
+    let any=false,spill=false;
     for(let voice=0;voice<VOICES.length;voice++){
       const at=lanes?slotCell(project,slot,row,voice):{pattern:patternIndex,row}, merge=at.silent?null:mergeAt(project.patterns[at.pattern],at.row,voice);
       any||=Boolean(merge);
+      const lane=lanes?slotLane(project,slot,voice):null;
+      const remaining=lane?laneRows(project.patterns[lane.pattern])-at.row:end-key;
+      const trigger=at.silent?null:project.patterns[at.pattern].rows[at.row][voice];
+      const covered=merge?Math.min(merge.rows,end-key,remaining):1;
+      const starts=!merge||at.row===merge.row;
+      const height=scale&&starts&&trigger&&(short||priorShort)
+        ?layeredLabelHeight(scale,key,covered,end)
+        :scale&&merge&&starts?mergedLabelHeight(scale,key,covered):0;
+      spill||=height>0;
       for(let i=voice*seqStride();i<(voice+1)*seqStride();i++){
         const cell=parts.inputs[i];
         setClass(cell,'merged',Boolean(merge));
         setClass(cell,'merge-under',Boolean(merge&&at.row>merge.row));
         setClass(cell,'merge-open',Boolean(merge&&at.row<merge.row+merge.rows-1));
+        bindMergeLabel(cell,height,Boolean(trigger&&(priorShort||short&&height>scale.height(key))));
         if(merge&&at.row===merge.row)setAttr(cell,'aria-rowspan',merge.rows);else if(cell.hasAttribute('aria-rowspan'))cell.removeAttribute('aria-rowspan');
       }
     }
-    parts.merged=any;
+    parts.merged=any;parts.labelLayer=spill;
+    setClass(parts.step.closest('tr'),'merge-label-row',spill);
   }
   if(active)markBlock(parts,row);
   else if(parts.blockMarked){parts.blockMarked=false;for(const cell of parts.inputs)setClass(cell,'in-block',false);setClass(parts.step.parentNode,'in-block',false);}
@@ -2425,7 +2451,7 @@ function updateGridWindow(force=false,scrollOverride=null) {
   if(gridUpdating||!gridEntry||!$('tracker-rows'))return;
   const box=$('grid-scroll'),body=$('tracker-rows'),base=gridSpanStart(),count=gridSpanCount();
   const scaled=scaledRows(), scale=tableScale(), origin=scale.y(base), top=index=>scale.y(base+index)-origin;
-  const range=scaled?windowScaledRows(count,top,y=>scale.at(y+origin)-base,gridFollowPad,scrollOverride??box.scrollTop,gridViewportHeight,force?null:gridRange)
+  const range=scaled?windowScaledRows(count,top,y=>scale.at(y+origin)-base,gridFollowPad,scrollOverride??box.scrollTop,gridViewportHeight,force?null:gridRange,8,7)
     :windowRows(count,stepHeight,gridFollowPad,scrollOverride??box.scrollTop,gridViewportHeight,force?null:gridRange);
   if(!force&&range===gridRange&&scrollOverride===null)return;
   gridUpdating=true;
@@ -2486,7 +2512,7 @@ function renderGrid(force=true) {
   $('rain-steps').innerHTML=stepHeading();
   const head = seq
     ? '<tr>' + (framesShown ? '<th rowspan="2" scope="col" class="frames-head" title="How many steps each row lasts. One step is one tick of the engine clock. Dim: from the groove. Bright: set for this row.">Steps</th>' : '') + '<th rowspan="2" scope="col" class="steps-head">' + stepHeading() + '</th>' + VOICES.map((_, voice) =>
-        '<th colspan="'+seqStride()+'" scope="colgroup" class="voice-head" style="' + voiceStyle(voice) + '"><button class="voice-toggle" data-header-voice="' + voice + '" aria-pressed="false">Voice ' + (voice + 1) + '</button><small class="lane-tag" hidden></small></th>').join('')
+        '<th colspan="'+seqStride()+'" scope="colgroup" class="voice-head" style="' + voiceStyle(voice) + '"><button class="voice-toggle" data-header-voice="' + voice + '" aria-pressed="false"><span class="voice-label-full">Voice ' + (voice + 1) + '</span><span class="voice-label-short" aria-hidden="true">V' + (voice + 1) + '</span></button><small class="lane-tag" hidden></small></th>').join('')
       + '</tr><tr>' + VOICES.map(() => '<th scope="col" class="sub-head'+(compactView?' voice-end':'')+'" title="Base pitch">Note</th>'+(compactView?'':'<th scope="col" class="sub-head macro-head" title="Macro" aria-label="Macro">Mac<span>ro</span></th><th scope="col" class="sub-head voice-end vol-head" title="Inline volume '+(decimalSteps?'0–15 (0–F keys)':'0–F')+'" aria-label="Volume">V<span>ol</span></th>')).join('') + '</tr>'
     : macroHead(full);
   const columns = (seq&&framesShown?'<col class="frames-col">':'') + '<col class="row-col" style="width:' + (seq ? '38' : '62') + 'px">' + (seq ? Array(VOICES.length).fill('<col class="note-col">'+(compactView?'':'<col class="sfx-col"><col class="vol-col">')).join('') : '<col>'.repeat(1+macroFieldList().length));
@@ -3027,7 +3053,7 @@ function setVoiceHeads() {
   const axis=$('rain-axis-voices');
   syncRainAxisMode();
   if(axis.children.length!==count)axis.innerHTML=labels.map((_,v)=>
-    '<button type="button" class="rain-axis-voice" data-voice="'+v+'" style="'+voiceStyle(v)+'">Voice '+(v+1)+'</button>').join('');
+    '<button type="button" class="rain-axis-voice" data-voice="'+v+'" style="'+voiceStyle(v)+'"><span class="voice-label-full">Voice '+(v+1)+'</span><span class="voice-label-short" aria-hidden="true">V'+(v+1)+'</span></button>').join('');
   rainAxisNodes=Array.from(axis.children);
   rainAxisNodes.forEach((button,v)=>{
     setAttr(button,'aria-pressed',rainMuted(v));
@@ -3038,8 +3064,9 @@ function setVoiceHeads() {
     setValue(button,'title',chord?'Independent preview voice '+(v+1):'Click to mute/unmute · Shift-click to select Voice '+(v+1));
   });
 
+  if(chord)rainAxisNodes.forEach((button,v)=>setText(button.firstElementChild,'Voice '+(v+1)));
   // Names from the mixer
-  if(!chord){for(const [v,button] of rainTitleNodes.entries()){setText(button.firstElementChild,voiceTitle(v));}rainAxisNodes.forEach((button,v)=>setText(button,voiceTitle(v)));}
+  if(!chord){for(const [v,button] of rainTitleNodes.entries()){setText(button.firstElementChild,voiceTitle(v));}rainAxisNodes.forEach((button,v)=>setText(button.firstElementChild,voiceTitle(v)));}
   sequenceTitleNodes=Array.from($('tracker').querySelectorAll('[data-header-voice]'));
   sequenceTitleNodes.forEach(button=>{
     const v=Number(button.dataset.headerVoice);
@@ -3047,7 +3074,7 @@ function setVoiceHeads() {
     button.setAttribute('aria-label',(voiceMuted(v)?'Unmute':'Mute')+' Voice '+(v+1)+' sequence');
     button.closest('.voice-head').dataset.selected = String(v === selectedVoice);
     button.classList.toggle('voice-muted',voiceMuted(v));
-    setText(button,voiceTitle(v));
+    setText(button.firstElementChild,voiceTitle(v));
     button.title=(voiceMuted(v)?'Unmute':'Mute')+' Voice '+(v+1)+(mixOf(project,v).name?' · '+mixOf(project,v).name:'');
   });
   syncLaneTags();syncSlotVoices();

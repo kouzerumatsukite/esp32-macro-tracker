@@ -1204,3 +1204,49 @@ html.split-resizing {overflow-anchor:none;}
 
 .pattern-loop-bounds {display:contents;}
 .pattern-loop-bounds[hidden] {display:none;}
+
+/* Keep voice numbers readable in squeezed lanes, including V10–V16.
+   Query each lane rather than the viewport; the splitter can change either panel. */
+.voice-toggle,.rain-axis-voice {container: voice-label / inline-size;}
+.voice-toggle .voice-label-full,.rain-axis-voice .voice-label-full {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.voice-toggle .voice-label-short,.rain-axis-voice .voice-label-short {display:none;}
+@container voice-label (width < 64px) {
+  .voice-label-full {display:none !important;}
+  .voice-toggle .voice-label-short,.rain-axis-voice .voice-label-short {display:block;}
+}
+
+/* A merged cell's label can use its covered rows, without changing the
+   clock-derived grid heights or the hit targets of the underlying cells. */
+.tracker.time-rows #tracker-rows > tr.merge-label-row {
+  position:relative;
+  z-index:auto;
+  contain:size style;
+}
+.tracker.time-rows #tracker-rows td.cell-input.merge-label-spill {
+  position:relative;
+  overflow:visible;
+}
+.tracker.time-rows #tracker-rows td.cell-input.merge-label-spill > .merge-label {
+  position:absolute;
+  top:0;left:1px;right:1px;
+  z-index:1;
+  height:var(--merge-label-height);
+  line-height:var(--merge-label-height);
+  overflow:hidden;
+  white-space:nowrap;
+  pointer-events:none;
+}
+.tracker:not(.macro) .cell-input.merge-label-spill::before {content:none !important;}
+.tracker:not(.macro):not(.short-heads) .cell-input.merge-label-spill[data-field=macro]:not(.empty) > .merge-label::before {content:'M';}
+.tracker:not(.macro):not(.short-vols) .cell-input.merge-label-spill[data-field=volume]:not(.empty) > .merge-label::before {content:'v';}
+
+/* Later/onset labels paint last at the same z level. A small opaque ink
+   strip prevents two different notes becoming a single illegible glyph.
+   Leave the real cell borders and all adjacent voice columns in place. */
+.tracker.time-rows #tracker-rows .cell-input.label-front > .merge-label {background:var(--label-background,var(--inset));}
+.tracker.time-rows #tracker-rows tr.stripe {--label-background:#191f29;}
+.tracker.time-rows #tracker-rows tr.selected {--label-background:#273445;}
+.tracker.time-rows #tracker-rows tr.playing {--label-background:#2a3b30;}
+.tracker.time-rows #tracker-rows tr:not(.selected):not(.playing) .cell-input.merged {--label-background:var(--inset);}
+.tracker.time-rows #tracker-rows .cell-input.in-block {--label-background:color-mix(in srgb,var(--mint) 20%,#1b2530);}
+.tracker.time-rows #tracker-rows .cell-input:focus {--label-background:#273b2d;}

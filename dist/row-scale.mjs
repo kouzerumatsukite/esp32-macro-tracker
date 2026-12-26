@@ -55,3 +55,28 @@ export function windowScaledRows(count, top, at, pad, scroll, viewport, previous
     && previous.end <= count && previous.end - previous.start <= last - first + 3 * overscan) return previous;
   return {start: Math.max(0, first - overscan), end: Math.min(count, Math.max(first + 1, last) + overscan)};
 }
+
+// Text belongs to the merged cell, not just its first timing row. Borrow
+// only visual space from its covered rows, never from the next cell.
+export function mergedLabelHeight(scale, key, rows, readable = 18, cap = ROW_HEIGHT) {
+  const first = scale.height(key);
+  if (rows < 2 || first >= readable) return 0;
+  const height = Math.min(cap, scale.y(key + rows) - scale.y(key));
+  return height > first ? height : 0;
+}
+
+// A dense event gets a readable ink box even when its timing cell is tiny.
+// The bottom-most label is painted last. Never cross an occurrence boundary.
+export function layeredLabelHeight(scale, key, coveredRows, end, readable = 18, cap = ROW_HEIGHT) {
+  if (key >= end) return 0;
+  const cell = scale.y(Math.min(end, key + coveredRows)) - scale.y(key);
+  return Math.min(cap, Math.max(readable, cell), scale.y(end) - scale.y(key));
+}
+// Only the few rows that could be touched by 18px ink need a raised label.
+export function followsShortRow(scale, key, start, readable = 18) {
+  const y = scale.y(key);
+  for (let p = key - 1; p >= start && y - scale.y(p) < readable; --p) {
+    if (scale.height(p) < readable) return true;
+  }
+  return false;
+}
