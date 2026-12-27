@@ -79,7 +79,7 @@ None of them has been on a real board yet. The registers of all five are compare
 - The CPU runs at 160 MHz (H2: 96). `CHIP_…` numbers and usual pins are in `src/chips.h`; `PINS=` and `LED=` work as above, and a finished build can still get other pins: [docs/board-link.md](../docs/board-link.md).
 - Compilers: `riscv32-esp-elf-gcc` for C3, C6 and H2, `xtensa-esp32s3-elf-gcc`, `xtensa-esp32s2-elf-gcc`.
 
-**Experimental families:** the reported emulator demonstrations are Claude’s original results, not new board validation. Draft CI checks each family and output mode using pinned toolchains and a silent fixture; only classic ESP32/ESP8266 images are deployed by Pages. The full bounded song validator is retained on every load, so the previously reported no-gap reload timing must be checked again. USB writes and pin settings still require physical-board testing.
+**Experimental families:** the reported emulator demonstrations are Claude’s original results, not new board validation. The release workflow builds the complete current catalog for all five newer families using pinned toolchains, with PDM and external I²S DAC outputs for each and differential stereo for S3 only. The flasher uses a chip-specific image manifest (schema 5) with bootloader, partition and app validation before publication. Custom empty-catalog/library images remain classic ESP32 only. The full bounded song validator is retained on every load, so the previously reported no-gap reload timing must be checked again. These newer families, USB writes and pin settings still require physical-board testing.
 
 ## Songs without a compiler
 

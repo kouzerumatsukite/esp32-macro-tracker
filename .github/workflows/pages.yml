@@ -53,7 +53,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        chip: [esp8266, esp32]
+        include:
+          - chip: esp8266
+          - chip: esp32
+          - chip: esp32c3
+            tool: riscv32-esp-elf
+            digest: 21694e5ee506f5e52908b12c6b5be7044d87cf34bb4dfcd151d0a10ea09dedc1
+          - chip: esp32s3
+            tool: xtensa-esp32s3-elf
+            digest: 29b5ea6b30d98231f0c17f2327404109e0abf59b48d0f2890d9d9899678a89a3
+          - chip: esp32c6
+            tool: riscv32-esp-elf
+            digest: 21694e5ee506f5e52908b12c6b5be7044d87cf34bb4dfcd151d0a10ea09dedc1
+          - chip: esp32h2
+            tool: riscv32-esp-elf
+            digest: 21694e5ee506f5e52908b12c6b5be7044d87cf34bb4dfcd151d0a10ea09dedc1
+          - chip: esp32s2
+            tool: xtensa-esp32s2-elf
+            digest: a1bd8f0252aae02cff2c289f742fbdbaa2c24644cc30e883d118253ea4df1799
     steps:
       - uses: actions/checkout@v4
         with:
@@ -95,6 +112,29 @@ jobs:
           fi
           echo "$HOME/.local/xtensa-esp32-elf/bin" >> "$GITHUB_PATH"
 
+      - name: Cache newer ESP32 compiler
+        if: matrix.tool != ''
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/${{ matrix.tool }}
+          key: tracker-${{ matrix.tool }}-12.2.0_20230208-linux-x64-${{ matrix.digest }}
+
+      - name: Install verified newer ESP32 compiler
+        if: matrix.tool != ''
+        env:
+          TOOL: ${{ matrix.tool }}
+          SHA256: ${{ matrix.digest }}
+        run: |
+          set -euo pipefail
+          if [ ! -x "$HOME/.local/$TOOL/$TOOL/bin/$TOOL-gcc" ]; then
+            mkdir -p "$HOME/.local/$TOOL"
+            archive="$RUNNER_TEMP/compiler.tar.xz"
+            curl --fail --location --retry 3 "https://github.com/espressif/crosstool-NG/releases/download/esp-12.2.0_20230208/${TOOL}-12.2.0_20230208-x86_64-linux-gnu.tar.xz" -o "$archive"
+            echo "$SHA256  $archive" | sha256sum -c -
+            tar -xJf "$archive" -C "$HOME/.local/$TOOL"
+          fi
+          echo "$HOME/.local/$TOOL/$TOOL/bin" >> "$GITHUB_PATH"
+
       - name: Build ESP8266 player (complete current catalog)
         if: matrix.chip == 'esp8266'
         run: |
@@ -128,6 +168,26 @@ jobs:
           STEREO=1 VOLUME=250 OUT_DIR="$RUNNER_TEMP/tracker32-stereo" bash esp32/build.sh
           python -m esptool --chip esp32 image_info "$RUNNER_TEMP/tracker32-stereo/app.bin"
           cp "$RUNNER_TEMP/tracker32-stereo/tracker32.bin" player-artifact/tracker32-stereo.bin
+
+      - name: Build newer ESP32 player (complete current catalog)
+        if: matrix.tool != ''
+        env:
+          CHIP: ${{ matrix.chip }}
+        run: |
+          set -euo pipefail
+          mkdir -p player-artifact
+          stem="tracker32${CHIP#esp32}"
+          VOLUME=250 OUT_DIR="$RUNNER_TEMP/$stem" bash esp32/build.sh
+          python -m esptool --chip "$CHIP" image_info "$RUNNER_TEMP/$stem/app.bin"
+          cp "$RUNNER_TEMP/$stem/$stem.bin" "player-artifact/$stem.bin"
+          OUTPUT_DAC=1 VOLUME=100 OUT_DIR="$RUNNER_TEMP/$stem-i2s" bash esp32/build.sh
+          python -m esptool --chip "$CHIP" image_info "$RUNNER_TEMP/$stem-i2s/app.bin"
+          cp "$RUNNER_TEMP/$stem-i2s/$stem.bin" "player-artifact/$stem-i2s.bin"
+          if [[ "$CHIP" == esp32s3 ]]; then
+            STEREO=1 VOLUME=250 OUT_DIR="$RUNNER_TEMP/$stem-stereo" bash esp32/build.sh
+            python -m esptool --chip "$CHIP" image_info "$RUNNER_TEMP/$stem-stereo/app.bin"
+            cp "$RUNNER_TEMP/$stem-stereo/$stem.bin" "player-artifact/$stem-stereo.bin"
+          fi
 
       - name: Build classic ESP32 empty-catalog variants
         if: matrix.chip == 'esp32'
@@ -176,7 +236,7 @@ jobs:
           pattern: tracker-player-*
           path: dist/firmware
           merge-multiple: true
-      - name: Verify all eight complete images and generate manifests
+      - name: Verify all 19 complete images and generate manifests
         run: node tools/player-manifest.mjs dist/firmware "$GITHUB_SHA"
       - uses: actions/download-artifact@v4
         with:

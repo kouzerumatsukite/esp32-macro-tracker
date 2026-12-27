@@ -1,6 +1,6 @@
 # ESP32 Macro Tracker
 
-A browser-based four-voice PWM music workstation inspired by classic trackers, built for experimenting with ESP32 LEDC sound.
+A browser-based 1–16-voice PWM music workstation inspired by classic trackers, built for experimenting with ESP32 LEDC sound.
 
 **[Play the tracker on GitHub Pages](https://kouzerumatsukite.github.io/esp32-macro-tracker/)**
 
@@ -8,14 +8,15 @@ A browser-based four-voice PWM music workstation inspired by classic trackers, b
 
 ## Features
 
-- Four independent voices, sequence patterns, song order, loop bounds and a synchronized rainfall pitch visualization.
+- One to sixteen independent voices, sequence patterns, song order, loop bounds and a synchronized rainfall pitch visualization.
 - Pitch and duty macros of up to 16,384 steps, up to 1,024 in a project with Expert limits ([docs/huge-macros.md](docs/huge-macros.md)), with looping, relative and absolute pitch, release macros and per-voice volume.
 - A Mixer tab with volume, pan, name, level meter, mute and solo for each voice.
-- A 60 Hz macro clock independent of sequence speed and tempo; 8-bit pitch wraps across 64 semitones (four fine steps per semitone).
-- Keyboard note entry, live macro audition, undo/redo, Auto Macro, Follow-mode, per-voice mute, four individual scopes above the editor, and the summed mix with registers above Rainfall.
+- Adjustable 12–1920 Hz engine clock (60 Hz by default), independent macro dividers and sequence timing; quarter-semitone pitch steps and signed relative offsets without playback wrap.
+- Keyboard note entry, live macro audition, undo/redo, Auto Macro, Follow-mode, per-voice mute, individual scopes above the editor, and the summed mix with registers above Rainfall.
 - Opens FamiTracker modules with the [esp32-macro-tracker-ftm](https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm) plugin, a separate program that the tracker finds by itself ([docs/plugins.md](docs/plugins.md)).
 - Web Audio preview using buffered PWM or oscillators, local browser saves, project files (`.esptm`), songs for the chip's LittleFS partition (`.esptb`, [how](docs/songs-on-littlefs.md)) and C header export.
 - [Songs on your board](https://kouzerumatsukite.github.io/esp32-macro-tracker/board.html): adds, plays and removes songs on a running ESP32 player over USB, and changes its pins ([docs/board-link.md](docs/board-link.md)).
+- [Firmware flasher](https://kouzerumatsukite.github.io/esp32-macro-tracker/flasher.html): CI packages ESP8266, classic ESP32, ESP32-C3, S3, C6, H2 and S2 with chip-specific audio outputs. The five newer ESP32 families remain experimental; custom-library images remain classic ESP32 only.
 
 - Background playback while switching browser tabs or the editor, with extended PCM lookahead.
 - Up to 16 simultaneous macro auditions on a separate preview mix.

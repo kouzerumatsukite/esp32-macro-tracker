@@ -6,3 +6,6 @@
 .library-songs{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:6px;max-height:380px;overflow:auto;padding:5px}
 .library-songs label{display:flex;align-items:center;gap:8px;background:#202733;padding:8px;border-radius:5px;cursor:pointer}
 .library-songs span{min-width:0;flex:1}.library-songs small{color:var(--muted);font-size:.75rem}
+
+.target-segments{flex-wrap:wrap;flex:1;min-width:0}
+.target-segments button{white-space:nowrap}
