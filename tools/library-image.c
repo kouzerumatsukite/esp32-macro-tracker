@@ -1,4 +1,4 @@
-// LittleFS image builder for the existing classic ESP32 player data partition.
+// LittleFS image builder for the shared ESP32-family player data partition.
 // Writes only a private RAM image, never attached flash. Shared by host and browser WASM.
 #include <stdint.h>
 #include <string.h>

@@ -1,6 +1,7 @@
 import {examples,uploadedExamples} from './examples.mjs';
-import {LIBRARY_START,LIBRARY_END,LIBRARY_SIZE,SONG_LIMIT} from './library-image.mjs';
+import {LIBRARY_SIZE,SONG_LIMIT} from './library-image.mjs';
 import {downloadFirmware} from './player-firmware-manifest.mjs';
+import {libraryTargets,libraryEntry,fetchLibraryManifest} from './library-firmware-manifest.mjs';
 const $=id=>document.getElementById(id);
 const all=[...examples,...uploadedExamples],selected=new Set();
 let worker=null,image=null,manifest=null;const sizes=new Map();
@@ -47,18 +48,23 @@ $('library-build').onclick=()=>{
 };
 $('library-download').onclick=()=>{if(image)save('tracker-songs-littlefs-0x291000.bin',image);};
 async function getManifest(){
- if(manifest)return manifest;
- const urls=[new URL('./firmware/library-manifest.json',location.href).href,'https://kouzerumatsukite.github.io/esp32-macro-tracker/firmware/library-manifest.json'];
- for(const url of [...new Set(urls)])try{
-  const r=await fetch(url,{cache:'no-store'});if(!r.ok)continue;
-  const m=await r.json();if(m.schema!==1||m.catalogSongs!==0||m.start!==LIBRARY_START||m.end!==LIBRARY_END||!Array.isArray(m.variants)||!/^[a-f0-9]{40}$/i.test(m.commit))continue;
-  manifest={m,url};return manifest;
- }catch{}
- throw new Error('Zero-catalog firmware has not been published yet.');
+ if(!manifest)manifest=await fetchLibraryManifest();
+ return manifest;
 }
+const chipSelect=$('library-chip'),outputSelect=$('library-output');
+// The filesystem image is independent of the target; only firmware changes.
+function refreshTarget(){
+ const chip=chipSelect.value||'esp32';
+ for(const opt of outputSelect.options??[])opt.disabled=!libraryTargets.some(v=>v.chip===chip&&v.output===opt.value);
+ if(!libraryTargets.some(v=>v.chip===chip&&v.output===outputSelect.value))outputSelect.value='pdm';
+ $('library-target-warning').hidden=chip==='esp32';
+ $('library-firmware-status').textContent=manifest&&!libraryEntry(manifest.m,chip,outputSelect.value)?'No published firmware for this target/output yet.':'';
+}
+chipSelect.onchange=outputSelect.onchange=refreshTarget;
 async function showSizes(){
  try{
   const {m}=await getManifest();
+  refreshTarget();
   if(worker||!Array.isArray(m.songs))return;
   for(const e of m.songs)if(all.some(x=>x.id===e.id)&&Number.isSafeInteger(e.size)&&e.size>0)sizes.set(e.id,e.size);
   for(const label of list.querySelectorAll('label')){
@@ -71,14 +77,14 @@ async function showSizes(){
  }catch{}
 }
 $('library-firmware').onclick=async()=>{
- const btn=$('library-firmware'),report=$('library-firmware-status');btn.disabled=true;
+ const btn=$('library-firmware'),report=$('library-firmware-status');btn.disabled=true;chipSelect.disabled=outputSelect.disabled=true;
  try{
   const found=await getManifest();
-  const mode=$('library-output').value,entry=found.m.variants.find(v=>v.output===mode);
-  if(!entry||entry.file!=='tracker32-library-'+mode+'.bin'||entry.chip!=='esp32'||!Number.isSafeInteger(entry.size)||entry.size<=0x10000||entry.size>0x150000||!/^[a-f0-9]{64}$/i.test(entry.sha256))throw new Error('Invalid library firmware entry.');
+  const entry=libraryEntry(found.m,chipSelect.value||'esp32',outputSelect.value||'pdm');
+  if(!entry)throw new Error('No published firmware for this target/output yet.');
   const result=await downloadFirmware(entry,found.url,fetch,found.m.commit);
   save(entry.file,result.bytes);report.textContent='Downloaded SHA-256-verified empty-catalog firmware. Install only after backing up the board.';
- }catch(e){report.textContent=e.message;}finally{btn.disabled=false;}
+ }catch(e){report.textContent=e.message;}finally{btn.disabled=false;chipSelect.disabled=outputSelect.disabled=false;}
 };
-$('library-report').textContent='Choose songs, then build the image.';update();
+$('library-report').textContent='Choose songs, then build the image.';update();refreshTarget();
 showSizes();

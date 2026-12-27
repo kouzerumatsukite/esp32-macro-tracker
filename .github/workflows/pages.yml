@@ -189,17 +189,23 @@ jobs:
             cp "$RUNNER_TEMP/$stem-stereo/$stem.bin" "player-artifact/$stem-stereo.bin"
           fi
 
-      - name: Build classic ESP32 empty-catalog variants
-        if: matrix.chip == 'esp32'
+      - name: Build ESP32-family empty-catalog variants
+        if: matrix.chip != 'esp8266'
+        env:
+          CHIP: ${{ matrix.chip }}
         run: |
-          for mode in pdm stereo-pdm i2s idac; do
-            dir="$RUNNER_TEMP/tracker-library-$mode"
+          set -euo pipefail
+          stem="tracker32${CHIP#esp32}"
+          modes=(pdm i2s)
+          case "$CHIP" in esp32) modes+=(stereo-pdm idac);; esp32s3) modes+=(stereo-pdm);; esac
+          for mode in "${modes[@]}"; do
+            dir="$RUNNER_TEMP/$stem-library-$mode"
             stereo=0; dac=0; idac=0; volume=250
             case "$mode" in stereo-pdm) stereo=1;; i2s) dac=1; volume=100;; idac) idac=1; volume=100;; esac
             EMPTY_CATALOG=1 STEREO="$stereo" OUTPUT_DAC="$dac" IDAC="$idac" VOLUME="$volume" OUT_DIR="$dir" bash esp32/build.sh
             grep -Fx "const uint32_t song_count = 0;" "$dir/songs.c"
-            python -m esptool --chip esp32 image_info "$dir/app.bin"
-            cp "$dir/tracker32.bin" "player-artifact/tracker32-library-$mode.bin"
+            python -m esptool --chip "$CHIP" image_info "$dir/app.bin"
+            cp "$dir/$stem.bin" "player-artifact/$stem-library-$mode.bin"
           done
 
       - name: Retain flashable binary

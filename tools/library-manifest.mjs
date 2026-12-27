@@ -6,16 +6,19 @@ import {builtInSongs} from '../esp8266/tools/songs-to-c.mjs';
 import {examples,uploadedExamples} from '../dist/examples.mjs';
 import {songFile} from '../dist/song-data.mjs';
 import {LIBRARY_START,LIBRARY_END} from '../dist/library-image.mjs';
+import {libraryTargets,validateLibraryManifest} from '../dist/library-firmware-manifest.mjs';
 const [directory,commit]=process.argv.slice(2);
 if(!/^[a-f0-9]{40}$/i.test(commit))throw new Error('Expected commit SHA');
-const table=readFileSync(new URL('../esp32/boot/partitions.bin',import.meta.url));
-const variants=['pdm','stereo-pdm','i2s','idac'].map(output=>{
- const file='tracker32-library-'+output+'.bin',bytes=readFileSync(resolve(directory,file));
- verifyPlayerImage('esp32',bytes);
- if(!table.equals(bytes.subarray(0x8000,0x8000+table.length)))throw new Error('Unexpected partition geometry');
- return {output,file,chip:'esp32',size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
+const variants=libraryTargets.map(target=>{
+ const bytes=readFileSync(resolve(directory,target.file));
+ verifyPlayerImage(target.chip,bytes); // exact boot, partition table and app for every chip
+ return {...target,size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
 });
 const list=await builtInSongs(),entries=[...examples,...uploadedExamples];
 if(list.length!==entries.length)throw new Error('Catalog mismatch');
 const songs=list.map((song,i)=>({id:entries[i].id,size:songFile(song).length}));
-writeFileSync(resolve(directory,'library-manifest.json'),JSON.stringify({schema:1,commit,catalogSongs:0,start:LIBRARY_START,end:LIBRARY_END,variants,songs},null,2)+'\n');
+const manifest={schema:2,commit,catalogSongs:0,start:LIBRARY_START,end:LIBRARY_END,variants,songs};
+const legacy={...manifest,schema:1,variants:variants.filter(v=>v.chip==='esp32')};
+for(const [name,m] of [['library-manifest-v2.json',manifest],['library-manifest.json',legacy]]){
+ validateLibraryManifest(m);writeFileSync(resolve(directory,name),JSON.stringify(m,null,2)+'\n');
+}

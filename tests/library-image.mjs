@@ -17,17 +17,22 @@ test('Custom LittleFS image builder and actual ESP32 read-only file loader agree
   const cc=process.env.CC??'gcc',src='esp8266/src';
   const flags=['-O1','-g','-fsanitize=undefined','-fno-sanitize-recover','-std=gnu11','-I'+src,'-DLFS_NO_MALLOC','-DLFS_NO_DEBUG','-DLFS_NO_WARN','-DLFS_NO_ERROR'];
   const lfs=[src+'/littlefs/lfs.c',src+'/littlefs/lfs_util.c'];
-  const exe=join(dir,'build'),reader=join(dir,'reader');
+  const exe=join(dir,'build');
   execFileSync(cc,[...flags,'tools/library-image.c','tools/library-image-main.c',src+'/esptb.c',...lfs,'-o',exe]);
-  execFileSync(cc,[...flags,'-DESP32=1','-DTRACKER_LIBRARY_ONLY=1','-DSTEREO=1','-Iesp32/src','-Wno-int-to-pointer-cast','esp8266/tests/files.c',src+'/files.c',src+'/esptb.c',...lfs,'-o',reader]);
   const fixtures=Array.from({length:3},(_,i)=>{const p=starterProject(false);p.name='Silent fixture '+i;p.macros=[blankMacro('Silent',i===2?5000:2)];return songFile(p);});
   const paths=fixtures.map((b,i)=>{const p=join(dir,i+'.esptb');writeFileSync(p,b);return p;});
   const imagePath=join(dir,'image.bin');execFileSync(exe,[imagePath,...paths]);
   const image=readFileSync(imagePath);assert.equal(image.length,LIBRARY_SIZE);
   assert.equal(image.subarray(8,16).toString(),'littlefs');
-  const loaded=JSON.parse(execFileSync(reader,['4096',String(LIBRARY_START)],{encoding:'utf8',env:{...process.env,TEST_LIBRARY_IMAGE:imagePath}}));
-  assert.equal(loaded.erased,0);assert.equal(loaded.written,0);
-  assert.deepEqual(loaded.songs.map(x=>x.name),['Silent fixture 2','Silent fixture 1','Silent fixture 0']);
+  // Same exact generated image on all six family configurations, including
+  // their individual SRAM limits and stereo/mono mixer metadata.
+  for(const [chip,stereo,dac] of [['classic',1,0],['C3',0,0],['S3',1,0],['C6',0,1],['H2',0,0],['S2',0,1]]){
+   const reader=join(dir,'reader-'+chip);
+   execFileSync(cc,[...flags,'-DESP32=1','-DTRACKER_LIBRARY_ONLY=1','-DSTEREO='+stereo,'-DOUTPUT_DAC='+dac,...(chip==='classic'?[]:['-DCHIP_'+chip+'=1','-DREGISTER_TEST=1']),'-Iesp32/src','-Wno-int-to-pointer-cast','esp8266/tests/files.c',src+'/files.c',src+'/esptb.c',...lfs,'-o',reader]);
+   const loaded=JSON.parse(execFileSync(reader,['4096',String(LIBRARY_START)],{encoding:'utf8',env:{...process.env,TEST_LIBRARY_IMAGE:imagePath}}));
+   assert.equal(loaded.erased,0,chip);assert.equal(loaded.written,0,chip);
+   assert.deepEqual(loaded.songs.map(x=>x.name),['Silent fixture 2','Silent fixture 1','Silent fixture 0'],chip);
+  }
   const wrong=fixtures[0].slice();wrong[0]=0;
   const damaged=join(dir,'bad.esptb');writeFileSync(damaged,wrong);
   assert.notEqual(spawnSync(exe,[join(dir,'bad.bin'),damaged]).status,0);
@@ -47,6 +52,22 @@ for bad in (b[:0x8000]+bytes([0])+b[0x8001:], b[:s]+bytes([0])+b[s+1:]):
  except ValueError: pass
  else: raise AssertionError('unsafe backup accepted')
 assert f(b[:s]+bytes(len(i)),i,bytes(len(i)))
+for chip,id in m['CHIPS'].items():
+ image=bytearray(b); boot=0x1000 if chip in ('esp32','esp32s2') else 0
+ for at in (boot,0x10000):
+  image[at]=0xe9;image[at+12:at+14]=id.to_bytes(2,'little')
+ m['check_firmware_chip'](image,chip)
+ image[0x10000+12]^=1
+ try: m['check_firmware_chip'](image,chip)
+ except ValueError: pass
+ else: raise AssertionError('wrong chip accepted')
+ if chip=='esp32': continue
+ good=f'Flags: 0x0 (0b0)\\nFlash Encryption: Disabled\\nChip ID: {id}\\n'
+ m['check_security'](good,chip)
+ for bad in ('',good.replace('0x0','0x1'),good.replace('0x0','0x4'),good.replace('Disabled','Enabled')):
+  try: m['check_security'](bad,chip)
+  except ValueError: pass
+  else: raise AssertionError('unsafe security response accepted')
 `,backup,imagePath]);
   if(existsSync('dist/library-image.wasm')){
    const builder=await openLibraryBuilder(readFileSync('dist/library-image.wasm'));
