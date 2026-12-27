@@ -1,0 +1,156 @@
+; The script. Times are beats of the song: the orchestra slows down and rushes, and the story goes with it.
+; say FROM-TO WHO FACE  first page | second page        WHO: kouzy, cutiedot, voice (nobody knows who yet), or none
+;       Kouzy's faces: calm laughing excited smug asleep surprised sad angry scared curious crying shy sleepy shocked jumping
+;       CutieDot's:    waving laughing surprised loving curious worried winking determined starry shy sleepy jumping
+;       The orchestra: vixen rabbit badger deer owl squirrel raccoon mouse. Faces: calm laughing
+;       Whoever stands still while speaking acts it out as well.
+; A line starts in the mood of its face. [style] in front changes that, and [big] takes the big letters (capitals; 9 or 10 fit):
+;       still wave bounce shake tremble drop slide fade sink
+; shout FROM-TO STYLE ZOOM X Y TEXT   big letters in the picture; ZOOM 256 = as they are, X = middle. Also: pop float marquee.
+;       The big letters also have … ♥ ♪ ✦ and 🐾
+; effect BEAT NAME X Y  star glint sparkle sparkles gleam heart note notes shooting rain wisps burst ring halo; X 0-127, Y 0-47
+; walk BEAT TILE HOW    Kouzy is at this tile of world.txt at this beat, and goes on from there. HOW: walk trot run flee
+; sky FROM-TO WHAT X0 Y0 X1 Y1 ZOOM LIGHT   goes from X0 Y0 to X1 Y1 behind everything; 256 = as drawn. WHAT: newmoon halfmoon waxing
+;       fullmoon waning oldmoon cloudlet cloud bigcloud streaks darkcloud wisp star bluestar redstar constellation comet nightmoon sun
+;       sunset eclipse cloudymoon saturn aurora
+;
+; ---- Curtain ----
+sky 7-33 constellation 30 8 22 10 256 200
+sky 12-33 aurora 96 8 80 8 330 90
+say 0.5-6       none     -          Once there was a game | that did not exist yet.
+say 7-11        voice    -          [wave] Kou... zy...
+say 11.5-16     kouzy    shocked    [drop] Huh?! Who is there?
+say 17-23       voice    -          Come and find me! | Just follow the music.
+shout 17.5-23.5 marquee 200 0 2 ♪ FOLLOW THE MUSIC ♪
+effect 19 shooting 110 0
+say 24-31       none     -          [slide] music: Claude | pictures: Kouzy
+effect 25.6 burst 64 20
+effect 26 halo 18 18
+effect 26.5 halo 110 18
+effect 28 star 40 8
+effect 28.7 glint 90 10
+effect 29.4 star 66 30
+effect 30 glint 20 30
+; ---- The gates open ----
+sky 31-48 comet 128 4 70 14 256 200
+say 32.5-37     kouzy    calm       A gate? | It was not here before.
+say 38-43       kouzy    excited    [big bounce] It opens!!
+effect 37.5 ring 44 25
+effect 39 wisps 30 22
+effect 39.6 wisps 58 24
+effect 40.2 wisps 44 14
+effect 41 burst 44 25
+effect 41.5 halo 44 25
+say 43.5-47.5   kouzy    angry      Okay. Here I go!
+shout 48.6-51.5 pop 256 84 12 WOW!
+; ---- The adventure ----
+sky 48-104 sun 104 22 66 8 256 256
+sky 52-84 cloud 140 14 -20 10 256 210
+sky 74-108 bigcloud 150 16 10 12 300 190
+sky 96-111 sunset 92 14 88 24 300 220
+walk 46 2 trot
+say 50-56       kouzy    laughing   Flowers! Hills! | This game is so pretty!
+walk 58.5 13
+say 58.7-65.5   kouzy    curious    A sign. "Music: that way." | How helpful.
+walk 65.7 13 run
+effect 60 gleam 72 18
+effect 74 star 30 38
+effect 80.5 sparkles 30 34
+effect 84 star 24 30
+effect 88 sparkles 30 36
+effect 96 notes 92 14
+effect 101 star 60 6
+say 70-77       kouzy    smug       I can jump, too. | Watch this!
+walk 92 43 run
+walk 101 51 walk
+say 89-94       voice    -          Kou-zy! Over here!
+say 94.5-100    kouzy    excited    [wave] Wait for meee!
+walk 111 58
+say 103-111     kouzy    surprised  Why is it getting dark? | It is not even late.
+; ---- The dark wood ----
+sky 112-161 darkcloud 120 8 40 10 330 200
+sky 116-140 streaks 60 6 100 6 300 110
+say 112.5-117.5 kouzy    scared     [big tremble] Hello...?
+walk 119.5 65
+say 121.8-126   kouzy    shocked    Something moved! | Behind that tree!
+walk 129 65
+say 129.5-133.5 voice    -          [big bounce] Hihi!
+effect 131.6 star 20 30
+effect 129.6 note 96 24
+effect 131 notes 80 16
+walk 136.8 74
+say 138.9-142.1 kouzy    scared     I am not scared. | The trees are scared.
+walk 143.8 74 flee
+say 145-157     kouzy    scared     [big shake] Ruuun!!
+walk 158 106
+; ---- A small fox ----
+sky 176-194 aurora 60 10 72 10 400 150
+sky 170-194 saturn 104 10 98 9 200 200
+walk 161 108 walk
+say 161.2-165   kouzy    crying     I lost the music...
+say 165.5-169   kouzy    calm       Then I play it myself.
+effect 167.7 gleam 74 14
+effect 168 star 80 10
+effect 170 glint 82 22
+effect 172 star 74 8
+effect 173.5 glint 96 18
+say 176-179.5   cutiedot waving     [bounce] There you are!!
+shout 173-176 float 200 100 20 ♪ ♪
+effect 176.2 burst 62 8
+effect 177 sparkles 62 20
+say 180-183     kouzy    shocked    CutieDot?! It was YOU?
+say 183.5-187.5 cutiedot winking    I only had half the tune. | You have the rest!
+effect 186.5 heart 64 10
+say 188-191.5   kouzy    laughing   Then... together?
+shout 191.8-194 pop 300 64 14 ♪♥♪
+effect 189 notes 84 6
+effect 190.5 burst 84 16
+walk 192 108
+; ---- Everyone ----
+say 193-198     cutiedot determined [shake] EVERYBODY! NOW!
+say 198.5-201.6 owl      laughing   [big bounce] Finally!
+say 201.6-204.6 rabbit   laughing   I know this one!
+say 205-210     kouzy    excited    They all know my tune?!
+say 210.5-217   cutiedot laughing   We practised for weeks. | In the dark wood!
+say 217.5-222.5 squirrel laughing   [big wave] Lalalaaa♪
+effect 218 notes 14 22
+effect 219.4 note 76 16
+effect 220.8 notes 12 16
+say 223.5-228.5 kouzy    smug       So THAT was the noise.
+say 229-233.5   raccoon  laughing   Ehehe. That was me.
+say 234-238     kouzy    shy        ...thank you.
+say 238.5-243   cutiedot loving     Any time, Kouzy.
+effect 239 heart 44 6
+effect 240 heart 38 10
+effect 241 heart 48 4
+say 243.5-249   mouse    calm       Um... can we | play it LOUDER?
+say 250-255     none     -          [big shake] LOUDER!!!
+shout 250.4-252.4 pop 256 30 4 LA
+shout 251.6-253.6 pop 300 98 6 LA!
+shout 253-255.4 pop 380 64 8 LAAA!
+effect 250 burst 20 10
+effect 250.6 burst 106 14
+effect 251.4 burst 64 6
+effect 252.2 burst 30 16
+effect 253 burst 98 8
+effect 253.8 rain 64 2
+; ---- Good night, everyone ----
+sky 255-279 fullmoon 106 13 106 9 200 256
+sky 262-279 aurora 62 9 70 9 420 120
+sky 257-279 saturn 20 9 26 8 150 170
+sky 270-279 constellation 84 8 84 8 220 160
+sky 276-300 nightmoon 64 10 64 9 256 256
+say 257.5-261.5 vixen    calm       Good night, small fox.
+say 262-267     cutiedot sleepy     Good night, everyone.
+effect 262.5 shooting 74 0
+say 268.8-272.5 none     -          [big fade] Kou...
+effect 270.5 shooting 126 -4
+say 272.8-276.5 none     -          [big fade]             ...zy
+effect 275.9 heart 64 0
+effect 276.6 heart 58 2
+effect 277 sparkles 74 2
+say 280-282     kouzy    asleep     Same game tomorrow?
+say 282.2-284.6 cutiedot sleepy     It does not exist yet.
+say 284.8-287.6 kouzy    asleep     ...then we make it.
+shout 287.7-300 drop 256 64 20 THE END?
+effect 285.6 heart 64 16
