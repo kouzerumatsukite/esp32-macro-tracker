@@ -46,3 +46,5 @@ The orchestra: a fox plays the violin, a rabbit the cello, a badger the bass, a 
 - `quant.c`: brightness to bit planes, with a fine pattern for what lies between two shades.
 - `grey.c`: the panel's timetable.
 - `main.c`: all of it together. The sixteen voices of the Overture take 17 % of the time, and its pictures 5 to 28 ms of the 30 there are.
+
+Want to work on the demos? [`workshop/`](workshop/README.md) has the state of things, open jobs and the tools for cutting pictures and testing.
