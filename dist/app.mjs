@@ -4810,6 +4810,30 @@ function exportChipSong(){
     worker.postMessage({project});
   }catch(error){fail(error.message??String(error));}
 }
+let synthExportWorker=null;
+function cancelSynthExport(){if(synthExportWorker){synthExportWorker.terminate();synthExportWorker=null;}}
+$('dialog').addEventListener('close',cancelSynthExport);
+function exportSynthSong(){
+  cancelSynthExport();const title=project.name;
+  openDialog('Export ESP32Synth','<p>Preparing a compact C++ song header for ESP32Synth 2.6.1. Uses one custom waveform voice, preserving the tracker’s macros, LFSR, panning and clock. Requires 48 kHz output; one full arrangement, then silence.</p><p id="synth-export-status" role="status">Packing…</p><div class="dialog-actions"><button class="button" id="synth-export-cancel">Cancel</button></div>');
+  const status=$('synth-export-status'),button=$('synth-export-cancel');
+  button.onclick=()=>{cancelSynthExport();exportDialog();};
+  const fail=message=>{cancelSynthExport();setText(status,message);setText(button,'Back');};
+  try{
+    const worker=synthExportWorker=new Worker(new URL('./esp32synth-export-worker.mjs',import.meta.url),{type:'module'});
+    worker.onmessage=event=>{
+      if(synthExportWorker!==worker||!status.isConnected||!$('dialog').open)return;
+      const result=event.data;
+      if(result.type==='error')return fail(result.message);
+      if(result.type!=='done')return;
+      downloadBlob(new Blob([result.text],{type:'text/plain'}),'_esp32synth.h',title);
+      cancelSynthExport();$('dialog').close();
+      note('ESP32Synth header saved · '+(result.packedBytes/1024).toFixed(1)+' KiB packed song data. Setup example included.');
+    };
+    worker.onerror=()=>fail('ESP32Synth export failed in this browser.');
+    worker.postMessage({project});
+  }catch(error){fail(error.message??String(error));}
+}
 function exportDialog() {
   openDialog('Export project', `<div class="options-list">
     <button class="button" id="export-json"><span>Project file (.esptm)</span><span class="option-note">The whole project, small and editable. Opens in this version or newer</span></button>
@@ -4817,6 +4841,7 @@ function exportDialog() {
     <button class="button" id="export-legacy-json"><span>Legacy JSON</span><span class="option-note">Flattened macro arrays for older trackers</span></button>
     <button class="button" id="export-wav"><span>WAV audio</span><span class="option-note">48 kHz · 16-bit stereo · lossless</span></button>
     <button class="button" id="export-wav-float"><span>WAV audio (float)</span><span class="option-note">48 kHz · 32-bit float stereo · for editing</span></button>
+    <button class="button" id="export-esp32synth"><span>ESP32Synth header</span><span class="option-note">48 kHz · compact custom-wave song source</span></button>
     <button class="button" id="export-shared-h"><span>Shared C header</span><span class="option-note">Macro component pointers and sequence bytes</span></button>
     <button class="button" id="export-h"><span>Legacy C header</span><span class="option-note">Inline macro arrays and sequence bytes</span></button>
   </div><p>To hear this song on an ESP32 that has the player, open <a href="./board.html" target="_blank" rel="noopener">Songs on your board</a>: it is in the list there.</p><p><strong>Song for the chip</strong> cannot be opened here again, so keep the project file too. The C header contains the data, the engine clock, per-macro rate divisors and groove timing settings, and the loop and trigger conventions.</p>`);
@@ -4827,6 +4852,7 @@ function exportDialog() {
   $('export-wav').addEventListener('click',()=>exportWave('pcm16'));
   $('export-wav-float').addEventListener('click',()=>exportWave('float32'));
   $('export-song-file').addEventListener('click',exportChipSong);
+  $('export-esp32synth').addEventListener('click',exportSynthSong);
   $('export-legacy-json').addEventListener('click',()=>{download(tidyJSON(withOldNoise(project))+'\n','-legacy.json','application/json');$('dialog').close();});
   $('export-shared-h').addEventListener('click',()=>{download(cHeader(project,{shared:true}),'_tracker_shared.h','text/plain');$('dialog').close();});
   $('export-h').addEventListener('click', () => {
