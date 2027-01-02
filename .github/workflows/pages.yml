@@ -36,6 +36,17 @@ jobs:
           path: dist/library-image.wasm
           if-no-files-found: error
       - run: node --test tests/*.mjs
+
+  # Tests and builds run side by side. Only the deploy waits for all of them, so nothing untested goes live.
+  test-player:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Check native player register parity and encoders
         run: |
           node esp8266/tests/player.mjs
@@ -48,7 +59,6 @@ jobs:
           /tmp/tracker-gpio32-test
 
   build-player:
-    needs: test
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -218,7 +228,7 @@ jobs:
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [test, build-player]
+    needs: [test, test-player, build-player]
     runs-on: ubuntu-latest
     permissions:
       contents: read
