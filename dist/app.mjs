@@ -29,7 +29,7 @@ import {RainPitchMotion,pitchProjection,projectionRange,rainGlyphExtent,rainGlyp
 import {installPanelSplitter} from './panel-split.mjs';
 import {createNotesPanel, rowForTime} from './notes-panel.mjs';
 import {createMixer, voiceLevel} from './mixer-panel.mjs';
-import {createPlugins, importerFor, chosenOptions, IMPORTERS} from './plugins.mjs';
+import {createPlugins, importerFor, chosenOptions, acceptedFiles, IMPORTERS} from './plugins.mjs';
 import {mixOf, mixGain, setMix, panned} from './mixer.mjs';
 
 const $ = id => document.getElementById(id);
@@ -4661,7 +4661,7 @@ async function fileDialog() {
   $('dialog').classList.add('dashboard-dialog');
   const grid=$('project-dashboard-grid'), guard=()=>grid.isConnected&&$('dialog').open;
   $('import-json').onclick=()=>$('import-file').click();
-  Promise.all(IMPORTERS.map(async importer=>[importer,await plugins.find(importer.id)])).then(list=>{
+  learnFormats().then(all=>Promise.all(all.map(async importer=>[importer,await plugins.find(importer.id)]))).then(list=>{
     const line=$('dashboard-plugins');if(!line||!guard())return;
     line.innerHTML=list.map(([importer,plugin])=>'<a href="'+importer.home+'" target="_blank" rel="noopener">'+escape(importer.id)+'</a> '+(plugin?escape(plugin.version)+' is here: Import file also opens '+escape(importer.extensions.join(', '))+(plugin.examples.length?', and Browse examples has '+(plugin.examples.length===1?'one more song':plugin.examples.length+' more songs'):'')+'.':'is not here. With this plugin, Import file also opens '+escape(importerFiles(importer))+'.')).join('<br>');line.hidden=false;
     for(const [importer,plugin] of list)if(plugin?.options.length){
@@ -4878,7 +4878,7 @@ function showGuide() {
     <p><strong>Audio.</strong> Buffer is the default audio engine. It renders continuous PWM samples ahead at the device sample rate with a 250 ms target lookahead (750 ms on touch devices, more after a dropout, 3 seconds while hidden). Playback continues in a background tab or the Macros editor; the browser may still suspend audio when the device sleeps. The playhead follows audible frames, and edits regenerate queued audio at a frame boundary. Click Buffer to switch to the oscillator engine for comparison (noise projects require Buffer). Macro Noise 0 disables the gate; 1–255 clocks a separate 15-bit LFSR logarithmically from 16 Hz to 16 kHz whose bit is ANDed with PWM. Stop cancels all scheduled audio, including live audition and release.</p>
     <p><strong>Examples.</strong> Open an original song or a macro experiment from Examples. Each has editable patterns and macros for comparison, playback, and export.</p>
     <p><strong>Editing.</strong> Use Up, Down, or Enter to move through cells. Drag over cells, or hold Shift and use the arrows, to select a block: Merge makes one cell of its rows, per voice. The Steps button shows how many steps each row lasts; type a number to change one row, or clear it to follow the groove. With Advanced tempo on, row height is time: drag the line under a number in Rows or Steps to change it. In Edit mode, drag the line above a note to start it at another row: the cells above and below fit themselves around it. Hold Shift to move everything after it in that voice too. Alt + Up / Down does the same for the selected cell. Paste tab-separated sequence pitch, macro and volume columns or macro pitch, duty and volume columns. Save stores a version in this browser. Export a project file (.esptm) for a portable copy; Open → Import file reads it, and the .json files from before.</p>
-    <p><strong>Plugins.</strong> FamiTracker modules (.ftm, .0cc, .dnm, and text exports, .txt) are opened by a plugin, <a href="https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm" target="_blank" rel="noopener">esp32-macro-tracker-ftm</a>. The tracker finds it by itself when it is on the same website. Choose Open → Import file. A plugin can also bring songs of its own; they appear in Examples.</p>
+    <p><strong>Plugins.</strong> FamiTracker modules (.ftm, .0cc, .dnm) and whatever else a plugin knows are opened by a plugin, <a href="https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm" target="_blank" rel="noopener">esp32-macro-tracker-ftm</a>. The tracker finds it by itself when it is on the same website. Choose Open → Import file. A plugin can also bring songs of its own; they appear in Examples.</p>
     <p><strong>License.</strong> The tracker and its ESP8266 and ESP32 players are free to use under the MIT License. What you make and export is yours, and the built-in songs belong to their composers. <a href="https://github.com/kouzerumatsukite/esp32-macro-tracker#license" target="_blank" rel="noopener">Source code, license and credits</a></p>`);
 }
 
@@ -5332,6 +5332,9 @@ const expertForm=plugin=>plugin.options.map(o=>'<label class="expert-option"><sp
 function bindExpert(box,plugin){
   box.querySelectorAll('[data-expert]').forEach(select=>select.addEventListener('change',()=>{(expert[plugin.id]??={})[select.dataset.expert]=select.value;}));
 }
+// The plugins say what they open, so the file window and the choice of the importer follow them.
+let importers=IMPORTERS;
+async function learnFormats(){importers=await plugins.importers();$('import-file').accept=acceptedFiles(importers);return importers;}
 async function importWithPlugin(importer,name,bytes) {
   const plugin=await plugins.find(importer.id);
   if(!plugin)return openDialog('Plugin needed','<p>'+escape(importerFiles(importer))+' are opened by the '+escape(importer.id)+' plugin, and it was not found next to this tracker or on the website. Check your connection and try again, or get the plugin here:</p><div class="dialog-actions"><a class="button" href="'+importer.home+'" target="_blank" rel="noopener">'+escape(importer.id)+'</a></div>');
@@ -5363,7 +5366,8 @@ $('import-file').addEventListener('change', async event => {
   if (!file) return;
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const importer=importerFor(file.name,bytes);
+    const ours=/^(?:\xef\xbb\xbf)?\s*\{/.test(String.fromCharCode(...bytes.subarray(0,64)))||/\.esptb$/i.test(file.name);      // a project needs no plugin, and no waiting for one
+    const importer=ours?null:importerFor(file.name,bytes,await learnFormats());
     if(importer)return await importWithPlugin(importer,file.name,bytes);
     if(/\.esptb$/i.test(file.name))throw new Error('This is a song for the chip, which cannot be edited any more. Open its project file (.esptm).');
     const incoming = projectFromJSON(JSON.parse(new TextDecoder().decode(bytes)));

@@ -11,11 +11,11 @@ The tracker works without any. The only kind so far is an importer: it opens fil
 
 | Plugin | Opens |
 | --- | --- |
-| [esp32-macro-tracker-ftm](https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm) | FamiTracker modules: `.ftm`, `.0cc`, `.dnm`, and their text exports, `.txt` |
+| [esp32-macro-tracker-ftm](https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm) | FamiTracker modules: `.ftm`, `.0cc`, `.dnm`, and their text exports |
 
 ## How it is found
 
-`dist/plugins.mjs` lists the importers with their file names. When the Open window is shown, or such a file is chosen, the tracker reads `../esp32-macro-tracker-ftm/plugin.json`. If there is none, as in a local copy, it tries the one on the website. If that fails too, it says where to get the plugin, and everything else goes on as usual.
+`dist/plugins.mjs` lists the importers. When the Open window is shown, or such a file is chosen, the tracker reads `../esp32-macro-tracker-ftm/plugin.json`. If there is none, as in a local copy, it tries the one on the website. If that fails too, it says where to get the plugin, and everything else goes on as usual.
 
 ```json
 {
@@ -24,6 +24,8 @@ The tracker works without any. The only kind so far is an importer: it opens fil
   "id": "esp32-macro-tracker-ftm",
   "name": "FamiTracker importer",
   "version": "1.0.0",
+  "extensions": [".ftm", ".0cc", ".dnm", ".txt"],
+  "start": ["FamiTracker Module", "# FamiTracker text export"],
   "worker": "importer.mjs",
   "examples": [{
     "id": "my-song",
@@ -36,6 +38,8 @@ The tracker works without any. The only kind so far is an importer: it opens fil
   }]
 }
 ```
+
+`extensions` and `start` say what the plugin opens: the ends of file names, in small letters, and the first characters of a file, which count more than its name. The tracker asks for them each time it is loaded, so **a plugin that learns a new format only says so here, and the tracker offers it by itself**. Without them, or while the plugin is not there, the tracker goes by the short list in `IMPORTERS`. `.esptm`, `.esptb` and `.json` stay the tracker's own.
 
 `examples` is optional: songs that belong to the plugin. While the plugin is there, the tracker shows them in Examples next to its own. Each file is a project file, with its song notes inside. They are not part of the tracker, its license or the ready-made player firmware.
 
