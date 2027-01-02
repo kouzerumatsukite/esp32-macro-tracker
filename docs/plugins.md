@@ -11,7 +11,7 @@ The tracker works without any. The only kind so far is an importer: it opens fil
 
 | Plugin | Opens |
 | --- | --- |
-| [esp32-macro-tracker-ftm](https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm) | FamiTracker modules: `.ftm`, `.0cc`, `.dnm` |
+| [esp32-macro-tracker-ftm](https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm) | FamiTracker modules: `.ftm`, `.0cc`, `.dnm`, and their text exports, `.txt` |
 
 ## How it is found
 

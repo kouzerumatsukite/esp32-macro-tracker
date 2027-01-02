@@ -3,12 +3,12 @@
 //   https://name.github.io/esp32-macro-tracker-ftm/          a plugin, described by its plugin.json
 // The tracker runs without them. An importer gets the bytes of a file in a Web Worker and answers with a project. See docs/plugins.md.
 export const PLUGIN_API = 1;
-export const IMPORTERS = [{id: 'esp32-macro-tracker-ftm', name: 'FamiTracker', extensions: ['.ftm', '.0cc', '.dnm'], start: ['FamiTracker Module', 'Dn-FamiTracker Module'], home: 'https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm'}];
+export const IMPORTERS = [{id: 'esp32-macro-tracker-ftm', name: 'FamiTracker', extensions: ['.ftm', '.0cc', '.dnm', '.txt'], start: ['FamiTracker Module', 'Dn-FamiTracker Module', '# FamiTracker text export', '# 0CC-FamiTracker text export', '# Dn-FamiTracker text export'], home: 'https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm'}];
 export const PLUGIN_SITE = 'https://kouzerumatsukite.github.io/';
 
 // The importer a file belongs to, by its first bytes or its name; null for project files.
 export function importerFor(name, bytes) {
-  const head = String.fromCharCode(...bytes.subarray(0, 32)), lower = name.toLowerCase();
+  const head = String.fromCharCode(...bytes.subarray(0, 40)).replace(/^\xef\xbb\xbf/, ''), lower = name.toLowerCase();
   return IMPORTERS.find(i => i.start.some(text => head.startsWith(text))) ?? IMPORTERS.find(i => i.extensions.some(end => lower.endsWith(end))) ?? null;
 }
 const text = (value, most) => typeof value === 'string' && value.length > 0 && value.length <= most;

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createPlugins, importerFor, readManifest, IMPORTERS} from '../dist/plugins.mjs';
 const ascii = text => Uint8Array.from(text, c => c.charCodeAt(0)), id = 'esp32-macro-tracker-ftm';
 assert.equal(importerFor('Song.FTM', ascii('x')).id, id); assert.equal(importerFor('a.0cc', ascii('')).id, id); assert.equal(importerFor('noname', ascii('Dn-FamiTracker Module...')).id, id);
+assert.equal(importerFor('a.txt', ascii('')).id, id); assert.equal(importerFor('noname', ascii('\xef\xbb\xbf# Dn-FamiTracker text export 0.5')).id, id); assert.equal(importerFor('noname', ascii('# FamiTracker text export 0.4.2')).id, id);
 assert.equal(importerFor('song.json', ascii('{"name":"FamiTracker Module"}')), null); assert(IMPORTERS.every(i => i.home.startsWith('https://')));
 const good = {macroTrackerPlugin: 1, kind: 'importer', id, name: 'FamiTracker importer', version: '1.0.0', worker: 'importer.mjs', extra: 1};
 assert.deepEqual(readManifest(good, id), {id, name: 'FamiTracker importer', version: '1.0.0', worker: 'importer.mjs', examples: [], options: []});
