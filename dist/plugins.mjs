@@ -3,19 +3,26 @@
 //   https://name.github.io/esp32-macro-tracker-ftm/          a plugin, described by its plugin.json
 // The tracker runs without them. An importer gets the bytes of a file in a Web Worker and answers with a project. See docs/plugins.md.
 export const PLUGIN_API = 1;
+// What is known without asking a plugin. Once it is found, its own plugin.json says what it opens (withFormats below), so new formats need no change here.
 export const IMPORTERS = [{id: 'esp32-macro-tracker-ftm', name: 'FamiTracker', extensions: ['.ftm', '.0cc', '.dnm'], start: ['FamiTracker Module', 'Dn-FamiTracker Module'], home: 'https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm'}];
 export const PLUGIN_SITE = 'https://kouzerumatsukite.github.io/';
 
 // The importer a file belongs to, by its first bytes or its name; null for project files.
-export function importerFor(name, bytes) {
-  const head = String.fromCharCode(...bytes.subarray(0, 32)), lower = name.toLowerCase();
-  return IMPORTERS.find(i => i.start.some(text => head.startsWith(text))) ?? IMPORTERS.find(i => i.extensions.some(end => lower.endsWith(end))) ?? null;
+export function importerFor(name, bytes, importers = IMPORTERS) {
+  const head = String.fromCharCode(...bytes.subarray(0, 80)).replace(/^\xef\xbb\xbf/, ''), lower = name.toLowerCase();
+  return importers.find(i => i.start.some(text => head.startsWith(text))) ?? importers.find(i => i.extensions.some(end => lower.endsWith(end))) ?? null;
 }
 const text = (value, most) => typeof value === 'string' && value.length > 0 && value.length <= most;
+// An importer with what its plugin says it opens. The tracker's own files stay its own.
+const OWN = ['.esptm', '.esptb', '.json'];
+export const withFormats = (importer, plugin) => ({...importer, ...(plugin?.extensions.length ? {extensions: plugin.extensions} : {}), ...(plugin?.start.length ? {start: plugin.start} : {})});
+// For the file window: everything that can be opened.
+export const acceptedFiles = (importers = IMPORTERS) => [...new Set(['.esptm', '.json', ...importers.flatMap(i => i.extensions), 'application/json', 'application/octet-stream'])].join(',');
+const readList = (raw, good, most) => Array.isArray(raw) ? raw.filter(good).slice(0, most) : [];
 // What a plugin says about itself, or null if it is none this tracker can use.
 export function readManifest(raw, id) {
   if (raw?.macroTrackerPlugin !== PLUGIN_API || raw.kind !== 'importer' || raw.id !== id || !text(raw.name, 60) || !text(raw.version, 20) || !/^[\w-]+\.m?js$/.test(raw.worker ?? '')) return null;
-  return {id, name: raw.name, version: raw.version, worker: raw.worker, examples: readExamples(raw.examples), options: readOptions(raw.options)};
+  return {id, name: raw.name, version: raw.version, worker: raw.worker, extensions: readList(raw.extensions, e => typeof e === 'string' && /^\.[a-z\d]{1,12}$/.test(e) && !OWN.includes(e), 32), start: readList(raw.start, s => text(s, 60) && s.length > 3 && s.trimStart()[0] !== '{', 32), examples: readExamples(raw.examples), options: readOptions(raw.options)};
 }
 // Songs that come with a plugin. They belong to it, so the tracker only shows them while the plugin is there.
 function readExamples(raw) {
@@ -52,6 +59,8 @@ export function createPlugins({page, site = PLUGIN_SITE, fetch, Worker, URL, Blo
     if (!found.has(id)) {const search = look(id); found.set(id, search); search.then(plugin => {if (!plugin) found.delete(id);});}
     return found.get(id);
   }
+  // All importers with what they open now: asked from the plugins that are there, known by heart for the others.
+  const importers = () => Promise.all(IMPORTERS.map(async importer => withFormats(importer, await find(importer.id))));
   async function start(plugin) {
     const url = plugin.base + plugin.worker + '?v=' + encodeURIComponent(plugin.version);
     if (new URL(url).origin === new URL(page).origin) return {worker: new Worker(url, {type: 'module'}), end() {}};
@@ -82,5 +91,5 @@ export function createPlugins({page, site = PLUGIN_SITE, fetch, Worker, URL, Blo
     const reply = await fetch(plugin.base + file + '?v=' + encodeURIComponent(plugin.version)); if (!reply.ok) throw new Error(title + ' could not be loaded.');
     return reply.json();
   }
-  return {find, run, example};
+  return {find, importers, run, example};
 }
