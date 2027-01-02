@@ -1,7 +1,7 @@
 // A song as the chip player reads it: squeezed into 32-bit words, because the ESP8266 can read flash only
 // 32 bits at a time. docs/song-data.md. Used by the .esptb export and by esp8266/tools.
 import {projectFromJSON, songPatternEnd, macroDivisor, engineHz, engineHzMilli, voiceCount, defaultSongOrder,
-  transportTimeline, projectGroove, slotTiming, BYTE_FRAMES_PER_ROW, DEFAULT_TEMPO, newClock, advanceSong} from './engine.mjs';
+  transportTimeline, projectGroove, slotTiming, withoutKeys, BYTE_FRAMES_PER_ROW, DEFAULT_TEMPO, newClock, advanceSong} from './engine.mjs';
 import {packCurve, noteTokens, packNotes} from './squeeze.mjs';
 import {columnRelative, columnValue, noiseSwitch, usesNoise, panGains, panMono} from './macro-columns.mjs';
 import {flattenLanes} from './song-slots.mjs';
@@ -12,7 +12,7 @@ export const COLUMN_DEFAULTS = [1, 0, 128, 255, 0, 0, 0, 0];
 
 export function packSong(raw, sides = 2) {
   // Voices that play their own sequence are written out per slot, so the player only knows patterns.
-  const song = flattenLanes(projectFromJSON(structuredClone(raw)));
+  const song = withoutKeys(flattenLanes(projectFromJSON(structuredClone(raw)))); // releases and cuts are ordinary triggers on the chip
   const order = song.songOrder ?? defaultSongOrder(song.patterns);
   const words = [], shared = new Map();
   const add = list => { // identical macro data is stored once

@@ -1,3 +1,4 @@
+import {macroEnd} from './key-cells.mjs';
 import {ensureMacroBudget,growthValues} from './macro-budget.mjs';
 import {lengthenMacro} from './macro-columns.mjs';
 // Shared register arrays are references in memory, indexed pools on disk.
@@ -26,9 +27,9 @@ export function linkComponent(macros,id,source,kind){
   if(id===source)return;
   const sourceMacro=macros[source], target=macros[id], fields=COMPONENT_FIELDS[kind];
   const extra=fields.reduce((n,field)=>n+Math.max(0,(sourceMacro[field]?.length??0)-(target[field]?.length??0)),0);
-  ensureMacroBudget(macros,extra+growthValues(macros,sourceMacro,target.loopend));
+  ensureMacroBudget(macros,extra+growthValues(macros,sourceMacro,macroEnd(target)));
   for(const field of COMPONENT_FIELDS[kind]){
-    if(!main(macros[source],kind))macros[source][COMPONENT_FIELDS[kind][0]]=Array(Math.max(256,macros[source].loopend||0)).fill(kind==='volume'?255:0);
+    if(!main(macros[source],kind))macros[source][COMPONENT_FIELDS[kind][0]]=Array(Math.max(256,macroEnd(macros[source])||0)).fill(kind==='volume'?255:0);
     if(macros[source][field])macros[id][field]=macros[source][field];else delete macros[id][field];
   }
   lengthenMacro(macros[id]);
@@ -73,7 +74,7 @@ export function packMacroComponents(macros){
       let at=sources[kind].findIndex(m=>same(m,macro,kind));
       if(at<0){
         at=pools[kind].length;sources[kind].push(macro);
-        const values=[...(main(macro,kind)??Array(Math.max(256,macro.loopend||0)).fill(255))];
+        const values=[...(main(macro,kind)??Array(Math.max(256,macroEnd(macro)||0)).fill(255))];
         pools[kind].push(kind==='pitch'?{pitches:[...pitches],relative:[...relative]}:macro[fields[1]]||(kind==='noise'&&noise)?{values,...(macro[fields[1]]?{relative:[...macro[fields[1]]]}:{}),...(kind==='noise'&&noise?{on:[...noiseOn]}:{})}:values);
       }
       components[kind]=at;

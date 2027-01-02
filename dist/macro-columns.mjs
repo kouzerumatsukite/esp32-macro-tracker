@@ -21,10 +21,11 @@ export function fineFrequency(frequencyOf, pitch, fine) {
   const frequency = frequencyOf(pitch);
   return fine ? frequency + Math.abs(frequencyOf(pitch + Math.sign(fine)) - frequency) * fine / 256 : frequency;
 }
-const STEPS = 256, MOST_STEPS = 16384, FRESH = Object.freeze({duty: 128, volume: 255, noise: 0, pan: PAN_CENTER, fine: 0});   // a voice that never played
+import {macroEnd} from './key-cells.mjs';
+const STEPS = 256, MOST_STEPS = 16384, CUT = Object.freeze({duty: 0, volume: 0, noise: 0, pan: PAN_CENTER, fine: 0}), FRESH = Object.freeze({duty: 128, volume: 255, noise: 0, pan: PAN_CENTER, fine: 0});   // a voice that never played
 const signed = byte => byte < 128 ? byte : byte - 256;
 // A column that is new needs a value for every step that its macros play.
-const blank = (users, value) => Array(Math.max(STEPS, ...users.map(macro => macro.loopend || 0))).fill(value);
+const blank = (users, value) => Array(Math.max(STEPS, ...users.map(macro => macroEnd(macro) || 0))).fill(value);
 const clamp = (value, min) => value < min ? min : value > 255 ? 255 : value;
 
 export const columnRelative = (macro, field, step) => macro[MACRO_COLUMNS[field].relative]?.[step] ?? Boolean(MACRO_COLUMNS[field].relativeByDefault);
@@ -80,8 +81,30 @@ export function stepSound(voice, macro, step) {
   if (macro.fineRelative?.[step]) fine = Math.max(-128, Math.min(127, from.fine + fine));
   return {duty, volume, noise, pan, fine};
 }
+// ---- Elements ----
+// A macro takes over all elements of a voice, or only some (macro.keeps lists the others): those go on in the macro that had them, each with
+// its own place in it. So a voice may have several layers: itself, the newest, and voice.under. mask: the elements that a layer still has.
+export const ELEMENTS = Object.freeze({pitch: 1, duty: 2, volume: 4, noise: 8, pan: 16, phase: 32}), ALL_ELEMENTS = 63;       // pitch has fine with it
+export const takes = macro => macro.keeps ? macro.keeps.reduce((mask, name) => mask & ~ELEMENTS[name], ALL_ELEMENTS) : ALL_ELEMENTS;
+export const keepsValid = keeps => keeps === undefined || Array.isArray(keeps) && keeps.length < 6 && new Set(keeps).size === keeps.length && keeps.every(name => Object.hasOwn(ELEMENTS, name));
+export const layersOf = voice => voice.under ? [voice, ...voice.under] : [voice];
+export const maskOf = layer => layer.mask ?? ALL_ELEMENTS;
+// What the layers sound like together. at: the step of each.
+export function layeredSound(layers, macros, at) {
+  const out = {duty: 128, volume: 255, noise: 0, pan: PAN_CENTER, fine: 0};
+  for (const layer of layers) {
+    const mask = maskOf(layer), sound = stepSound(layer, macros[layer.macro], at(layer));
+    if (mask & 1) out.fine = sound.fine; if (mask & 2) out.duty = sound.duty; if (mask & 4) out.volume = sound.volume; if (mask & 8) out.noise = sound.noise; if (mask & 16) out.pan = sound.pan;
+  }
+  return out;
+}
 // The sound that REL steps of a newly triggered macro start from. voice.last is the last step it played.
-export const soundBefore = (voice, macros, next) => voice && voice.last !== undefined && continues(next) ? stepSound(voice, macros[voice.macro], voice.last) : undefined;
+export function soundBefore(voice, macros, next) {
+  if (!voice || !continues(next)) return undefined;
+  if (voice.mute) return voice.macro === undefined ? undefined : CUT;
+  if (voice.last === undefined) return undefined;
+  return voice.under ? layeredSound(layersOf(voice), macros, layer => layer.last) : stepSound(voice, macros[voice.macro], voice.last);
+}
 
 // The extra fields of an emitted sample, only when there is something to say.
 export function sampleExtras(macro, step, stepStart, sound, trigger) {
@@ -89,6 +112,9 @@ export function sampleExtras(macro, step, stepStart, sound, trigger) {
   if (sound.noise) extras.noiseFreq = sound.noise;
   if (sound.pan !== PAN_CENTER) extras.pan = sound.pan;
   if (sound.fine) extras.fine = sound.fine;
+  return phaseExtras(extras, macro, step, stepStart, trigger);
+}
+export function phaseExtras(extras, macro, step, stepStart, trigger) {
   if (trigger && macro.resetPhase) extras.phaseSet = 0;
   if (stepStart && macro.phase) {
     const value = macro.phase[step];
@@ -100,7 +126,7 @@ export function sampleExtras(macro, step, stepStart, sound, trigger) {
 
 // More steps than its lists have: the last value goes on. Shared lists grow for all their macros.
 const LISTS = ['pitches', 'duties', 'volumes', 'relative', 'noiseFreq', 'noiseOn', ...Object.values(MACRO_COLUMNS).flatMap(({values, relative}) => [values, relative])];
-export function lengthenMacro(macro, steps = macro.loopend) {
+export function lengthenMacro(macro, steps = macroEnd(macro)) {
   for (const name of new Set(LISTS)) {const list = macro[name]; if (Array.isArray(list)) while (list.length < steps) list.push(list.at(-1));}
   return macro;
 }
@@ -110,7 +136,7 @@ export const panGains = (pan = PAN_CENTER) => [pan > 0 ? (127 - pan) / 127 : 1, 
 export const panMono = pan => {const [left, right] = panGains(pan); return (left + right) / 2;};
 
 export function columnsValid(macro) {
-  const list = (value, check) => {if(value===undefined)return true;if(!Array.isArray(value)||value.length<Math.max(STEPS,macro.loopend)||value.length>MOST_STEPS)return false;for(const n of value)if(!check(n))return false;return true;};
+  const list = (value, check) => {if(value===undefined)return true;if(!Array.isArray(value)||value.length<Math.max(STEPS,macroEnd(macro))||value.length>MOST_STEPS)return false;for(const n of value)if(!check(n))return false;return true;};
   return Object.values(MACRO_COLUMNS).every(({values, relative}) => list(macro[relative], v => typeof v === 'boolean')
     && list(macro[values], v => Number.isInteger(v) && v >= 0 && v <= 255)) && list(macro.noiseOn, v => typeof v === 'boolean');
 }

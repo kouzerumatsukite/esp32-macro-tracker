@@ -11,7 +11,7 @@ import {VOICE_COLORS, rainfallColor, rainfallOpacity, rainfallShade, isMuted, mu
 import {
   HZ, normalizeEngineHz, formatTickTime, formatStepNumber, noiseFrequency, MACRO_RATES, engineHz, macroRate, MAX_STEPS, macroRows, MAX_MACROS, MAX_BANK, MAX_FRAMES_PER_ROW, MAX_GROOVE_LENGTH, projectGroove, parseGroove, rowFrames, setRowFrames, parseRowFrames, DEFAULT_TEMPO, MIN_TEMPO, MAX_TEMPO, DEFAULT_VOICES, MAX_VOICES, voiceCount, voiceLabels, resizeProjectVoices, macroPitchByte, MIN_EFFECTIVE_PITCH, MAX_EFFECTIVE_PITCH, pitchRanges, signed, pitchLabel, trackerPitchLabel, pianoKeyPitch, parsePitch,
   blankMacro, blankPattern, starterProject, newClock, copyClock, advance, advanceSong, clockAtSongRow, songPatternEnd, MAX_NOTES, MAX_SONG_ORDER, defaultSongOrder, transportTimeline,
-  auditionPattern, projectFromJSON, cHeader, noteCell, continuingRelease, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
+  KEYS, keyFromText, macroEnd, hasRelease, moveLoopEnd, addRelease, removeRelease, withoutKeys, auditionPattern, projectFromJSON, cHeader, noteCell, newAudition, auditionSlot, auditionPress, auditionRelease, auditionSample, auditionStop, macroKeySlot, defaultMacroKeys, clockAtRow, unifiedPitchRange
 } from './engine.mjs';
 import {examples, uploadedExamples, initialProject} from './examples.mjs';
 import {AudioCushion, BufferedStream} from './audio-buffer.mjs';
@@ -19,8 +19,8 @@ import {occurrenceForPattern, editOrder, orderHue, transportJump, remapLoopStart
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
 import {mergeAt, mergeCells, unmergeCells, eventsBelow, tidyMerges, growBlock,cellEdge,mergedPlaybackMask,displayedMergeRange} from './cell-merges.mjs';
 import {rowScale, rowHeights, shiftScale, windowScaledRows, PLAIN_ROWS, ROW_HEIGHT, ZOOMS, mergedLabelHeight, layeredLabelHeight, followsShortRow} from './row-scale.mjs';
-import {withOldNoise,usesNoise,noiseSwitch,writeNoiseSwitch,MACRO_COLUMNS,hasSign,columnRelative,columnValue,showColumn,parseColumn,writeColumn,writeColumnMode,usesFullColumns,lengthenMacro} from './macro-columns.mjs';
-import {slotCell,slotLane,slotGroove,slotHasLanes,slotPattern,laneRows,laneUses,songSlots,storeSongSlots,editSongSlots,setSlotLane,setSlotGroove,setLaneRows,makeLaneUnique} from './song-slots.mjs';
+import {ELEMENTS,withOldNoise,usesNoise,noiseSwitch,writeNoiseSwitch,MACRO_COLUMNS,hasSign,columnRelative,columnValue,showColumn,parseColumn,writeColumn,writeColumnMode,usesFullColumns,lengthenMacro} from './macro-columns.mjs';
+import {flattenLanes, slotCell,slotLane,slotGroove,slotHasLanes,slotPattern,laneRows,laneUses,songSlots,storeSongSlots,editSongSlots,setSlotLane,setSlotGroove,setLaneRows,makeLaneUnique} from './song-slots.mjs';
 import {compactProject,tidyJSON} from './project-file.mjs';
 import {songWindow,songWindowRow,seekHistory,appendFrameHistory} from './song-window.mjs';
 import {RainFrameTiles,RainCanvasTiles,RAIN_TILE_ROWS,rainTileStarts,rainNoteRuns} from './rainfall-tiles.mjs';
@@ -414,26 +414,28 @@ function editCell(row, voice, next) {
 const currentMacro = () => project.macros[macroIndex];
 const bankItems = () => tab === 'sequence' ? project.patterns : project.macros;
 const itemIndex = () => tab === 'sequence' ? patternIndex : macroIndex;
-const rowCount = () => tab === 'sequence' ? currentPattern().rows.length : currentMacro().loopend;
+const rowCount = () => tab === 'sequence' ? currentPattern().rows.length : macroEnd(currentMacro());
 const chartCursor = frame => tab === 'sequence' ? frame?.row : frame?.voices[selectedVoice]?.step;
 const playbackSpeed = () => tab === 'sequence' ? slotGroove(project, viewSlot()) ?? projectGroove(project) : 1;
 const playbackTempo = () => tab === 'sequence' ? project.tempo : DEFAULT_TEMPO;
 const seqFields = ['base','macro','volume'], compactFields=['base'];
 const visibleSeqFields=()=>compactView?compactFields:seqFields;
 const seqStride=()=>visibleSeqFields().length;
+const noteLabel = cell => cell?.key ? KEYS[cell.key] : cell?.base != null ? trackerPitchLabel(cell.base) : '';
 const displayVolume = v => volumeNumber(v,decimalSteps);
 function editSequenceCell(existing, field, value) {
   const next = existing ? {...existing} : {base:null,macro:null};
+  if (field !== 'volume' && value != null || field === 'base') delete next.key;
   if (field === 'base') {
+    if (Object.hasOwn(KEYS, value ?? '')) return {base:null, macro:null, key:value, ...(next.volume != null ? {volume:next.volume} : {})};
     next.base = value;
-    if (value == null) next.macro=null;
+    if (value == null && project.autoMacro) next.macro=null;
     else if (next.macro == null && project.autoMacro) next.macro=macroIndex;
   } else if (field === 'macro') {
-    next.macro=value;
-    if (value != null && next.base == null) next.base=144;
+    next.macro=value;                                  // without a note it starts on the pitch that the voice has
   } else if (value == null) delete next.volume;
   else next.volume=value;
-  return next.base == null && next.volume == null ? null : next;
+  return next.base == null && next.macro == null && next.volume == null && !next.key ? null : next;
 }
 function parseInlineVolume(text) {
   const value=inlineVolumeFromText(text,decimalSteps);
@@ -465,10 +467,12 @@ const plotFraction = frame => tab === 'sequence' ? frame.frameInRow / frame.rowF
 const plotHeight = frame => tab === 'sequence' ? stepHeight / frame.rowFrames : stepHeight;
 const playbackPattern = (index = itemIndex()) => {
   if(tab==='sequence')return index===patternIndex&&viewSlot()>=0?slotPattern(project,viewSlot()):project.patterns[index];
-  if(!macroRainNotes.length)return auditionPattern(base,index,selectedVoice,VOICES.length);
+  // The steps of its release come after the loop, as if the key went up there.
+  const withRelease=pattern=>{const macro=project.macros[index];if(hasRelease(macro)){while(pattern.rows.length<macro.loopend)pattern.rows.push(pattern.rows[0].map(()=>null));pattern.rows.push(pattern.rows[0].map(cell=>cell&&{base:null,macro:null,key:'off'}));}return pattern;};
+  if(!macroRainNotes.length)return withRelease(auditionPattern(base,index,selectedVoice,VOICES.length));
   const pattern=blankPattern('',1,rainVoiceCount());pattern.loop=false;
   for(const note of macroRainNotes)pattern.rows[0][note.lane]={base:note.base,macro:index};
-  return pattern;
+  return withRelease(pattern);
 };
 
 function note(message) {
@@ -595,7 +599,7 @@ function changeBank(copy) {
   const index = items.length;
   const label = tab === 'sequence' ? 'Pattern ' + digits(index + 1, 2) : 'Macro ' + macroNumber(index);
   const source = items[itemIndex()];
-  if(tab==='macro'&&copy&&source.loopend>256&&!expertLimits)return note('Enable Advanced → Expert limits to duplicate a long macro.');
+  if(tab==='macro'&&copy&&macroEnd(source)>256&&!expertLimits)return note('Enable Advanced → Expert limits to duplicate a long macro.');
   const entry = copy
     ? {...clone(source), ...(tab==='macro'?{bankHue:macroBankHue(source,itemIndex())}:{}), name: source.name.slice(0, 74) + ' copy'}
     : tab === 'sequence' ? blankPattern(label, source.rows.length,VOICES.length) : blankMacro(label, expertLimits?source.loopend:Math.min(256,source.loopend));
@@ -655,6 +659,7 @@ function renderControls() {
       <div class="pattern-loop-bounds" id="pattern-loop-bounds" ${seq&&!showPatternLoopControls(project.playMode,current)?'hidden':''}>
         ${numberBound('loopstart','Loop start',current.loopstart,'First step of loop, inclusive')}
         ${numberBound('loopend','Loop end',current.loopend,'End of loop, exclusive')}
+        ${!seq&&hasRelease(current)?numberBound('releaseloop','Release loop',current.releaseloop,'First step of the loop that goes round after the key went up, inclusive')+numberBound('releaseend','Release end',current.releaseend,'End of the release and its loop, exclusive'):''}
         ${seq ? `<button id="loop" class="icon" aria-label="Loop sequence" title="Loop sequence" aria-pressed="${current.loop}">${icon('loop')}</button>` : ''}
       </div>
     </div>
@@ -666,7 +671,7 @@ function renderControls() {
   $('new-item').addEventListener('click', () => changeBank(false));
   $('copy-item').addEventListener('click', () => changeBank(true));
   $('rename-item').addEventListener('click', () => {const entry=bankItems()[itemIndex()];rename('Rename '+itemName,entry.name,name=>{if(name!==entry.name)update(()=>{entry.name=name;});});});
-  for (const field of seq ? ['length', 'loopstart', 'loopend'] : ['loopstart', 'loopend']) {
+  for (const field of seq ? ['length', 'loopstart', 'loopend'] : ['loopstart', 'loopend', ...(hasRelease(current) ? ['releaseloop', 'releaseend'] : [])]) {
     $(field).addEventListener('change', event => changeBound(event.target));
     $(field).addEventListener('keydown', event => {
       if (event.key === 'Enter') event.target.blur();
@@ -1449,6 +1454,9 @@ function bindOrderEditor() {
 
 function boundRange(key,current=bankItems()[itemIndex()]) {
   const max=tab==='sequence'?current.rows.length:manualLimits().steps(current);
+  if(key==='releaseloop')return [current.loopend,current.releaseend-1];
+  if(key==='releaseend')return [current.releaseloop+1,max];
+  if(key==='loopend'&&tab==='macro'&&hasRelease(current))return [current.loopstart+1,max-(current.releaseend-current.loopend)];   // the release comes along
   return key==='loopstart'?[0,current.loopend-1]:key==='loopend'?[current.loopstart+1,max]:[1,MAX_BANK];
 }
 function syncBoundSteppers() {
@@ -1486,10 +1494,10 @@ function changeBound(input) {
   }
   if (value === old) return;
   if (seq) resetTransport(false); else stopAuditions();
-  if(!seq&&key==='loopend'&&value>current.loopend)try{ensureMacroBudget(project.macros,growthValues(project.macros,current,value));}catch(error){input.value=old;return note(error.message);}
+  if(!seq&&(key==='loopend'||key==='releaseend')&&value>current[key])try{ensureMacroBudget(project.macros,growthValues(project.macros,current,macroEnd(current)+value-current[key]));}catch(error){input.value=old;return note(error.message);}
   update(() => {
     if (key !== 'length') {
-      current[key] = value;
+      if (!seq && key === 'loopend' && hasRelease(current)) moveLoopEnd(current, value, project.macros); else current[key] = value;
       if (!seq) lengthenMacro(current);
       return;
     }
@@ -1503,6 +1511,7 @@ function changeBound(input) {
   if ($('length')) $('length').value = current.rows.length;
   $('loopstart').value = current.loopstart;
   $('loopend').value = current.loopend;
+  for(const id of ['releaseloop','releaseend'])if($(id))$(id).value=current[id];
   syncBoundSteppers();
   renderGrid();
   renderEditorFooter();
@@ -1513,7 +1522,7 @@ function renderEditorFooter() {
   $('editor-footer').innerHTML = tab === 'sequence'
     ? `<span>${current.rows.length} rows <span class="footer-dot">·</span> Empty note continues · pitch-only changes base</span>
       <span class="row-zoom"><button id="row-zoom-out" class="icon" type="button" aria-label="Zoom out rows" title="Zoom out (Ctrl + scroll wheel)">−</button><input id="row-zoom" type="range" min="0" max="${ZOOMS.length-1}" step="1" aria-label="Row zoom" title="Row height (Ctrl + scroll wheel)"><button id="row-zoom-in" class="icon" type="button" aria-label="Zoom in rows" title="Zoom in (Ctrl + scroll wheel)">+</button><button id="row-zoom-value" type="button" title="Back to 100%"></button></span>`
-    : `<span>${current.loopend.toLocaleString('en')} step${current.loopend===1?'':'s'} <span class="footer-dot">·</span> ${Number((engineHz(project)*macroRate(current)).toFixed(5))} steps/s <span class="footer-dot">·</span> Duty 0 mutes</span><button id="piano-audition" class="button" title="Focus polyphonic keyboard audition">Piano keys</button><div class="base-preview"><label>Preview base<input id="preview-base" type="text" value="${pitchLabel(base)}" aria-label="Preview base pitch"></label></div>`;
+    : `<span>${current.loopend.toLocaleString('en')} step${current.loopend===1?'':'s'}${hasRelease(current)?' + '+(current.releaseend-current.loopend).toLocaleString('en')+' release':''} <span class="footer-dot">·</span> ${Number((engineHz(project)*macroRate(current)).toFixed(5))} steps/s <span class="footer-dot">·</span> Duty 0 mutes</span><button id="piano-audition" class="button" title="Focus polyphonic keyboard audition">Piano keys</button><div class="base-preview"><label>Preview base<input id="preview-base" type="text" value="${pitchLabel(base)}" aria-label="Preview base pitch"></label></div>`;
   if (tab === 'sequence') {
     $('row-zoom').addEventListener('input',event=>setRowZoom(Number(event.target.value)));
     $('row-zoom-out').addEventListener('click',()=>setRowZoom(ZOOMS.indexOf(rowZoom)-1));
@@ -1570,6 +1579,8 @@ function focusPitch(row, voice) {
   focusSequenceCell(row, voice, 'base');
 }
 
+// Columns that the selected macro leaves to the one before are dim.
+const showKept=()=>{const keeps=tab==='macro'&&currentMacro()?.keeps;if(keeps)setAttr($('tracker'),'data-keeps',keeps.join(' '));else $('tracker').removeAttribute('data-keeps');};
 function renderNoteOptions() {
   const target = $('note-options');
   const selectedMacro = project.macros[macroIndex];
@@ -1580,16 +1591,30 @@ function renderNoteOptions() {
   target.innerHTML = `
     <div class="note-selects">
     ${tab === 'sequence' ? '<div class="macro-pick"><label>Macro <select id="entry-macro" class="field-control" aria-label="Selected macro">' + options + '</select></label><button id="inspect-macro" class="button" title="Edit the macro under the sequence cursor">Edit macro</button></div>' : ''}
-    <label>Release <select id="release-macro" class="field-control" aria-label="Release macro"><option value="">None / mute</option>${releaseOptions}</select></label>
+    <label>Release <select id="release-macro" class="field-control" aria-label="Release macro" ${hasRelease(selectedMacro)?'disabled title="This macro has a release of its own, behind its loop"':''}><option value="">${hasRelease(selectedMacro)?'Inside this macro':'None / mute'}</option>${hasRelease(selectedMacro)?'':releaseOptions}</select></label>
     ${tab === 'macro' ? '<label>Preview voice <select id="preview-voice" class="field-control" aria-label="Preview voice">' + VOICES.map((_,i)=>'<option value="'+i+'">Voice '+(i+1)+'</option>').join('') + '</select></label>' : ''}
     </div><div class="note-actions">
-    <button id="new-release" class="button" title="Create and pair a new release macro">+ Release</button>
+    <button id="new-release" class="button" title="${hasRelease(selectedMacro)?'Remove the release steps behind the loop':'Add release steps behind the loop: they play when the key goes up'}">${hasRelease(selectedMacro)?'− Release':'+ Release'}</button>
+    ${tab==='sequence'?'<button id="key-off" class="button" title="Let the key go here: the macro plays its release (key \\)">=== Off</button><button id="key-cut" class="button" title="Silence this voice here (key -)">--- Cut</button>':''}
     ${tab==='macro'?'<button id="macro-components" class="button" title="Link pitch, duty, volume or noise arrays to other macros">Components'+(Object.keys(COMPONENT_NAMES).filter(k=>componentUsers(project.macros,macroIndex,k).length>1).length?' · '+Object.keys(COMPONENT_NAMES).filter(k=>componentUsers(project.macros,macroIndex,k).length>1).length+' linked':'')+'</button>':''}
     ${tab === 'sequence' ? '<button id="macro-keys" class="button" title="Configure macro key assignments">Keys</button>' : ''}
     ${tab === 'sequence' ? '<button id="auto-macro" class="button" aria-pressed="' + project.autoMacro + '">Auto Macro</button>' : ''}
     </div>
     `;
   if(tab==='macro'){
+    const owns=document.createElement('div');owns.className='takes-strip';owns.setAttribute('role','group');owns.setAttribute('aria-label','What this macro takes over');
+    owns.title='Lit: a trigger of this macro takes it over. Dark: it goes on as the macro before had it, with its loop and its release.';
+    owns.innerHTML='<strong>Takes over</strong>'+Object.keys(ELEMENTS).map(name=>'<button type="button" data-element="'+name+'" aria-pressed="'+!selectedMacro.keeps?.includes(name)+'">'+name[0].toUpperCase()+name.slice(1)+'</button>').join('');
+    owns.querySelectorAll('button').forEach(button=>button.addEventListener('click',()=>{
+      const name=button.dataset.element,keeps=Object.keys(ELEMENTS).filter(other=>(other===name)!==Boolean(selectedMacro.keeps?.includes(other)));
+      if(keeps.length===Object.keys(ELEMENTS).length)return note('A macro takes over at least one thing.');
+      stopAuditions();
+      update(()=>{if(keeps.length)selectedMacro.keeps=keeps;else delete selectedMacro.keeps;},false);
+      renderNoteOptions();showKept();
+      $('note-options').querySelector('[data-element="'+name+'"]')?.focus({preventScroll:true});
+      note(macroId(macroIndex)+(keeps.includes(name)?' leaves the '+name+' to the macro before it.':' takes over the '+name+'.'));
+    }));
+    target.append(owns);
     const shared=sharedComponentInfo(project.macros,macroIndex);
     const strip=document.createElement('div');strip.className='component-usage-strip';
     strip.setAttribute('aria-label','Shared component usage');
@@ -1616,7 +1641,7 @@ function renderNoteOptions() {
       if (noteEdit) focusPitch(selected, selectedVoice);
     });
   }
-  $('release-macro').value = selectedMacro.releaseMacro == null ? '' : String(selectedMacro.releaseMacro);
+  $('release-macro').value = selectedMacro.releaseMacro == null || hasRelease(selectedMacro) ? '' : String(selectedMacro.releaseMacro);
   $('release-macro').addEventListener('change', e => {
     const choice = e.target.value === '' ? null : Number(e.target.value);
     stopAuditions();
@@ -1624,18 +1649,22 @@ function renderNoteOptions() {
     renderNoteOptions();
     if (noteEdit && tab === 'sequence') focusPitch(selected, selectedVoice);
   });
-  $('new-release').disabled = project.macros.length >= manualLimits().bank;
   $('new-release').addEventListener('click', () => {
-    if (project.macros.length >= manualLimits().bank) return;
+    const own=hasRelease(selectedMacro), room=manualLimits().steps(selectedMacro)-selectedMacro.loopend;
+    // A quarter of a second, whatever the clock is.
+    const steps=Math.min(room,Math.max(8,Math.min(128,Math.round(engineHz(project)*macroRate(selectedMacro)/4))));
+    if(!own&&steps<1)return note('There is no room behind the loop. Move the loop end, or enable Advanced → Expert limits.');
+    if(!own)try{ensureMacroBudget(project.macros,growthValues(project.macros,selectedMacro,selectedMacro.loopend+steps)+8*256);}catch(error){return note(error.message);}
     stopAuditions();
-    const index = project.macros.length;
-    update(() => {
-      project.macros.push(continuingRelease(selectedMacro.name.slice(0, 70) + ' release'));
-      selectedMacro.releaseMacro = index;
-    }, false);
+    update(() => {if(own)removeRelease(selectedMacro);else addRelease(selectedMacro,steps,project.macros);}, false);
+    selected=tab==='macro'?Math.min(selected,rowCount()-1):selected;
     if (tab === 'macro') render(); else renderNoteOptions();
     if (noteEdit && tab === 'sequence') focusPitch(selected, selectedVoice);
-    note('Paired ' + macroId(index) + ' as a one-shot release macro.');
+    note(own?macroId(macroIndex)+' has no release any more.':'Steps '+stepNumber(selectedMacro.loopend)+' to '+stepNumber(selectedMacro.releaseend-1)+' play when the key goes up, and fade to silence.');
+  });
+  for(const [id,key] of [['key-off','off'],['key-cut','cut']])$(id)?.addEventListener('click',()=>{
+    if(!noteEdit)return note('Turn on Edit mode to enter '+KEYS[key]+'.');
+    enterKey(selected,selectedVoice,key);
   });
   $('auto-macro')?.addEventListener('click', () => {
     update(() => {project.autoMacro = !project.autoMacro;}, false);
@@ -1743,7 +1772,7 @@ function toggleNoteEdit() {
   if (!noteEdit) stopAuditions();
   if (noteEdit) {
     focusPitch(selected, selectedVoice);
-    note('Edit mode: hold piano keys to audition the selected macro; release plays its paired macro.');
+    note('Edit mode: hold piano keys to audition the selected macro; letting go plays its release.');
   }
 }
 
@@ -1754,7 +1783,7 @@ function enterPianoNote(row, voice, pitch) {
   row = mergeTop(row, voice);
   const old = cellAt(row, voice);
   const next = pitch === null ? editSequenceCell(old,'base',null) : noteCell(old, pitch, macroIndex, project.autoMacro);
-  if (old?.base !== next?.base || old?.macro !== next?.macro) {
+  if (old?.base !== next?.base || old?.macro !== next?.macro || old?.key !== next?.key) {
     editCell(row, voice, next);
   }
   syncRow(row, voice);
@@ -1765,6 +1794,16 @@ function enterPianoNote(row, voice, pitch) {
   focusPitch(pitch === null ? row : cellStep(row, voice, 1), voice);
 }
 
+// === lets the key go, --- cuts.
+function enterKey(row, voice, key) {
+  row = mergeTop(row, voice);
+  const old = cellAt(row, voice), next = editSequenceCell(old, 'base', key);
+  if (old?.key !== key) editCell(row, voice, next);
+  syncRow(row, voice);
+  for (const cell of playingRow(row)?.querySelectorAll('[data-voice="' + voice + '"]') ?? []) if (cell.matches('.cell-input')) cell.defaultValue = cell.value;
+  updateInspect();
+  focusSequenceCell(cellStep(row, voice, 1), voice, 'base');
+}
 function updateInspect() {
   const button = $('inspect-macro');
   if (!button) return;
@@ -1902,7 +1941,7 @@ function toggleNoise(row){
 }
 function toggleWholeNoise(){
   if(!macroEdit)return note('Turn on Edit mode to switch noise.');
-  const macro=currentMacro(),steps=Array.from({length:macro.loopend},(_,i)=>i),on=!steps.every(i=>noiseSwitch(macro,i));
+  const macro=currentMacro(),steps=Array.from({length:macroEnd(macro)},(_,i)=>i),on=!steps.every(i=>noiseSwitch(macro,i));
   update(()=>writeNoiseSwitch(columnMacros('noise'),steps,on),false);
   renderGrid();
   note('Noise is '+(on?'on':'off')+' in all steps now.');
@@ -1910,7 +1949,7 @@ function toggleWholeNoise(){
 function toggleWholeColumn(field){
   if(!macroEdit)return note('Turn on Edit mode to change ABS and REL.');
   const macro=currentMacro(),steps=Array.from({length:macroRows(macro)},(_,i)=>i);
-  const relative=steps.slice(0,macro.loopend).some(i=>!columnRelative(macro,field,i));
+  const relative=steps.slice(0,macroEnd(macro)).some(i=>!columnRelative(macro,field,i));
   update(()=>writeColumnMode(columnMacros(field),field,steps,relative),false);
   renderGrid();
   note('All steps of '+field+' are '+(relative?'REL':'ABS')+' now.');
@@ -1963,6 +2002,7 @@ function bindGridRow(node,key,force=false) {
   if(mode){setAttr(mode,'data-row',rowKey);setAttr(mode,'aria-label','Toggle pitch mode, step '+row);}
   const cls=(row%4===0?'stripe ':'')+(active&&row===selected?'selected ':'')+(active&&row===lastPlayingRow?'playing ':'')
     +(looping&&row===entry.loopstart?'loop-start ':'')+(looping&&row===entry.loopend-1?'loop-last ':'')
+    +(!seq&&hasRelease(entry)&&row>=entry.loopend?'release-row ':'')+(!seq&&row===entry.releaseloop?'release-loop ':'')+(!seq&&hasRelease(entry)&&row===entry.releaseend-1?'release-last ':'')
     +(active?'':'neighbor-row ')+(boundary?'occurrence-boundary':'')+(scaledRows()?heightClass(tableScale().height(key)):'');
   setValue(node,'className',cls.trim());
   const slot=!seq?-1:orderIndex??viewSlot();
@@ -1984,7 +2024,7 @@ function bindGridRow(node,key,force=false) {
       const stride=seqStride(),at=lanes?slotCell(project,slot,row,voice):null,col=voice*stride;
       const trigger=!at?entry.rows[row][voice]:at.silent?null:project.patterns[at.pattern].rows[at.row][voice];
       if(marked)for(let i=col;i<col+stride;i++){setClass(inputs[i],'lane-copy',Boolean(at?.copy));setClass(inputs[i],'lane-ended',Boolean(at?.silent));}
-      assign(inputs[col],trigger?.base!=null?trackerPitchLabel(trigger.base):'');
+      assign(inputs[col],noteLabel(trigger));
       if(!compactView){assign(inputs[col+1],trigger?.macro!=null?macroNumber(trigger.macro):'');assign(inputs[col+2],displayVolume(trigger?.volume));}
     }
   }else{
@@ -2237,7 +2277,7 @@ function blockText(area){
   const lines=[];
   for(let row=area.top;row<=area.bottom;row++){
     const line=[];
-    for(let voice=area.left;voice<=area.right;voice++){const cell=cellAt(row,voice);line.push(cell?.base!=null?trackerPitchLabel(cell.base):'');if(!compactView)line.push(cell?.macro!=null?macroNumber(cell.macro):'',displayVolume(cell?.volume));}
+    for(let voice=area.left;voice<=area.right;voice++){const cell=cellAt(row,voice);line.push(noteLabel(cell));if(!compactView)line.push(cell?.macro!=null?macroNumber(cell.macro):'',displayVolume(cell?.volume));}
     lines.push(line.join('\t'));
   }
   return lines.join('\n');
@@ -2404,7 +2444,7 @@ function slide(){
   const by=s.to-s.at,row=s.row+by;
   placeEdge(row,s.voice,s.along);
   rowTip.hidden=false;
-  rowTip.textContent=(s.event?.base!=null?trackerPitchLabel(s.event.base)+' · ':'')+(by?stepNumber(s.row)+' → '+stepNumber(row)+' · '+Math.abs(by)+' row'+(Math.abs(by)===1?'':'s')+(by<0?' up':' down'):'row '+stepNumber(row))+(s.along?' · with all after it':'');
+  rowTip.textContent=(noteLabel(s.event)?noteLabel(s.event)+' · ':'')+(by?stepNumber(s.row)+' → '+stepNumber(row)+' · '+Math.abs(by)+' row'+(Math.abs(by)===1?'':'s')+(by<0?' up':' down'):'row '+stepNumber(row))+(s.along?' · with all after it':'');
   rowTip.style.transform='translate('+Math.round(s.x+14)+'px,'+Math.round(s.y-38)+'px)';   // clear of the note
 }
 const restoreIfMoved=s=>{if(s.to!==s.at)restoreColumn(s.source,s.voice,s.before);};
@@ -2544,6 +2584,7 @@ function renderGrid(force=true) {
   const table = $('tracker');
   table.className = 'tracker' + (seq ? (noteEdit ? ' note-editing' : '') : ' macro'+(fullMacro()?' full-columns':'')+(macroEdit?' macro-editing':''))+(scaledRows()?' time-rows':'')+(seq&&framesShown?' with-frames':'')+(seq&&compactView?' compact-notes':'');
   table.setAttribute('aria-label', seq ? 'Sequence trigger spreadsheet' : 'Macro step spreadsheet');
+  showKept();
 
   const full=!seq&&fullMacro(), modeKey=tab+(seq?':'+VOICES.length+(framesShown?':frames':'')+(compactView?':compact':''):full?':full':'');
   if(gridMode!==modeKey){
@@ -2673,6 +2714,7 @@ function selectRow(row, voice, follow = false) {
 function specifyCell(row, field, voice, text) {
   if (tab === 'sequence') {
     const existing = cellAt(row, voice);
+    if (field === 'base' && keyFromText(text)) return {existing,next:editSequenceCell(existing,field,keyFromText(text))};
     if (text === '' || /^(?:-+|[·.]+)$/.test(text)) return {existing,next:editSequenceCell(existing,field,null)};
     if (field === 'base') {
       const pitch = parsePitch(text);
@@ -2701,7 +2743,7 @@ function syncRow(row, voice) {
   if (!node) return;
   if (tab === 'sequence') {
     const trigger = cellAt(row, voice);
-    node.querySelector('[data-voice="' + voice + '"][data-field="base"]').value = trigger?.base != null ? trackerPitchLabel(trigger.base) : '';
+    node.querySelector('[data-voice="' + voice + '"][data-field="base"]').value = noteLabel(trigger);
     if(!compactView){
       node.querySelector('[data-voice="' + voice + '"][data-field="macro"]').value = trigger?.macro != null ? macroNumber(trigger.macro) : '';
       node.querySelector('[data-voice="' + voice + '"][data-field="volume"]').value = displayVolume(trigger?.volume);
@@ -2732,7 +2774,7 @@ function commitCell(input) {
     } else {
     const {existing, next} = specifyCell(row, field, voice, input.value.trim());
     const identical = tab === 'sequence'
-      ? existing?.base === next?.base && existing?.macro === next?.macro && existing?.volume === next?.volume
+      ? existing?.base === next?.base && existing?.macro === next?.macro && existing?.volume === next?.volume && existing?.key === next?.key
       : existing === next;
     if (!identical && tab === 'sequence') editCell(row, voice, next);
     else if (!identical) {
@@ -2775,9 +2817,9 @@ function pasteGrid(input, text) {
           const at=cellPlace(row,voice);
           if(at.silent)throw new Error('Voice '+(voice+1)+' has ended at row '+row+' of this slot.');
           const target=stage(at.pattern).rows[at.row], existing=target[voice];
-          const empty=value === '' || /^(?:-+|[·.]+)$/.test(value);
-          let parsed=null;
-          if(!empty) {
+          const key=field==='base'?keyFromText(value):null, empty=!key&&(value === '' || /^(?:-+|[·.]+)$/.test(value));
+          let parsed=key;
+          if(!empty&&!key) {
             if(field==='base') {parsed=parsePitch(value);if(parsed===null)throw new Error('Invalid pitch in pasted row '+row+'.');}
             else if(field==='volume') parsed=parseInlineVolume(value);
             else {parsed=macroIndexFromText(value,decimalSteps);if(!inRange(parsed,0,project.macros.length-1))throw new Error('Unknown macro in pasted row '+row+'.');}
@@ -3179,7 +3221,7 @@ function requestMacroPreview(){
 function drawMacroPreview(){
   macroPreviewRequest=0;if(tab!=='macro')return;
   const canvas=$('macro-preview-canvas'),stage=$('macro-preview-scroll'),inner=$('macro-preview-inner');
-  const preview=macroPitchPreview(currentMacro()),{range,values,count,loopstart}=preview;
+  const preview=macroPitchPreview(currentMacro()),{range,values,count,loopstart,loopend,releaseloop}=preview;
   const stepW=macroPreviewZoom,width=count*stepW;
   if(inner.style.width!==width+'px')inner.style.width=width+'px';
   const selectionKey=macroIndex+':'+selected+':'+macroPreviewZoom;
@@ -3202,6 +3244,7 @@ function drawMacroPreview(){
   setAttr(canvas,'aria-label','Macro pitch preview; '+count+' steps, centered zero, range ±'+range+' pitch bytes');
   ctx.fillStyle='#1b2430';ctx.fillRect(0,0,w,h);
   ctx.fillStyle='#273443';ctx.fillRect(Math.max(0,loopstart*stepW-origin),0,Math.max(0,width-Math.max(origin,loopstart*stepW)),h);
+  if(releaseloop!==null){const from=Math.max(0,loopend*stepW-origin);ctx.fillStyle='#3a2f26';ctx.fillRect(from,0,Math.max(0,w-from),h);}
   const first=Math.max(0,Math.floor(origin/stepW)),end=Math.min(count,Math.ceil((origin+w)/stepW)+1);
   ctx.fillStyle='#252f3e';for(let i=Math.floor(first/16)*16;i<end;i+=16)ctx.fillRect(i*stepW-origin,0,1,h);
   for(let step=first;step<end;step++){
@@ -3209,8 +3252,7 @@ function drawMacroPreview(){
     ctx.fillStyle=relative?'#bd9bfa':'#9bdf9a';ctx.fillRect(step*stepW-origin+.2,r.y,Math.max(.7,stepW-.4),r.height);
   }
   ctx.fillStyle='#f8b86a';ctx.fillRect(0,h/2-.5,w,1);
-  const loopX=loopstart*stepW-origin;
-  if(loopstart>0&&loopX>=0&&loopX<w){ctx.strokeStyle='#d2dbea';ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(loopX+.5,0);ctx.lineTo(loopX+.5,h);ctx.stroke();ctx.setLineDash([]);}
+  for(const [at,color] of [[loopstart,'#d2dbea'],[releaseloop??0,'#d9a05a']]){const loopX=at*stepW-origin;if(!(at>0&&loopX>=0&&loopX<w))continue;ctx.strokeStyle=color;ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(loopX+.5,0);ctx.lineTo(loopX+.5,h);ctx.stroke();ctx.setLineDash([]);}
   const selectedX=selected*stepW-origin;
   if(selected>=0&&selected<count&&selectedX+stepW>=0&&selectedX<w){ctx.strokeStyle='#e2e8f0';ctx.lineWidth=1;ctx.strokeRect(selectedX+.5,.5,Math.max(1,stepW-1),h-1);}
   macroPreviewGeometry={w,h,dpr,rw,rh,count,index:macroIndex,origin,stepW};
@@ -3243,7 +3285,7 @@ function drawMacroHeads(force=false){
 $('macro-preview-canvas').addEventListener('click',e=>{
   if(tab!=='macro')return;
   const step=Math.floor(($('macro-preview-scroll').scrollLeft+e.offsetX)/macroPreviewZoom);
-  const row=Math.max(0,Math.min(currentMacro().loopend-1,step));
+  const row=Math.max(0,Math.min(macroEnd(currentMacro())-1,step));
   if(macroEdit)focusMacroCell(row,macroField);else{selectRow(row,undefined,true);$('piano-audition')?.focus({preventScroll:true});}
 });
 for(const [id,mul] of [['macro-preview-minus',.8],['macro-preview-plus',1.25]]){
@@ -3265,7 +3307,7 @@ function refreshPlot() {
   const comparing = compareIndex === null ? null : playbackPattern(compareIndex);
   const length = tab === 'sequence'
     ? Math.max(pattern.rows.length, comparing?.rows.length ?? 0)
-    : Math.max(currentMacro().loopend, compareIndex === null ? 0 : project.macros[compareIndex].loopend);
+    : Math.max(macroEnd(currentMacro()), compareIndex === null ? 0 : macroEnd(project.macros[compareIndex]));
   // Preview uses one edit pass so even rows beyond a sequence's enabled loop remain inspectable.
   const editPass = sequence => tab === 'sequence' ? {...sequence, loop: false} : sequence;
   const p=simulate(editPass(pattern),length), c=comparing ? simulate(editPass(comparing),length) : {frames:[],starts:[]};
@@ -4307,7 +4349,7 @@ function beginAudition(key, voice, pitch) {
 }
 
 function endAudition(key) {
-  for (const voice of auditionRelease(auditionState, key, project.macros)) {
+  for (const voice of auditionRelease(auditionState, key, project.macros, engineHz(project))) {
     if (previewUsesBuffer()) replaceAuditionBuffer(voice);
     else {
       stepAudition(voice);
@@ -4834,6 +4876,8 @@ function exportSynthSong(){
     worker.postMessage({project});
   }catch(error){fail(error.message??String(error));}
 }
+// Releases and key cells as older trackers know them: release macros and ordinary triggers.
+const forOldTrackers=project=>withoutKeys(project)===project?project:withoutKeys(flattenLanes(project),{live:true});
 function exportDialog() {
   openDialog('Export project', `<div class="options-list">
     <button class="button" id="export-json"><span>Project file (.esptm)</span><span class="option-note">The whole project, small and editable. Opens in this version or newer</span></button>
@@ -4853,7 +4897,7 @@ function exportDialog() {
   $('export-wav-float').addEventListener('click',()=>exportWave('float32'));
   $('export-song-file').addEventListener('click',exportChipSong);
   $('export-esp32synth').addEventListener('click',exportSynthSong);
-  $('export-legacy-json').addEventListener('click',()=>{download(tidyJSON(withOldNoise(project))+'\n','-legacy.json','application/json');$('dialog').close();});
+  $('export-legacy-json').addEventListener('click',()=>{download(tidyJSON(withOldNoise(forOldTrackers(project)))+'\n','-legacy.json','application/json');$('dialog').close();});
   $('export-shared-h').addEventListener('click',()=>{download(cHeader(project,{shared:true}),'_tracker_shared.h','text/plain');$('dialog').close();});
   $('export-h').addEventListener('click', () => {
     download(cHeader(project), '_tracker.h', 'text/plain');
@@ -4865,6 +4909,9 @@ function showGuide() {
   openDialog('Tracker guide', `
     <p><strong>Sequence.</strong> Each row lasts as many steps as the Groove says (6 by default). A step is one tick of the adjustable 12–1920 Hz engine clock (60 Hz default), and a macro at rate ×1 plays one of its steps in each. A note with a macro index triggers that voice; a pitch-only note changes the base without restarting the running macro. An empty cell continues the current macro. Retriggers start at macro step 0, including when they select the same macro.</p>
     <p><strong>Song order.</strong> Song plays the full arrangement (P01, P02, … by default), continuously carrying active macros into the next pattern. Edit Order to rearrange or repeat patterns; Loop song wraps the order. Each entry plays once, from row 0 to loop end when the pattern loop is enabled, otherwise its full length. Pattern mode auditions only the selected pattern and respects its individual loop start/end. Comparing patterns switches to Pattern mode. Shift+Space starts at the selected order occurrence in Song mode. Drag the transport seek bar to jump to another position. First/Last jump to row 000 of the first or last sequence occurrence; Previous/Next jump to row 000 of adjacent occurrences. In Pattern mode these buttons use the pattern bank. Groove and Tempo live together in Song order.</p>
+    <p><strong>Notes and macros.</strong> A row may have a note, a macro, or both. Both: the note starts with that macro. A note alone changes the pitch of what sounds. A macro alone starts on the pitch that the voice has. <code>===</code> (key \\) lets the key go, <code>---</code> (key -) cuts the voice.</p>
+    <p><strong>Release.</strong> <strong>+ Release</strong> adds steps behind the loop of a macro. They play when the key goes up, at once and from any step, and then go round in a loop of their own, for example one step of volume 0. REL values there start from what sounded when the key went up, so one fade fits every note. A macro without a release plays its release macro once, or falls silent.</p>
+    <p><strong>Takes over.</strong> A macro may take over only some things: pitch, duty, volume, noise, pan or phase. Switch the others off below the macro, and they go on as the macro before had them, each at its own step and in its own loop. So a macro with only Volume lit gives an arpeggio a new swell and the arpeggio never stumbles. When the key goes up, each goes to the release of its own macro. What has no release goes on, only the volume falls silent. After silence a macro always takes everything.</p>
     <p><strong>Volume.</strong> The inline sequence V column accepts hexadecimal 0–F in Edit mode. Blank leaves the volume unchanged, and volume-only edits never retrigger a macro. Macro Volume is 0–255 per step. Output amplitude = macro volume × inline volume / 15; PWM duty remains independent. Hardware needs separate amplitude control to reproduce this.</p>
     <p><strong>Mixer.</strong> A fader (0–200 %), a pan and a name for each voice. They come after macros and patterns, so nothing in the song has to be rewritten, and they are saved, exported and undone like any other change. The pan is added to that of the macros. Mute and solo are only for listening. Double-click a slider to set it back.</p>
     <p><strong>Tempo.</strong> At tempo 150, the Groove is steps/row. Other tempos distribute Groove × 150 / tempo across whole steps; macro timing is unchanged.</p>
@@ -5039,6 +5086,10 @@ $('tracker').addEventListener('keydown', event => {
       if (!event.repeat) selectMacroByKey(slot,target,noteEdit && !event.altKey && target.matches('[data-field=macro]'));
       return;
     }
+    if (!event.altKey && noteEdit && target.matches('[data-field=base]')) {
+      const key = event.key === '-' || event.code === 'NumpadSubtract' ? 'cut' : event.code === 'Backslash' || event.code === 'IntlBackslash' ? 'off' : null;
+      if (key) {event.preventDefault();if(!event.repeat)enterKey(Number(target.dataset.row),Number(target.dataset.voice),key);return;}
+    }
     if (!event.altKey && target.matches('[data-field=base], .row-select')) {
       const pitch = pianoKeyPitch(event.code, event.shiftKey);
       const clear = event.key === 'Delete' || event.key === 'Backspace';
@@ -5063,7 +5114,7 @@ $('tracker').addEventListener('keydown', event => {
     if (noteEdit && target.matches('[data-field=macro]') && ['Delete','Backspace'].includes(event.key)) {
       event.preventDefault();const row=Number(target.dataset.row),voice=Number(target.dataset.voice);
       const cell=cellAt(row,voice);
-      if (cell?.macro != null) editCell(row,voice,{...cell,macro:null});
+      if (cell?.macro != null) editCell(row,voice,editSequenceCell(cell,'macro',null));
       syncRow(row,voice);return;
     }
     if (target.matches('.cell-input') && ['ArrowLeft','ArrowRight'].includes(event.key)) {

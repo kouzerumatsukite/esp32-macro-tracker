@@ -15,7 +15,7 @@ export function ensureMacroBudget(macros,extra=0){
   if(macroValues(macros)+extra>MAX_MACRO_VALUES)throw new Error('Expert macro bank exceeds the safe aggregate memory limit (8 million register values). Split the project or shorten macros.');
 }
 export function manualMacroLimits(project,expert){
-  return {bank:expert?MAX_MACRO_BANK:Math.max(256,project.macros.length),steps:macro=>expert?MAX_MACRO_STEPS:Math.max(256,macro.loopend)};
+  return {bank:expert?MAX_MACRO_BANK:Math.max(256,project.macros.length),steps:macro=>expert?MAX_MACRO_STEPS:Math.max(256,macro.releaseend??macro.loopend)};
 }
 export function growthValues(macros,macro,steps){
   // Shared arrays grow once in RAM but normalization/export may expand them per user.
