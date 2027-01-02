@@ -940,6 +940,20 @@ html.split-resizing {overflow-anchor:none;}
 .component-usage-strip strong {color:#f2be77;font-weight:600;}
 .component-usage {border:1px solid #866340;color:#f2be77;background:#33291f;border-radius:5px;padding:3px 6px;font:inherit;cursor:pointer;}
 .component-usage:hover {border-color:#f2be77;}
+.takes-strip {flex:1 1 100%;display:flex;align-items:center;flex-wrap:wrap;gap:4px;color:var(--muted);font-size:.72rem;}
+.takes-strip strong {font-weight:600;margin-right:3px;}
+.takes-strip button {min-height:28px;padding:3px 9px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--muted);font:inherit;cursor:pointer;}
+.takes-strip button[aria-pressed=true] {color:var(--mint);background:#273529;border-color:#3d523a;}
+.takes-strip button:hover {border-color:var(--mint);}
+@media(max-width:580px){.takes-strip{gap:3px;}.takes-strip button{padding:3px 6px;}}
+.tracker[data-keeps~=pitch] tbody td:has([data-field=pitch]),
+.tracker[data-keeps~=pitch] tbody td:has([data-field=mode]),
+.tracker[data-keeps~=pitch] tbody td:has([data-field=fine]),
+.tracker[data-keeps~=duty] tbody td:has([data-field=duty]),
+.tracker[data-keeps~=volume] tbody td:has([data-field=volume]),
+.tracker[data-keeps~=noise] tbody td:has([data-field=noise]),
+.tracker[data-keeps~=pan] tbody td:has([data-field=pan]),
+.tracker[data-keeps~=phase] tbody td:has([data-field=phase]) {opacity:.4;}
 .advanced-panel {min-width:0;max-width:100%;position:relative;}
 .advanced-panel>summary {display:flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;list-style:none;}
 .advanced-panel>summary::-webkit-details-marker {display:none;}

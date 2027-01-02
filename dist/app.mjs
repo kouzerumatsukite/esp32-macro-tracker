@@ -19,7 +19,7 @@ import {occurrenceForPattern, editOrder, orderHue, transportJump, remapLoopStart
 import {windowRows, rowTop, ensureVisibleScroll, centerScroll} from './grid-window.mjs';
 import {mergeAt, mergeCells, unmergeCells, eventsBelow, tidyMerges, growBlock,cellEdge,mergedPlaybackMask,displayedMergeRange} from './cell-merges.mjs';
 import {rowScale, rowHeights, shiftScale, windowScaledRows, PLAIN_ROWS, ROW_HEIGHT, ZOOMS, mergedLabelHeight, layeredLabelHeight, followsShortRow} from './row-scale.mjs';
-import {withOldNoise,usesNoise,noiseSwitch,writeNoiseSwitch,MACRO_COLUMNS,hasSign,columnRelative,columnValue,showColumn,parseColumn,writeColumn,writeColumnMode,usesFullColumns,lengthenMacro} from './macro-columns.mjs';
+import {ELEMENTS,withOldNoise,usesNoise,noiseSwitch,writeNoiseSwitch,MACRO_COLUMNS,hasSign,columnRelative,columnValue,showColumn,parseColumn,writeColumn,writeColumnMode,usesFullColumns,lengthenMacro} from './macro-columns.mjs';
 import {flattenLanes, slotCell,slotLane,slotGroove,slotHasLanes,slotPattern,laneRows,laneUses,songSlots,storeSongSlots,editSongSlots,setSlotLane,setSlotGroove,setLaneRows,makeLaneUnique} from './song-slots.mjs';
 import {compactProject,tidyJSON} from './project-file.mjs';
 import {songWindow,songWindowRow,seekHistory,appendFrameHistory} from './song-window.mjs';
@@ -1579,6 +1579,8 @@ function focusPitch(row, voice) {
   focusSequenceCell(row, voice, 'base');
 }
 
+// Columns that the selected macro leaves to the one before are dim.
+const showKept=()=>{const keeps=tab==='macro'&&currentMacro()?.keeps;if(keeps)setAttr($('tracker'),'data-keeps',keeps.join(' '));else $('tracker').removeAttribute('data-keeps');};
 function renderNoteOptions() {
   const target = $('note-options');
   const selectedMacro = project.macros[macroIndex];
@@ -1600,6 +1602,19 @@ function renderNoteOptions() {
     </div>
     `;
   if(tab==='macro'){
+    const owns=document.createElement('div');owns.className='takes-strip';owns.setAttribute('role','group');owns.setAttribute('aria-label','What this macro takes over');
+    owns.title='Lit: a trigger of this macro takes it over. Dark: it goes on as the macro before had it, with its loop and its release.';
+    owns.innerHTML='<strong>Takes over</strong>'+Object.keys(ELEMENTS).map(name=>'<button type="button" data-element="'+name+'" aria-pressed="'+!selectedMacro.keeps?.includes(name)+'">'+name[0].toUpperCase()+name.slice(1)+'</button>').join('');
+    owns.querySelectorAll('button').forEach(button=>button.addEventListener('click',()=>{
+      const name=button.dataset.element,keeps=Object.keys(ELEMENTS).filter(other=>(other===name)!==Boolean(selectedMacro.keeps?.includes(other)));
+      if(keeps.length===Object.keys(ELEMENTS).length)return note('A macro takes over at least one thing.');
+      stopAuditions();
+      update(()=>{if(keeps.length)selectedMacro.keeps=keeps;else delete selectedMacro.keeps;},false);
+      renderNoteOptions();showKept();
+      $('note-options').querySelector('[data-element="'+name+'"]')?.focus({preventScroll:true});
+      note(macroId(macroIndex)+(keeps.includes(name)?' leaves the '+name+' to the macro before it.':' takes over the '+name+'.'));
+    }));
+    target.append(owns);
     const shared=sharedComponentInfo(project.macros,macroIndex);
     const strip=document.createElement('div');strip.className='component-usage-strip';
     strip.setAttribute('aria-label','Shared component usage');
@@ -2569,6 +2584,7 @@ function renderGrid(force=true) {
   const table = $('tracker');
   table.className = 'tracker' + (seq ? (noteEdit ? ' note-editing' : '') : ' macro'+(fullMacro()?' full-columns':'')+(macroEdit?' macro-editing':''))+(scaledRows()?' time-rows':'')+(seq&&framesShown?' with-frames':'')+(seq&&compactView?' compact-notes':'');
   table.setAttribute('aria-label', seq ? 'Sequence trigger spreadsheet' : 'Macro step spreadsheet');
+  showKept();
 
   const full=!seq&&fullMacro(), modeKey=tab+(seq?':'+VOICES.length+(framesShown?':frames':'')+(compactView?':compact':''):full?':full':'');
   if(gridMode!==modeKey){
@@ -4895,6 +4911,7 @@ function showGuide() {
     <p><strong>Song order.</strong> Song plays the full arrangement (P01, P02, … by default), continuously carrying active macros into the next pattern. Edit Order to rearrange or repeat patterns; Loop song wraps the order. Each entry plays once, from row 0 to loop end when the pattern loop is enabled, otherwise its full length. Pattern mode auditions only the selected pattern and respects its individual loop start/end. Comparing patterns switches to Pattern mode. Shift+Space starts at the selected order occurrence in Song mode. Drag the transport seek bar to jump to another position. First/Last jump to row 000 of the first or last sequence occurrence; Previous/Next jump to row 000 of adjacent occurrences. In Pattern mode these buttons use the pattern bank. Groove and Tempo live together in Song order.</p>
     <p><strong>Notes and macros.</strong> A row may have a note, a macro, or both. Both: the note starts with that macro. A note alone changes the pitch of what sounds. A macro alone starts on the pitch that the voice has. <code>===</code> (key \\) lets the key go, <code>---</code> (key -) cuts the voice.</p>
     <p><strong>Release.</strong> <strong>+ Release</strong> adds steps behind the loop of a macro. They play when the key goes up, at once and from any step, and then go round in a loop of their own, for example one step of volume 0. REL values there start from what sounded when the key went up, so one fade fits every note. A macro without a release plays its release macro once, or falls silent.</p>
+    <p><strong>Takes over.</strong> A macro may take over only some things: pitch, duty, volume, noise, pan or phase. Switch the others off below the macro, and they go on as the macro before had them, each at its own step and in its own loop. So a macro with only Volume lit gives an arpeggio a new swell and the arpeggio never stumbles. When the key goes up, each goes to the release of its own macro. What has no release goes on, only the volume falls silent. After silence a macro always takes everything.</p>
     <p><strong>Volume.</strong> The inline sequence V column accepts hexadecimal 0–F in Edit mode. Blank leaves the volume unchanged, and volume-only edits never retrigger a macro. Macro Volume is 0–255 per step. Output amplitude = macro volume × inline volume / 15; PWM duty remains independent. Hardware needs separate amplitude control to reproduce this.</p>
     <p><strong>Mixer.</strong> A fader (0–200 %), a pan and a name for each voice. They come after macros and patterns, so nothing in the song has to be rewritten, and they are saved, exported and undone like any other change. The pan is added to that of the macros. Mute and solo are only for listening. Double-click a slider to set it back.</p>
     <p><strong>Tempo.</strong> At tempo 150, the Groove is steps/row. Other tempos distribute Groove × 150 / tempo across whole steps; macro timing is unchanged.</p>

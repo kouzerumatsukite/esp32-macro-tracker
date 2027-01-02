@@ -29,6 +29,8 @@ In a project file: `releaseend` (exclusive) and `releaseloop`. The release begin
 | `===` | `\` | The key goes up. The macro plays its own release, or else its release macro, once, or else there is silence |
 | `---` | `-` | Silence at once. A REL macro that follows starts from silence |
 
+A macro can also take over only some things and leave the others running, and then each goes to its own release: see [What a macro takes over](macro-elements.md).
+
 `===` and `---` may set the volume as well. In a project file they are `{"base": null, "macro": null, "key": "off"}` and `"cut"`, and `[row, voice, "off"]` in the compact form.
 
 ## For the chip

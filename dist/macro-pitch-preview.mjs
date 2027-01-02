@@ -26,6 +26,7 @@ export function macroPlayheads(macroIndex,count,songVoices,auditionStates,auditi
   for(let slot=0;slot<(songVoices?.length??0);slot++){
     const sample=songVoices[slot];
     if(valid(sample))heads.push({kind:'song',slot,step:sample.step});
+    for(const [macro,step] of sample?.under??[])if(valid({macro,step}))heads.push({kind:'song',slot,step});   // still running below a newer one
   }
   for(let slot=0;slot<auditionStates.length;slot++){
     const state=auditionStates[slot];
