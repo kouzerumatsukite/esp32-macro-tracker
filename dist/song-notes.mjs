@@ -183,6 +183,28 @@ The same evening at the same theatre as the big Overture for a Small Fox: mist, 
 # How it is made
 The same score at 60 Hz, so sixteen voices take 960 macro steps a second and not 30,720. Real noise is not possible at this speed. The cymbals and the snare are very thin pulses at uneven low pitches, almost only clicks: the "Air" recipe from Hat Lab v1.`,
 
+'takes-over': `# The story
+A small wind-up fox runs in circles. He was wound up once, at the very beginning, and he never stops. Then visitors come, and each of them borrows only one thing from him: his heartbeat, his coat, where he walks, the weather, the way he goes. He does not stumble once, he only runs on with what he has left.
+At 0:44 the last visitor takes the last thing. Nothing is left of the fox who was wound up. But nobody ever heard him stop, so who is it that is still running?
+
+# Listen along
+0:00 Wound up. One macro, started once. Nobody in this song starts it again.
+0:03 His volume is taken: a heart.
+0:07 His duty is taken: a coat that changes its color. The bass comes along.
+0:14 His pan is taken: he walks from side to side. Somebody begins to sing.
+0:29 His noise is taken: snow falls between his steps.
+0:37 His pitch is taken: now he climbs stairs, major or minor, whatever the chord is. An answer comes from the left.
+0:44 His phase is taken, the last thing he had.
+0:59 The last walk together.
+1:03 Home, and the key goes up. Everything he borrowed goes to its own release: the stairs climb to the top, the coat gets thin, he walks off to the right, and the heart fades.
+
+# How it is made
+This song shows what "Takes over" in the Macros tab does. A macro may take only some things of a voice, and the others run on in the macro they came from, at the step where they are. Look at voice 1 in the sequence: M00 is there only once, in the first row. After that there are only new notes without a macro, and visitors who take one thing each.
+The circle of the fox has twelve steps and a bar has sixteen, so he comes round at another place in every bar.
+The singer uses it too: a slurred note is a macro that takes only the pitch, so she sings on with the same breath. Bass, voice and pads let their keys go with ===, and their releases are inside their macros.
+
+Written by Claude for Kouzy on 2 January 2027, because he asked whether "Takes over" is a new song. It was a row of buttons.`,
+
 'paws-on-six-strings': `# The story
 A small fox finds a guitar. He does not know how it works, so he touches it in every way he can think of, and every way turns out to have a name.
 

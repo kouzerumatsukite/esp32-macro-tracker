@@ -113,7 +113,7 @@ for (const chip of [8266, 32]) for (const sides of [1, 2]) {
 const direct=[];
 for (const song of songs) {
   const bytes=songFile(song),words=u32(bytes),p=pack(song);direct.push(put("catalog-"+direct.length+".esptb",bytes));
-  assert.equal(words[0], 0x54505345); assert.equal(words[1],p.wide||song.macros.some(m=>m.loopend>256)?3:2); assert.equal(words[2], words.length); assert.equal(words[3], songFileSum(words.slice(4)));
+  assert.equal(words[0], 0x54505345); assert.equal(words[1],p.wide||p.song.macros.some(m=>m.loopend>256)?3:2); assert.equal(words[2], words.length); assert.equal(words[3], songFileSum(words.slice(4)));
   assert.equal(words[16], p.levels[0].unit); assert.equal(words[17], p.levels[1].unit);
   assert.deepEqual([...words.slice(SONG_FILE_HEADER, SONG_FILE_HEADER + p.words.length)], p.words);
 }
