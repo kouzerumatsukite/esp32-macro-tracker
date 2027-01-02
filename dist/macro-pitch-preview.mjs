@@ -1,16 +1,16 @@
-import {signed} from './engine.mjs';
+import {signed, macroEnd} from './engine.mjs';
 
 // Visualize existing register values without simulating or generating sound.
 // Both domains share a centered zero; ABS is unsigned, REL is int8.
 export function macroPitchPreview(macro){
-  const count=macro.loopend;
+  const count=macroEnd(macro);
   const values=Array.from({length:count},(_,step)=>{
     const relative=Boolean(macro.relative[step]);
     return {step,relative,value:relative?signed(macro.pitches[step]):macro.pitches[step]};
   });
   const extent=Math.max(4,...values.map(({value})=>Math.abs(value)));
   const range=Math.min(256,Math.ceil(extent/4)*4);
-  return {values,range,loopstart:macro.loopstart,count};
+  return {values,range,loopstart:macro.loopstart,loopend:macro.loopend,releaseloop:macro.releaseloop??null,count};
 }
 export function macroPitchRect(value,range,width,height,step,count){
   const zero=height/2,span=Math.max(1,zero-3);

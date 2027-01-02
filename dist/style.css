@@ -113,6 +113,9 @@ select.field-control {
 .tracker tbody th { position: relative; color: #acb7ca; font-weight: 500; border-left: 2px solid transparent; }
 .tracker tbody tr.loop-start th { border-left-color: #64a37b; }
 .tracker tbody tr.loop-last th { border-bottom-color: #64a37b; }
+.tracker tbody tr.release-row th { color: #d9b48a; background: rgba(217,160,90,.08); }
+.tracker tbody tr.release-loop th { border-left-color: #d9a05a; }
+.tracker tbody tr.release-last th { border-bottom-color: #d9a05a; }
 .tracker tbody tr.selected th { color: white; }
 .tracker tbody tr.playing th { color: var(--mint); border-left-color: var(--mint); }
 .tracker.time-rows #tracker-rows tr[data-row] th {cursor:pointer;}

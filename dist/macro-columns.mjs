@@ -21,10 +21,11 @@ export function fineFrequency(frequencyOf, pitch, fine) {
   const frequency = frequencyOf(pitch);
   return fine ? frequency + Math.abs(frequencyOf(pitch + Math.sign(fine)) - frequency) * fine / 256 : frequency;
 }
-const STEPS = 256, MOST_STEPS = 16384, FRESH = Object.freeze({duty: 128, volume: 255, noise: 0, pan: PAN_CENTER, fine: 0});   // a voice that never played
+import {macroEnd} from './key-cells.mjs';
+const STEPS = 256, MOST_STEPS = 16384, CUT = Object.freeze({duty: 0, volume: 0, noise: 0, pan: PAN_CENTER, fine: 0}), FRESH = Object.freeze({duty: 128, volume: 255, noise: 0, pan: PAN_CENTER, fine: 0});   // a voice that never played
 const signed = byte => byte < 128 ? byte : byte - 256;
 // A column that is new needs a value for every step that its macros play.
-const blank = (users, value) => Array(Math.max(STEPS, ...users.map(macro => macro.loopend || 0))).fill(value);
+const blank = (users, value) => Array(Math.max(STEPS, ...users.map(macro => macroEnd(macro) || 0))).fill(value);
 const clamp = (value, min) => value < min ? min : value > 255 ? 255 : value;
 
 export const columnRelative = (macro, field, step) => macro[MACRO_COLUMNS[field].relative]?.[step] ?? Boolean(MACRO_COLUMNS[field].relativeByDefault);
@@ -81,7 +82,7 @@ export function stepSound(voice, macro, step) {
   return {duty, volume, noise, pan, fine};
 }
 // The sound that REL steps of a newly triggered macro start from. voice.last is the last step it played.
-export const soundBefore = (voice, macros, next) => voice && voice.last !== undefined && continues(next) ? stepSound(voice, macros[voice.macro], voice.last) : undefined;
+export const soundBefore = (voice, macros, next) => voice?.mute && voice.macro !== undefined && continues(next) ? CUT : voice && voice.last !== undefined && continues(next) ? stepSound(voice, macros[voice.macro], voice.last) : undefined;
 
 // The extra fields of an emitted sample, only when there is something to say.
 export function sampleExtras(macro, step, stepStart, sound, trigger) {
@@ -100,7 +101,7 @@ export function sampleExtras(macro, step, stepStart, sound, trigger) {
 
 // More steps than its lists have: the last value goes on. Shared lists grow for all their macros.
 const LISTS = ['pitches', 'duties', 'volumes', 'relative', 'noiseFreq', 'noiseOn', ...Object.values(MACRO_COLUMNS).flatMap(({values, relative}) => [values, relative])];
-export function lengthenMacro(macro, steps = macro.loopend) {
+export function lengthenMacro(macro, steps = macroEnd(macro)) {
   for (const name of new Set(LISTS)) {const list = macro[name]; if (Array.isArray(list)) while (list.length < steps) list.push(list.at(-1));}
   return macro;
 }
@@ -110,7 +111,7 @@ export const panGains = (pan = PAN_CENTER) => [pan > 0 ? (127 - pan) / 127 : 1, 
 export const panMono = pan => {const [left, right] = panGains(pan); return (left + right) / 2;};
 
 export function columnsValid(macro) {
-  const list = (value, check) => {if(value===undefined)return true;if(!Array.isArray(value)||value.length<Math.max(STEPS,macro.loopend)||value.length>MOST_STEPS)return false;for(const n of value)if(!check(n))return false;return true;};
+  const list = (value, check) => {if(value===undefined)return true;if(!Array.isArray(value)||value.length<Math.max(STEPS,macroEnd(macro))||value.length>MOST_STEPS)return false;for(const n of value)if(!check(n))return false;return true;};
   return Object.values(MACRO_COLUMNS).every(({values, relative}) => list(macro[relative], v => typeof v === 'boolean')
     && list(macro[values], v => Number.isInteger(v) && v >= 0 && v <= 255)) && list(macro.noiseOn, v => typeof v === 'boolean');
 }

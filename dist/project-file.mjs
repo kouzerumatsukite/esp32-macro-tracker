@@ -5,7 +5,9 @@ import {MAX_MACRO_VALUES,MAX_MACRO_BANK} from './macro-budget.mjs';
 //   true and false are 1 and 0 in them.
 //   A pattern has its number of rows, and only the cells that hold something:
 //     [row, voice, base], [row, voice, base, macro] or [row, voice, base, macro, volume], null = not set.
+//     "off" and "cut" in place of base: the key goes up, or the voice is cut.
 // Nothing is lost. The Legacy JSON export has the old form, for older trackers.
+import {KEYS, macroEnd} from './key-cells.mjs';
 import {packProject} from './macro-components.mjs';
 const STEPS = 256, MOST_STEPS = 16384;
 const shorten = list => {
@@ -25,7 +27,7 @@ export function compactProject(project) {
   return {...rest, schema: 3, macros, macroComponents: eachList(macroComponents, list => shorten(list)),
     patterns: patterns.map(({rows, ...pattern}) => ({...pattern, rows: rows.length, cells: rows.flatMap((cells, row) => cells.flatMap((cell, voice) => {
       if (!cell) return [];
-      const list = [row, voice, cell.base, cell.macro, ...(cell.volume != null ? [cell.volume] : [])];
+      const list = [row, voice, cell.key ?? cell.base, cell.macro, ...(cell.volume != null ? [cell.volume] : [])];
       while (list.length > 3 && list.at(-1) === null) list.pop();
       return [list];
     }))}))};
@@ -37,8 +39,8 @@ export function expandProject(raw) {
   if (!whole(voices - 1, 16) || !raw.macroComponents || !Array.isArray(raw.patterns)) throw new Error('This is not a complete Macro Tracker project.');
   if(!Array.isArray(raw.macros)||raw.macros.length>MAX_MACRO_BANK||raw.patterns.length>256||Object.values(raw.macroComponents).some(pool=>!Array.isArray(pool)||pool.length>MAX_MACRO_BANK))throw new Error('Invalid project bank limits.');
   const longest = new Map();                                           // lists of long macros: how many steps they are used for
-  for (const macro of Array.isArray(raw.macros) ? raw.macros : []) if (whole(macro?.loopend, MOST_STEPS + 1) && macro.loopend > STEPS)
-    for (const [kind, id] of Object.entries(macro.components ?? {})) longest.set(kind + id, Math.max(longest.get(kind + id) ?? 0, macro.loopend));
+  for (const macro of Array.isArray(raw.macros) ? raw.macros : []) if (whole(macro && macroEnd(macro), MOST_STEPS + 1) && macroEnd(macro) > STEPS)
+    for (const [kind, id] of Object.entries(macro.components ?? {})) longest.set(kind + id, Math.max(longest.get(kind + id) ?? 0, macroEnd(macro)));
   let expandedValues=0;
   eachList(raw.macroComponents,(list,flags,kind,i)=>{if(!Array.isArray(list)||!list.length||list.length>MOST_STEPS)throw new Error('Invalid compact register list.');expandedValues+=Math.max(STEPS,longest.get(kind+i)??0,list.length);if(expandedValues>MAX_MACRO_VALUES)throw new Error('Expert macro bank exceeds the safe aggregate memory limit.');return list;});
   return {...raw, schema: 2, macroComponents: eachList(raw.macroComponents, (list, flags, kind, i) => lengthen(list, flags, Math.max(STEPS, longest.get(kind + i) ?? 0))), patterns: raw.patterns.map(pattern => {
@@ -47,7 +49,7 @@ export function expandProject(raw) {
     for (const cell of cells) {
       if (!Array.isArray(cell) || cell.length < 3 || cell.length > 5 || !whole(cell[0], rows.length) || !whole(cell[1], voices)) throw new Error('A sequence pattern has an invalid cell.');
       const [row, voice, base, macro = null, volume = null] = cell;
-      rows[row][voice] = {base, macro, ...(volume !== null ? {volume} : {})};
+      rows[row][voice] = {base: Object.hasOwn(KEYS, base) ? null : base, macro, ...(Object.hasOwn(KEYS, base) ? {key: base} : {}), ...(volume !== null ? {volume} : {})};
     }
     return {...rest, rows};
   })};
