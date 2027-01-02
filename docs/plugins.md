@@ -7,11 +7,11 @@ https://kouzerumatsukite.github.io/esp32-macro-tracker/
 https://kouzerumatsukite.github.io/esp32-macro-tracker-ftm/
 ```
 
-The tracker works without any. The only kind so far is an importer: it opens files of other programs.
+The tracker works without any. The only kind so far is an importer: it opens files of other programs, and it may write some too.
 
-| Plugin | Opens |
-| --- | --- |
-| [esp32-macro-tracker-ftm](https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm) | FamiTracker modules: `.ftm`, `.0cc`, `.dnm`, and their text exports |
+| Plugin | Opens | Writes |
+| --- | --- | --- |
+| [esp32-macro-tracker-ftm](https://github.com/kouzerumatsukite/esp32-macro-tracker-ftm) | FamiTracker modules: `.ftm`, `.0cc`, `.dnm`, and their text exports | The text form of FamiTracker, `.txt` |
 
 ## How it is found
 
@@ -54,6 +54,19 @@ The tracker works without any. The only kind so far is an importer: it opens fil
 }]
 ```
 
+`exports` is optional as well: the files that a plugin can write. Each one appears in the Export window **by itself**, as long as the plugin is there. It has a worker of its own, and its own `options`, which are offered after the first export.
+
+```json
+"exports": [{
+  "id": "famitracker-text",
+  "name": "FamiTracker text",
+  "help": "One short line for the button",
+  "extension": ".txt",
+  "worker": "exporter.mjs",
+  "options": []
+}]
+```
+
 `worker` is a file next to `plugin.json`: one ES module without imports. A new `version` makes browsers load it again.
 
 ## What they say to each other
@@ -74,5 +87,24 @@ and answers with one of
 ```
 
 The project is checked like any file that is opened, so a plugin can not break the tracker's data. Older project forms are fine.
+
+An export gets the project, and also the song as it is played, so it does not have to know grooves, song slots, merged cells or macros:
+
+```js
+{api: 1, export: 'famitracker-text', name: 'My Song', project: {...}, options: {...}, performance: {
+  hz: 60,                                   // ticks per second
+  steady: {speed: 6, tempo: 150},           // if all rows have the same groove, otherwise null
+  loop: 0,                                  // the place in the song order where it goes on, or null if it ends
+  rows: [{order, pattern, row, tick, ticks}, ...],
+  voices: [{name, gain, panned,             // from the mixer: 1 is 100 %
+    pitch, base,                            // per tick, in semitones: 0 is 32.70 Hz, the C that FamiTracker calls C-0
+    relative,                               // 1 if the macro step follows the note
+    duty, level, volume,                    // 0 to 255, 0 to 255 (the macro), 0 to 15 (the cell)
+    noise,                                  // 0 for a tone, otherwise 1 + its value, as in noiseFreq of a macro
+    macro, start}, ...]                     // start: 1 where a macro starts, 2 where only the pitch of the note changes
+}}
+```
+
+It answers with `{file: {text: '...'}, notes: [...]}`, or `{file: {bytes: Uint8Array}, notes: [...]}`, or `{error: '...'}`. What is in `performance` is made by `dist/performance.mjs`.
 
 To add an importer, add a line to `IMPORTERS` in `dist/plugins.mjs`.

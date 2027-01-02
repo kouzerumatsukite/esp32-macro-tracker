@@ -29,6 +29,7 @@ import {RainPitchMotion,pitchProjection,projectionRange,rainGlyphExtent,rainGlyp
 import {installPanelSplitter} from './panel-split.mjs';
 import {createNotesPanel, rowForTime} from './notes-panel.mjs';
 import {createMixer, voiceLevel} from './mixer-panel.mjs';
+import {songPerformance} from './performance.mjs';
 import {createPlugins, importerFor, chosenOptions, acceptedFiles, IMPORTERS} from './plugins.mjs';
 import {mixOf, mixGain, setMix, panned} from './mixer.mjs';
 
@@ -4834,6 +4835,26 @@ function exportSynthSong(){
     worker.postMessage({project});
   }catch(error){fail(error.message??String(error));}
 }
+// Files of other programs, written by plugins. What they offer comes with them, so a new one needs no change here.
+async function offerPluginExports(list){
+  const all=await plugins.exporters();if(!list.isConnected)return;
+  list.insertAdjacentHTML('beforeend',all.map(({plugin,format},i)=>'<button class="button" data-plugin-export="'+i+'"><span>'+escape(format.name)+' ('+escape(format.extension)+')</span><span class="option-note">'+escape(format.help||'Written by '+plugin.name)+'</span></button>').join(''));
+  list.querySelectorAll('[data-plugin-export]').forEach(button=>button.addEventListener('click',()=>{const {plugin,format}=all[button.dataset.pluginExport];return exportWithPlugin(plugin,format,button);}));
+}
+async function exportWithPlugin(plugin,format,button){
+  const label=button.innerHTML,title=project.name,key=plugin.id+'/'+format.id;button.disabled=true;button.textContent='Writing…';
+  await new Promise(resolve=>setTimeout(resolve,20));
+  try{
+    const {data,notes}=await plugins.write(plugin,format,{project,performance:songPerformance(project),options:expert[key]});
+    downloadBlob(new Blob([data],{type:typeof data==='string'?'text/plain':'application/octet-stream'}),format.extension,title);
+    if(!button.isConnected||!$('dialog').open)return note('Saved '+title+format.extension+'.');
+    const choices={id:key,options:format.options};
+    openDialog('Saved as '+format.name,'<p>'+escape(title)+' · '+((data.length??data.byteLength)/1024).toFixed(1)+' KiB. Your project stays as it is.</p>'+(notes.length?'<ul>'+notes.map(n=>'<li>'+escape(n[0].toUpperCase()+n.slice(1))+'.</li>').join('')+'</ul>':'')
+      +(format.options.length?'<details class="expert"><summary>Write it again with other choices</summary>'+expertForm(choices)+'<div class="dialog-actions"><button type="button" class="button play" id="write-again">Write again</button></div></details>':''));
+    bindExpert($('dialog-content'),choices);
+    $('write-again')?.addEventListener('click',event=>exportWithPlugin(plugin,format,event.target));
+  }catch(error){note(error.message);if(button.isConnected){button.disabled=false;button.innerHTML=label;}}
+}
 function exportDialog() {
   openDialog('Export project', `<div class="options-list">
     <button class="button" id="export-json"><span>Project file (.esptm)</span><span class="option-note">The whole project, small and editable. Opens in this version or newer</span></button>
@@ -4845,6 +4866,7 @@ function exportDialog() {
     <button class="button" id="export-shared-h"><span>Shared C header</span><span class="option-note">Macro component pointers and sequence bytes</span></button>
     <button class="button" id="export-h"><span>Legacy C header</span><span class="option-note">Inline macro arrays and sequence bytes</span></button>
   </div><p>To hear this song on an ESP32 that has the player, open <a href="./board.html" target="_blank" rel="noopener">Songs on your board</a>: it is in the list there.</p><p><strong>Song for the chip</strong> cannot be opened here again, so keep the project file too. The C header contains the data, the engine clock, per-macro rate divisors and groove timing settings, and the loop and trigger conventions.</p>`);
+  offerPluginExports($('dialog-content').querySelector('.options-list'));
   $('export-json').addEventListener('click', () => {
     download(tidyJSON(compactProject(project)) + '\n', '.esptm', 'application/octet-stream');
     $('dialog').close();
