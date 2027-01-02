@@ -348,6 +348,11 @@ Glass Lanterns at 2 A.M. is a late-night walk in eight movements, composed by Ge
     // to the opened project's story, without modifying a single music field.
     return {...song,notes:song.notes.trimEnd()+'\n\n# Creation conversation\nhttps://chatgpt.com/share/6b2f9546-d020-83ec-9c22-6161d3c1c5f7\n'};
   }},
+  {id:'paws-on-six-strings',title:'Paws on Six Strings',kind:'Music',description:'By Claude · a fox finds a guitar. Six voices are the strings, the seventh is his paw on the wood.',meta:['7 voices','240 Hz','12 patterns','Stereo'],load:async()=>{
+    const response=await fetch(new URL('./paws-on-six-strings.json',import.meta.url));
+    if(!response.ok)throw new Error('Paws on Six Strings data could not be loaded.');
+    return await response.json();
+  }},
   {id:'paws-around-you',title:'Paws Around You',kind:'Music',description:'By Claude · one fox walks around you, the other one is only a thought. For headphones.',meta:['16 voices','1920 Hz','53 patterns','Stereo'],load:async()=>{
     const response=await fetch(new URL('./paws-around-you.json',import.meta.url));
     if(!response.ok)throw new Error('Paws Around You data could not be loaded.');

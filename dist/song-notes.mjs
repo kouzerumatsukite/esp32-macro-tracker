@@ -183,6 +183,27 @@ The same evening at the same theatre as the big Overture for a Small Fox: mist, 
 # How it is made
 The same score at 60 Hz, so sixteen voices take 960 macro steps a second and not 30,720. Real noise is not possible at this speed. The cymbals and the snare are very thin pulses at uneven low pitches, almost only clicks: the "Air" recipe from Hat Lab v1.`,
 
+'paws-on-six-strings': `# The story
+A small fox finds a guitar. He does not know how it works, so he touches it in every way he can think of, and every way turns out to have a name.
+
+# Listen along
+0:00 Tuning. The six open strings, one after the other. Then the lowest one goes down from E to D, and two knocks on the wood.
+0:09 Pluck. Bass, inner strings and a small tune, all with one paw.
+0:27 Hammer and pull. The left paw plays notes by itself.
+0:36 Slide and bend. The tune climbs high, slides into its notes, bends them and lets them tremble. Once the G turns into G minor.
+0:55 Mute and slap. The edge of the paw rests on the strings: short low notes, slaps, knocks, and a little blues on top.
+1:13 Harmonics. A touch without pressing, over the frets 12 and 7. Small bells.
+1:23 Strum. All six strings at once, down and up, and the tune from the beginning on top, grown up.
+1:42 All of it. Two chords from outside, a fast storm of strums, a slide to the highest note, and then only bells and two knocks.
+
+# How it is made
+Six voices are the six strings, and the seventh is the paw on the wood. A string can only ring one note at a time, so a new note on it ends the old one, as on a real guitar. All chords lie where a hand can reach them, and the whole song exists as a guitar tab.
+The guitar is in drop D: D A D G B E, from the lowest string to the highest.
+A pulse has the same overtones as a string that is plucked at one place of its length, and the duty is that place. So every pluck starts at a narrow duty, near the bridge, and wanders to the middle while the sound gets softer. The first step of each macro is a tiny click of noise: the nail.
+Hammer-ons and pull-offs are macros that go on from the volume the string still has, so nothing is plucked again. Strums are the same macro started 12 milliseconds later on each string.
+
+Written by Claude for Kouzy on 2 January 2027, who asked for a guitar. No bar is played twice.`,
+
 'paws-around-you': `# The story
 The night after the overture. Everybody went home, only Kouzy cannot sleep, so he goes for a walk. You sit in the middle of a clearing with your eyes closed.
 He comes out of the trees behind you, humming, walks once around you, and stops when he notices you. Then there is a second voice, and it comes from no side at all. That is Tsukite. He talks by telepathy, not very formally, and he makes no footsteps when he does not want to. Kouzy looks left, looks right, and answers with his own name.
