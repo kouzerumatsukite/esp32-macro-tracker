@@ -1,5 +1,10 @@
 // First catalog commit timestamps; actual composition dates may be earlier.
 export const EXAMPLE_CATALOG = Object.freeze({
+  "takes-over": {
+    "creator": "Claude",
+    "added": "2027-01-02T18:40:00+08:00",
+    "meta": ["7 voices", "60 Hz", "11 patterns", "Stereo"]
+  },
   "paws-on-six-strings": {
     "creator": "Claude",
     "added": "2027-01-02T15:40:00+08:00",
