@@ -6,7 +6,7 @@ const ascii = text => Uint8Array.from(text, c => c.charCodeAt(0)), id = 'esp32-m
 assert.equal(importerFor('Song.FTM', ascii('x')).id, id); assert.equal(importerFor('a.0cc', ascii('')).id, id); assert.equal(importerFor('noname', ascii('Dn-FamiTracker Module...')).id, id);
 assert.equal(importerFor('song.json', ascii('{"name":"FamiTracker Module"}')), null); assert(IMPORTERS.every(i => i.home.startsWith('https://')));
 const good = {macroTrackerPlugin: 1, kind: 'importer', id, name: 'FamiTracker importer', version: '1.0.0', worker: 'importer.mjs', extra: 1};
-assert.deepEqual(readManifest(good, id), {id, name: 'FamiTracker importer', version: '1.0.0', worker: 'importer.mjs', extensions: [], start: [], examples: [], options: []});
+assert.deepEqual(readManifest(good, id), {id, name: 'FamiTracker importer', version: '1.0.0', worker: 'importer.mjs', extensions: [], start: [], examples: [], options: [], exports: []});
 for (const change of [{macroTrackerPlugin: 2}, {kind: 'theme'}, {id: 'other'}, {name: ''}, {version: 3}, {worker: '../evil.mjs'}, {worker: 'https://x.y/a.mjs'}, {worker: undefined}]) assert.equal(readManifest({...good, ...change}, id), null);
 assert.equal(readManifest(null, id), null);
 // A plugin says what it opens. What makes no sense is left out, and the tracker's own files stay its own.
@@ -58,4 +58,12 @@ const asked = [], picky = world({[site + 'esp32-macro-tracker-ftm/plugin.json']:
 assert.deepEqual(q.options, [{id: 'samples', name: 'Samples', help: 'How', choices: [{id: 'pulse', name: 'Pulses'}, {id: 'wave', name: 'Waves'}]}]); assert.deepEqual(readManifest({...good, options: 'x'}, id).options, []);
 for (const options of [undefined, {samples: 'pulse'}, {samples: 'none', other: 'wave'}, {samples: 'wave', other: 1}]) await picky.run(q, {name: 'a', bytes: ascii(''), options});
 assert.deepEqual(asked, [undefined, undefined, undefined, {samples: 'wave'}]);
-console.log('PASS: plugins next to the tracker, choices, missing, from the website, songs of their own, several songs in a file, errors, nonsense');
+// Files that a plugin writes: shown because it says so, each with its own worker and choices.
+const txt = {id: 'some-text', name: 'Some text', help: 'For somebody', extension: '.txt', worker: 'writer.mjs', options: choices, more: 1}, wrote = [];
+for (const change of [{id: 'a b'}, {name: ''}, {extension: 'txt'}, {extension: '.json'}, {worker: '../x.mjs'}, {worker: undefined}]) assert.deepEqual(readManifest({...good, exports: [{...txt, ...change}]}, id).exports, []);
+const pen = (reply = m => {wrote.push(m); return {file: {text: 'hello'}, notes: ['one', 5]};}) => world({[site + 'esp32-macro-tracker-ftm/plugin.json']: {...good, exports: [txt]}}, here, reply), desk = pen(), [{plugin: author, format}] = await desk.exporters();
+assert.deepEqual(format, {id: 'some-text', name: 'Some text', help: 'For somebody', extension: '.txt', worker: 'writer.mjs', options: q.options}); assert.deepEqual(await world({}).exporters(), []); assert.deepEqual(await near.exporters(), []);
+const project = {name: 'Song'}, played = {hz: 60}; assert.deepEqual(await desk.write(author, format, {project, performance: played, options: {samples: 'wave', other: 1}}), {data: 'hello', notes: ['one']}); await desk.write(author, format, {project, performance: played});
+assert.deepEqual(wrote, [{api: 1, export: 'some-text', name: 'Song', project, performance: played, options: {samples: 'wave'}}, {api: 1, export: 'some-text', name: 'Song', project, performance: played}]); assert(desk.log.workers.every(url => url.endsWith('/writer.mjs?v=1.0.0'))); assert.equal(desk.log.ended, 2);
+for (const [reply, message] of [[{error: 'Too long.'}, /Too long\./], [{}, /no file/], [{file: {text: ''}}, /no file/], [{file: {bytes: [1]}}, /no file/], ['crash', /stopped working/]]) {const w = pen(() => reply), [{plugin, format}] = await w.exporters(); await assert.rejects(w.write(plugin, format, {project, performance: played}), message);}
+console.log('PASS: plugins next to the tracker, files they write, choices, missing, from the website, songs of their own, several songs in a file, errors, nonsense');
