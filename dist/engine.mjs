@@ -1,7 +1,7 @@
 import {ensureMacroBudget,MAX_MACRO_STEPS,MAX_MACRO_BANK} from './macro-budget.mjs';
 import {mixerFromJSON, hasMix, mixOf} from './mixer.mjs';
 import {expandMacroComponents,restoreComponentLinks,packMacroComponents} from './macro-components.mjs';
-import {usesNoise, widenNoise, noiseSwitch, columnValue, stepSound, soundBefore, sampleExtras, columnsValid, keptColumns, makeContinuing, MACRO_COLUMNS, columnRelative} from './macro-columns.mjs';
+import {usesNoise, widenNoise, noiseSwitch, columnValue, stepSound, soundBefore, sampleExtras, phaseExtras, layeredSound, layersOf, maskOf, takes, keepsValid, ELEMENTS, ALL_ELEMENTS, columnsValid, keptColumns, makeContinuing, MACRO_COLUMNS, columnRelative} from './macro-columns.mjs';
 import {expandProject} from './project-file.mjs';
 import {tidyMerges, mergesValid} from './cell-merges.mjs';
 import {KEYS, NO_NOTE, macroEnd, hasRelease, loopOf, releaseValid, endsSilent, withoutKeys} from './key-cells.mjs';
@@ -256,17 +256,61 @@ export function newClock(count=DEFAULT_VOICES) {
 }
 
 export function copyClock(clock) {
-  return {...clock, volumes: [...clock.volumes], voices: clock.voices.map(voice => voice && {...voice})};
+  return {...clock, volumes: [...clock.volumes], voices: clock.voices.map(voice => voice && {...voice, ...(voice.under ? {under: voice.under.map(layer => ({...layer}))} : {})})};
 }
 
-// The key goes up: the macro's own release, else its release macro, else silence. Either plays the base pitch on, and its
-// REL steps start from what sounded last.
-export function releaseVoice(voice, macros) {
-  const macro = macros[voice.macro];
-  if (voice.out || voice.mute) return voice;
-  if (hasRelease(macro)) {const from = soundBefore(voice, macros, macro); return {base: voice.base, macro: voice.macro, step: macro.loopend, hold: 0, out: true, ...(from ? {from} : {})};}
-  const next = macro.releaseMacro == null ? null : macros[macro.releaseMacro]; if (!next) return {...voice, mute: true};
-  const from = soundBefore(voice, macros, next); return {base: voice.base, macro: macro.releaseMacro, step: 0, hold: 0, out: true, once: true, fresh: true, ...(from ? {from} : {})};
+// What a cell does to a voice. Gives back the same voice if nothing changes.
+export function startVoice(voice, cell, macros) {
+  if (cell.macro != null) {
+    const macro = macros[cell.macro], from = soundBefore(voice, macros, macro), mask = takes(macro);
+    const next = {base: cell.base ?? voice?.base ?? NO_NOTE, macro: cell.macro, step: 0, hold: 0, fresh: true, ...(from ? {from} : {})};
+    // What it does not take over goes on, if there is something that could.
+    if (mask !== ALL_ELEMENTS && voice && !voice.mute) {
+      const under = layersOf(voice).map(({base, under, fresh, ...layer}) => ({...layer, mask: maskOf(layer) & ~mask})).filter(layer => layer.mask);
+      if (under.length) Object.assign(next, {mask, under});
+    }
+    return next;
+  }
+  if (cell.key) return !voice || voice.mute ? voice : cell.key === 'cut' ? {...voice, mute: true} : releaseVoice(voice, macros);
+  if (cell.base == null) return voice;
+  return voice ? {...voice, base: cell.base} : {base: cell.base, mute: true};   // nothing sounds yet, but a macro without a note will take it
+}
+// The key goes up: every element goes to the release of its own macro: the one inside, else its release macro, once. REL steps there start
+// from what sounded last. What has no release goes on, as an arpeggio should. Only the volume may not: then there is silence.
+function releaseVoice(voice, macros) {
+  const layers = layersOf(voice), other = layer => macros[macros[layer.macro].releaseMacro] ?? null;
+  const out = layers.map(layer => {
+    const macro = macros[layer.macro]; if (layer.out) return layer;
+    if (!hasRelease(macro) && !other(layer)) return maskOf(layer) & ELEMENTS.volume ? null : layer;
+    const own = hasRelease(macro), from = soundBefore(voice, macros, own ? macro : other(layer)), {mask, base, under} = layer;
+    return {...(layer === voice ? {base, ...(under ? {under} : {})} : {}), macro: own ? layer.macro : macro.releaseMacro, step: own ? macro.loopend : 0, hold: 0, out: true, ...(own ? {} : {once: true, fresh: true}), ...(mask ? {mask} : {}), ...(from ? {from} : {})};
+  });
+  if (out.includes(null)) return {...voice, mute: true};
+  if (out.every((layer, i) => layer === layers[i])) return voice;
+  return {...out[0], ...(voice.under ? {under: out.slice(1)} : {})};
+}
+// The sound of a voice in this tick, null for silence, and a step further. raw gets the pitch as its macro has it.
+export function soundVoice(voice, macros, raw) {
+  if (!voice || voice.mute) return null;
+  const layers = layersOf(voice);
+  for (const layer of layers) {
+    const macro = macros[layer.macro], [loop, end] = loopOf(layer, macro);
+    if (layer.once && layer.step >= macro.loopend) {                   // a release macro plays once, and then there is nothing, or its last step
+      if (maskOf(layer) & ELEMENTS.volume) {voice.mute = true; return null;}
+      layer.step = macro.loopend - 1; layer.hold = 0; layer.still = true;
+    } else if (layer.step >= end) layer.step = loop;
+  }
+  const {step, macro: id} = voice, macro = macros[id], macroHold = voice.hold ?? 0; let sound, extras, pitch = voice;
+  if (!voice.under) {sound = stepSound(voice, macro, step); extras = sampleExtras(macro, step, macroHold === 0, sound, voice.fresh);}
+  else {
+    sound = layeredSound(layers, macros, layer => layer.step); pitch = layers.find(layer => maskOf(layer) & ELEMENTS.pitch); const phase = layers.find(layer => maskOf(layer) & ELEMENTS.phase);
+    extras = {...(sound.noise ? {noiseFreq: sound.noise} : {}), ...(sound.pan ? {pan: sound.pan} : {}), ...(sound.fine ? {fine: sound.fine} : {})};
+    phaseExtras(extras, macros[phase.macro], phase.step, !phase.hold && !phase.still, phase.fresh); extras.under = voice.under.map(layer => [layer.macro, layer.step]);
+  }
+  const from = macros[pitch.macro], byte = from.pitches[pitch.step], relative = from.relative[pitch.step]; if (raw) Object.assign(raw, {byte, relative});
+  const out = {pitch: effectivePitch(voice.base, byte, relative), duty: sound.duty, macroVolume: sound.volume, step, macroHold, macro: id, extras};
+  for (const layer of layers) {delete layer.fresh; layer.last = layer.step; advanceMacroPhase(layer, macros[layer.macro]);}
+  return out;
 }
 export function advance(clock, pattern, macros, framesPerRow = DEFAULT_FRAMES_PER_ROW, song = null, tempo = DEFAULT_TEMPO) {
   // The macro clock always advances every tick. Latch the speed at the
@@ -304,28 +348,10 @@ export function advance(clock, pattern, macros, framesPerRow = DEFAULT_FRAMES_PE
   const voices = clock.voices.map((voice, index) => {
     const trigger = triggers?.[index];
     if (trigger?.volume != null) clock.volumes[index] = trigger.volume;
-    const retrigger = trigger != null && trigger.macro != null;
-    if (retrigger) {
-      const from = soundBefore(voice, macros, macros[trigger.macro]);
-      voice = {base: trigger.base ?? voice?.base ?? NO_NOTE, macro: trigger.macro, step: 0, hold:0, ...(from ? {from} : {})};
-      clock.voices[index] = voice;
-    } else if (trigger?.key && voice) {
-      clock.voices[index] = voice = trigger.key === 'cut' ? {...voice, mute: true} : releaseVoice(voice, macros);
-    } else if (trigger?.base != null) {
-      if (voice) voice.base = trigger.base; // Pitch-only event: preserve macro and its current step.
-      else clock.voices[index] = voice = {base: trigger.base, mute: true}; // nothing sounds yet, but a macro without a note will take it
-    }
-    if (!voice || voice.mute) return null;
-
-    const macro = macros[voice.macro], [loop, end] = loopOf(voice, macro);
-    if (voice.once && voice.step >= macro.loopend) {voice.mute = true; return null;}   // a release macro plays once
-    const step = voice.step < end ? voice.step : loop, first = retrigger || voice.fresh; delete voice.fresh;
-    const pitch = effectivePitch(voice.base, macro.pitches[step], macro.relative[step]);
-    const macroHold=voice.hold??0, sound=stepSound(voice,macro,step);
-    voice.step=voice.last=step;advanceMacroPhase(voice,macro);
-    const macroVolume = sound.volume;
-    const inlineVolume = clock.volumes[index];
-    return {pitch, duty:sound.duty, volume: effectiveVolume(macroVolume,inlineVolume), macroVolume, inlineVolume, step, macroHold, base: voice.base, macro: voice.macro, trigger: retrigger, ...sampleExtras(macro,step,macroHold===0,sound,first)};
+    if (trigger) clock.voices[index] = voice = startVoice(voice, trigger, macros);
+    const sound = soundVoice(voice, macros); if (!sound) return null;
+    const {pitch, duty, macroVolume, step, macroHold, macro, extras} = sound, inlineVolume = clock.volumes[index];
+    return {pitch, duty, volume: effectiveVolume(macroVolume,inlineVolume), macroVolume, inlineVolume, step, macroHold, base: voice.base, macro, trigger: trigger != null && trigger.macro != null, ...extras};
   });
   return {tick: clock.tick++, row, patternIndex: clock.patternIndex, orderIndex: clock.orderIndex, sequenceIndex: clock.sequenceIndex, frameInRow: clock.frameInRow++, rowFrames: clock.rowFrames, voices};
 }
@@ -348,13 +374,12 @@ export function clockAtSongRow(project, speed, orderIndex, row) {
       // No triggers occur again until the next row. Advance macro phases
       // arithmetically for the silent pre-roll instead of synthesizing every frame.
       const skip = first.rowFrames - 1;
-      for (const voice of clock.voices) if (voice && !voice.mute) {
-        const macro = project.macros[voice.macro];
-        if (!skip) continue;
-        advanceMacroPhase(voice,macro,skip-1);
-        if (voice.once && voice.step >= macro.loopend) {voice.mute = true; continue;}
-        voice.last = voice.step; // the last step played, where a REL step of the next macro starts from
-        advanceMacroPhase(voice,macro);
+      if (skip) for (const voice of clock.voices) if (voice && !voice.mute) for (const layer of layersOf(voice)) {
+        const macro = project.macros[layer.macro], volume = maskOf(layer) & ELEMENTS.volume;
+        advanceMacroPhase(layer,macro,skip-1);
+        if (layer.once && layer.step >= macro.loopend) {if (volume) voice.mute = true; layer.last = macro.loopend - 1; continue;}
+        layer.last = layer.step; // the last step played, where a REL step of the next macro starts from
+        advanceMacroPhase(layer,macro);
       }
       clock.tick += skip;
       clock.frameInRow += skip;
@@ -513,7 +538,7 @@ export function projectFromJSON(raw) {
   if (typeof autoMacro !== 'boolean') throw new Error('Auto Macro must be on or off.');
   for (const [index, macro] of raw.macros.entries()) {
     steps = Math.max(STEPS, macro?.loopend || 0, macro?.releaseend || 0);
-    if (!macro || !name(macro.name) || !bounds(macro, MAX_STEPS) || !releaseValid(macro, MAX_STEPS)
+    if (!macro || !name(macro.name) || !bounds(macro, MAX_STEPS) || !releaseValid(macro, MAX_STEPS) || !keepsValid(macro.keeps)
       || (macro.bankHue!==undefined&&(!Number.isFinite(macro.bankHue)||macro.bankHue<0||macro.bankHue>=360))
       || (macro.bankColor!==undefined&&(typeof macro.bankColor!=='string'||!/^#[0-9a-f]{6}$/i.test(macro.bankColor))) || (macro.rate!==undefined&&!MACRO_RATES.includes(macro.rate))
       || !vector(macro.pitches, (n) => int(n, -128, 255)) || !vector(macro.duties, n => int(n, 0, 255))
@@ -560,8 +585,8 @@ export function projectFromJSON(raw) {
   if (typeof songLoop !== 'boolean' || !['song','pattern'].includes(playMode)) throw new Error('Invalid song playback settings.');
   const result = {
     schema: 1, ...(raw.voiceCount!==undefined||count!==DEFAULT_VOICES?{voiceCount:count}:{}), timingHz, framesPerRow, ...(groove!==undefined?{groove:[...groove]}:{}), tempo, autoMacro, ...(artist ? {artist} : {}), ...(subtitle != null ? {subtitle} : {}), ...(raw.notes != null ? {notes: raw.notes} : {}), ...(mixer ? {mixer} : {}), songOrder: [...songOrder], ...(songOrderColors!==undefined?{songOrderColors:[...songOrderColors]}:{}), ...(songSlots?{songSlots}:{}), songLoop, ...(raw.songLoopStart!==undefined?{songLoopStart}:{}), playMode, macroKeys: [...macroKeys], name: raw.name, noiseTop: NOISE_TOP,
-    macros: raw.macros.map(({name, loopstart, loopend, releaseloop, releaseend, pitches, duties, volumes, relative, releaseMacro, rate, noiseFreq,bankHue,bankColor,resetPhase,...rest}) => (
-      {name, loopstart, loopend, ...(releaseend !== undefined ? {releaseloop, releaseend} : {}), pitches:pitches.map(n=>n<0?wrap(n):n), duties, volumes: volumes ?? Array(Math.max(STEPS, loopend, releaseend ?? 0)).fill(255), relative, releaseMacro: releaseMacro ?? null, rate:rate??1, ...(resetPhase?{resetPhase:true}:{}), ...(bankHue!==undefined?{bankHue}:{}), ...(bankColor!==undefined?{bankColor}:{}), ...(noiseFreq?.some(Boolean) && !rest.noise ? {noiseFreq:[...noiseFreq]} : {}), ...keptColumns(rest)}
+    macros: raw.macros.map(({name, loopstart, loopend, releaseloop, releaseend, keeps, pitches, duties, volumes, relative, releaseMacro, rate, noiseFreq,bankHue,bankColor,resetPhase,...rest}) => (
+      {name, loopstart, loopend, ...(releaseend !== undefined ? {releaseloop, releaseend} : {}), ...(keeps?.length ? {keeps: Object.keys(ELEMENTS).filter(name => keeps.includes(name))} : {}), pitches:pitches.map(n=>n<0?wrap(n):n), duties, volumes: volumes ?? Array(Math.max(STEPS, loopend, releaseend ?? 0)).fill(255), relative, releaseMacro: releaseMacro ?? null, rate:rate??1, ...(resetPhase?{resetPhase:true}:{}), ...(bankHue!==undefined?{bankHue}:{}), ...(bankColor!==undefined?{bankColor}:{}), ...(noiseFreq?.some(Boolean) && !rest.noise ? {noiseFreq:[...noiseFreq]} : {}), ...keptColumns(rest)}
     )),
     patterns: raw.patterns.map(({name, loop, loopstart, loopend, frames, merges, rows}) => (
       {name, loop, loopstart, loopend, ...(frames?.some(n => n !== null) ? {frames: [...frames]} : {}), ...(merges?.length ? {merges: merges.map(m => [...m])} : {}), rows: rows.map(row => row.map(cell => cell && {base: cell.base, macro: cell.macro, ...(cell.volume != null ? {volume:cell.volume} : {}), ...(cell.key ? {key:cell.key} : {})}))}

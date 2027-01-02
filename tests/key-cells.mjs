@@ -1,8 +1,9 @@
 // A release inside the macro, and the cells that let a key go (===) or cut a voice (---).
 import assert from 'node:assert/strict';
-import {blankMacro, blankPattern, starterProject, projectFromJSON, newClock, advance, advanceSong, clockAtSongRow, voiceCount, addRelease, removeRelease, moveLoopEnd, hasRelease, macroEnd, withoutKeys, keyFromText, cHeader, newAudition, auditionPress, auditionRelease, auditionSample, MAX_STEPS} from '../dist/engine.mjs';
+import {blankMacro, blankPattern, starterProject, projectFromJSON, newClock, advance, advanceSong, clockAtSongRow, voiceCount, transportTimeline, addRelease, removeRelease, moveLoopEnd, hasRelease, macroEnd, withoutKeys, keyFromText, cHeader, newAudition, auditionPress, auditionRelease, auditionSample, MAX_STEPS} from '../dist/engine.mjs';
 import {makeContinuing} from '../dist/macro-columns.mjs';
 import {compactProject, expandProject} from '../dist/project-file.mjs';
+import {incomplete} from '../dist/key-cells.mjs';
 import {flattenLanes} from '../dist/song-slots.mjs';
 import {packSong} from '../dist/song-data.mjs';
 const OFF = {base: null, macro: null, key: 'off'}, CUT = {base: null, macro: null, key: 'cut'}, on = (base, macro = 0, volume) => ({base, macro, ...(volume === undefined ? {} : {volume})});
@@ -52,26 +53,28 @@ const tail = live(lead, 12); assert.deepEqual(tail.slice(0, 6).map(s => s?.step)
 // And for the chip, all of it is written out with ordinary triggers. Random songs, tick by tick, more than once round.
 let seed = 5; const random = n => (seed = seed * 48271 % 2147483647) % n, pick = list => list[random(list.length)];
 const heard = (voices) => voices.map(s => !s || !s.volume || !s.duty && !s.noiseFreq ? null : [s.pitch, s.duty, s.macroVolume, s.inlineVolume, s.noiseFreq ?? 0, s.fine ?? 0, s.pan ?? 0, s.phaseSet ?? '', s.phaseAdd ?? '']);
-let keys = 0, twice = 0;
+let keys = 0, twice = 0, endless = 0;
 for (let round = 0; round < 160; round++) {
   const macros = Array.from({length: 5}, (_, id) => {
     const m = random(4) ? blankMacro('M' + id, 1 + random(9)) : makeContinuing(blankMacro('C' + id)); m.loopstart = random(m.loopend);
     for (let i = 0; i < 40; i++) {m.pitches[i] = random(12); m.duties[i] = m.dutyRelative ? random(9) : 1 + random(250); m.volumes[i] = 40 + random(216);}
     if (random(2)) {addRelease(m, 1 + random(8)); m.releaseloop = m.loopend + random(m.releaseend - m.loopend); if (random(2)) for (let i = m.loopend; i < m.releaseend; i++) {m.volumes[i] = random(256); m.pitches[i] = random(9);}}
-    m.rate = pick([1, 1, .5, .25]); m.resetPhase = !random(3); m.releaseMacro = random(2) ? (id + 1 + random(4)) % 5 : null; return m;
+    m.rate = pick([1, 1, .5, .25]); m.resetPhase = !random(3); m.releaseMacro = random(2) ? (id + 1 + random(4)) % 5 : null;
+    if (!random(3)) {m.pan = Array.from({length: 256}, () => random(256)); m.noise = Array.from({length: 256}, () => random(255)); m.noiseOn = Array.from({length: 256}, () => !random(3)); m.phase = Array.from({length: 256}, () => random(3) ? 0 : random(256)); m.phaseRelative = Array.from({length: 256}, () => Boolean(random(3))); for (const name of ['noise', 'pan']) if (m[name + 'Relative']) m[name + 'Relative'] = m[name + 'Relative'].map(() => Boolean(random(2)));}
+    if (random(2)) {m.keeps = ['pitch', 'duty', 'volume', 'noise', 'pan', 'phase'].filter(() => random(2)).slice(0, 5); if (!m.keeps.length) delete m.keeps;} return m;
   });
   const voices = 1 + random(4), patterns = Array.from({length: 1 + random(4)}, (_, i) => {
     const p = blankPattern('P' + i, 3 + random(9), voices); if (!random(4)) p.loopend = 2; for (const row of p.rows) for (let v = 0; v < voices; v++) {const k = random(9); row[v] = k < 2 ? on(60 + random(80), random(5), random(3) ? undefined : random(16)) : k < 4 ? {...pick([OFF, OFF, CUT]), ...(random(4) ? {} : {volume: 1 + random(15)})} : k === 4 ? {base: 60 + random(80), macro: null} : k === 5 ? {base: null, macro: random(5)} : null;} return p;
   });
   const order = Array.from({length: 1 + random(5)}, () => random(patterns.length)), lanes = random(3) ? undefined : order.map(() => ({lanes: Array.from({length: voices}, () => random(2) ? null : {pattern: random(patterns.length), loop: Boolean(random(2))})}));
   const project = projectFromJSON({...starterProject(false), voiceCount: voices, macros, patterns, songOrder: order, songLoopStart: random(order.length), groove: [1 + random(5), 1 + random(5)], tempo: pick([150, 150, 130]), ...(lanes ? {songSlots: lanes} : {})});
-  const flat = withoutKeys(flattenLanes(project)), ticks = 500; assert(!flat.patterns.some(p => p.rows.some(row => row.some(cell => cell?.key || cell && cell.macro !== null && cell.base === null)))); assert(!flat.macros.some(hasRelease)); projectFromJSON(structuredClone(flat));
+  const flat = withoutKeys(flattenLanes(project)), ticks = incomplete.has(flat) ? transportTimeline(flat).ticks : 500; endless += incomplete.has(flat); assert(!flat.patterns.some(p => p.rows.some(row => row.some(cell => cell?.key || cell && cell.macro !== null && cell.base === null)))); assert(!flat.macros.some(m => hasRelease(m) || m.keeps)); projectFromJSON(structuredClone(flat));
   const x = play(project, ticks), y = play(flat, ticks); for (let t = 0; t < ticks; t++) assert.deepEqual(heard(y[t]), heard(x[t]), 'round ' + round + ', tick ' + t);
   keys += project.patterns.reduce((n, p) => n + p.rows.flat().filter(c => c?.key).length, 0); twice += flat.patterns.length > project.patterns.length;
   const slot = random(order.length), row = random(2), clock = newClock(voices); let guard = 0; for (;;) {const before = structuredClone(clock), f = advanceSong(clock, project); if (f.orderIndex === slot && f.row === row) {const seek = clockAtSongRow(project, undefined, slot, row); for (let t = 0; t < 30; t++) assert.deepEqual(heard(advanceSong(seek, project).voices), heard(advanceSong(before, project).voices), 'seek in round ' + round); break;} if (++guard > 2000) break;}
   if (round % 8 === 0) packSong(project);
 }
-assert(keys > 1000 && twice > 10);
+assert(keys > 1000 && twice > 10 && endless < 40, endless + ' songs without an end');
 // A song without any of it is not touched, and a C header gets releases as release macros for live notes.
 const old = song([plain], [[on(96)]]); assert.equal(withoutKeys(old), old); assert.match(cHeader(song([lead], [[on(96)]])), /TRACKER_MACRO_COUNT 2\n/);
 console.log('PASS: releases inside macros, key-off, cuts, live keys, files; ' + keys + ' key cells sound the same written out for the chip');
